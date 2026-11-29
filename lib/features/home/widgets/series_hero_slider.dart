@@ -1,0 +1,377 @@
+import 'dart:async';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:fasel_plus/core/constants/app_constants.dart';
+import 'package:fasel_plus/core/models/domain_models.dart';
+import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/features/details/details_page.dart';
+import 'package:fasel_plus/features/player/video_player_page.dart';
+import 'package:fasel_plus/core/widgets/app_cached_image.dart';
+import 'package:fasel_plus/core/widgets/premium_watch_button.dart';
+
+class SeriesHeroSlider extends StatefulWidget {
+  final List<FeaturedContent> featuredContent;
+  final FaselService service;
+  final UserProfile? profile;
+
+  const SeriesHeroSlider({
+    super.key,
+    required this.featuredContent,
+    required this.service,
+    this.profile,
+  });
+
+  @override
+  State<SeriesHeroSlider> createState() => _SeriesHeroSliderState();
+}
+
+class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
+  late PageController _heroPageController;
+  late Timer _autoScrollTimer;
+  static const int _initialPage = 1000;
+  int _currentHeroIndex = 0;
+  @override
+  void initState() {
+    super.initState();
+    _heroPageController = PageController(initialPage: _initialPage);
+    _startAutoScroll();
+  }
+
+  void _startAutoScroll() {
+    _autoScrollTimer = Timer.periodic(const Duration(seconds: 6), (timer) {
+      if (_heroPageController.hasClients) {
+        _heroPageController.nextPage(
+          duration: const Duration(milliseconds: 800),
+          curve: Curves.easeInOut,
+        );
+      }
+    });
+  }
+
+  void _stopAutoScroll() {
+    _autoScrollTimer.cancel();
+  }
+
+  void _restartAutoScroll() {
+    _stopAutoScroll();
+    _startAutoScroll();
+  }
+
+
+
+  @override
+  void dispose() {
+    _stopAutoScroll();
+    _heroPageController.dispose();
+    super.dispose();
+  }
+
+  void _openWatchLink(BuildContext context, FeaturedContent content) {
+    final url = content.watchUrl!;
+    if (url.contains('/watch/') && url.contains('playback=')) {
+      final normalizedUrl = url.startsWith('http')
+          ? url
+          : '${BaseService.baseUrl}$url';
+      if (widget.service.getResolvedStreamUrl(normalizedUrl) == null) {
+        widget.service.prefetchStreamOnly(normalizedUrl);
+      }
+      Navigator.push(
+        context,
+        CupertinoPageRoute(
+          builder: (_) => VideoPlayerPage(
+            service: widget.service,
+            watchUrl: normalizedUrl,
+            title: content.title,
+            subtitle: content.watchSubtext,
+            posterUrl: content.backdropUrl,
+            dataType: content.contentType,
+            fallbackMovie: Movie(
+              title: content.title,
+              imageUrl: content.backdropUrl,
+              contentUrl: content.contentUrl,
+              dataEpisode: content.watchSubtext,
+              dataType: content.contentType,
+            ),
+          ),
+        ),
+      );
+    } else {
+      final movie = Movie(
+        title: content.title,
+        imageUrl: content.backdropUrl,
+        contentUrl: content.contentUrl,
+      );
+      Navigator.push(
+        context,
+        CupertinoPageRoute(
+          builder: (_) => ContentDetailsPage(
+            service: widget.service,
+            movie: movie,
+            profile: widget.profile,
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.featuredContent.isEmpty) return const SizedBox.shrink();
+
+    final size = MediaQuery.sizeOf(context);
+    final topPadding = MediaQuery.paddingOf(context).top;
+
+    // Full-screen hero height — fills to the natural content boundary
+    final heroHeight = size.height * 0.72;
+
+    return SizedBox(
+      height: heroHeight,
+      child: Stack(
+        children: [
+          // ── Swipeable Page View (touch-only, no arrows) ──
+          PageView.builder(
+            controller: _heroPageController,
+            onPageChanged: (index) {
+              setState(() {
+                _currentHeroIndex = index % widget.featuredContent.length;
+              });
+              _restartAutoScroll();
+            },
+            itemBuilder: (context, index) {
+              final realIndex = index % widget.featuredContent.length;
+              return _buildHeroItem(
+                widget.featuredContent[realIndex],
+                heroHeight,
+                topPadding,
+              );
+            },
+          ),
+
+          // ── Page Dots Indicator ──
+          if (widget.featuredContent.length > 1)
+            Positioned(
+              bottom: 20,
+              left: 0,
+              right: 0,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: List.generate(
+                  widget.featuredContent.length,
+                  (index) => AnimatedContainer(
+                    duration: const Duration(milliseconds: 300),
+                    margin: const EdgeInsets.symmetric(horizontal: 3),
+                    width: _currentHeroIndex == index ? 22 : 7,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(2),
+                      color: _currentHeroIndex == index
+                          ? Colors.white
+                          : Colors.white38,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeroItem(
+    FeaturedContent content,
+    double heroHeight,
+    double topPadding,
+  ) {
+    return GestureDetector(
+      onTap: () {
+        final movie = Movie(
+          title: content.title,
+          imageUrl: content.backdropUrl,
+          contentUrl: content.contentUrl,
+        );
+        Navigator.push(
+          context,
+          CupertinoPageRoute(
+            builder: (_) => ContentDetailsPage(
+              service: widget.service,
+              movie: movie,
+              profile: widget.profile,
+            ),
+          ),
+        );
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // ── Full-bleed Background Image ──
+          AppCachedImage(
+            imageUrl: content.backdropUrl,
+            fit: BoxFit.cover,
+            alignment: Alignment.topCenter,
+          ),
+
+          // ── Dark gradient overlay (bottom-heavy) ──
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.10),
+                    Colors.black.withValues(alpha: 0.15),
+                    Colors.black.withValues(alpha: 0.50),
+                    Colors.black.withValues(alpha: 0.88),
+                    Colors.black,
+                  ],
+                  stops: const [0.0, 0.25, 0.55, 0.78, 1.0],
+                ),
+              ),
+            ),
+          ),
+
+          // ── Content (bottom-aligned) ──
+          Positioned(
+            left: 20,
+            right: 20,
+            bottom: 36,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                // Category badge
+                if (content.category != null) ...[
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 3,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: AppColors.primary,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        content.category!,
+                        style: const TextStyle(
+                          color: Colors.white70,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                ],
+
+                // Title
+                Text(
+                  content.title,
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 30,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                    height: 1.1,
+                    shadows: [
+                      Shadow(
+                        color: Colors.black,
+                        blurRadius: 20,
+                        offset: Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+
+                // Meta: type • rating • year
+                _buildMetaRow(content),
+                const SizedBox(height: 14),
+
+                // Watch Now button
+                if (content.watchUrl != null)
+                  _buildPlayButton(content),
+
+                const SizedBox(height: 12),
+
+                // Description
+                if (content.description.isNotEmpty)
+                  Text(
+                    content.description,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white60,
+                      fontSize: 12,
+                      height: 1.5,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMetaRow(FeaturedContent content) {
+    final parts = <String>[];
+    if (content.contentType != null && content.contentType!.isNotEmpty) {
+      parts.add(content.contentType == 'tv' ? 'TV Show' : 'Movie');
+    }
+    if (content.ageRating != null) parts.add(content.ageRating!);
+    if (content.year != null) parts.add(content.year!);
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        if (content.rating != null) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF5C518),
+              borderRadius: BorderRadius.circular(3),
+            ),
+            child: Text(
+              'IMDb ${content.rating}',
+              style: const TextStyle(
+                color: Colors.black,
+                fontWeight: FontWeight.bold,
+                fontSize: 9,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
+        Text(
+          parts.join(' • '),
+          style: const TextStyle(
+            color: Colors.white60,
+            fontSize: 11,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPlayButton(FeaturedContent content) {
+    return PremiumWatchButton(
+      contentUrl: content.contentUrl,
+      service: widget.service,
+      profile: widget.profile,
+      onPlayTap: () => _openWatchLink(context, content),
+      title: 'مشاهدة الآن',
+      subtitle: content.watchSubtext,
+      contentType: content.contentType,
+      section: content.section,
+      posterUrl: content.backdropUrl,
+    );
+  }
+}

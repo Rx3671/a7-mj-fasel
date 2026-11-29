@@ -1,0 +1,175 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:fasel_plus/services/mirror_stream_service.dart';
+
+/// On-disk index of where things live on the mirror.
+///
+/// Resolving one episode costs five sequential requests:
+///
+/// ```
+/// /?s=<title>            search          ~1.0 s
+/// /seasons/<slug>        series overview ~0.9 s
+/// /series/<slug>-الموسم-N season page     ~0.9 s
+/// /episodes/<slug>       episode page     ~0.9 s
+/// /video_player?token=…  player page      ~1.0 s
+/// ```
+///
+/// The first three only discover *where* the content is, and that answer barely
+/// changes. Caching them means every later episode of the same season skips
+/// straight to the episode page: five hops become two, roughly 7.7 s → 2 s.
+///
+/// Entries expire after [ttl] so a rotated host or a rearranged catalogue is
+/// re-discovered instead of guessed.
+class MirrorIndexCache {
+  MirrorIndexCache._();
+
+  static final MirrorIndexCache instance = MirrorIndexCache._();
+
+  static const String _kSearch = 'mirror_index_search';
+  static const String _kEpisodes = 'mirror_index_episodes';
+
+  /// Pages change rarely; six hours keeps the index useful across a session
+  /// without holding a stale slug forever.
+  static const Duration ttl = Duration(hours: 6);
+
+  static const int maxEntries = 80;
+
+  // ── search → content page ────────────────────────────────────────────────
+
+  /// Cached content page URL for a search query.
+  Future<String?> contentPage(String query) async {
+    final entry = await _get(_kSearch, _normalize(query));
+    final url = entry?['url']?.toString() ?? '';
+    return url.isEmpty ? null : url;
+  }
+
+  Future<void> putContentPage(String query, String pageUrl) =>
+      _put(_kSearch, _normalize(query), {'url': pageUrl});
+
+  // ── (series page, season) → episode list ─────────────────────────────────
+
+  static String episodeKey(String seriesUrl, int season) =>
+      '${_normalize(seriesUrl)}|$season';
+
+  /// Cached episode links for a season, or null when absent or stale.
+  Future<List<MirrorEpisodeLink>?> episodes(
+    String seriesUrl,
+    int season,
+  ) async {
+    final entry = await _get(_kEpisodes, episodeKey(seriesUrl, season));
+    final raw = entry?['episodes'];
+    if (raw is! List) return null;
+
+    final out = <MirrorEpisodeLink>[];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final url = item['url']?.toString() ?? '';
+      if (url.isEmpty) continue;
+      out.add(
+        MirrorEpisodeLink(
+          url: url,
+          label: item['label']?.toString() ?? '',
+          number: (item['n'] as num?)?.toInt(),
+        ),
+      );
+    }
+    return out.isEmpty ? null : out;
+  }
+
+  Future<void> putEpisodes(
+    String seriesUrl,
+    int season,
+    List<MirrorEpisodeLink> episodes,
+  ) async {
+    if (episodes.isEmpty) return;
+    await _put(_kEpisodes, episodeKey(seriesUrl, season), {
+      'episodes': episodes
+          .map((e) => {'url': e.url, 'label': e.label, 'n': e.number})
+          .toList(),
+    });
+  }
+
+  Future<void> clear() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kSearch);
+    await prefs.remove(_kEpisodes);
+  }
+
+  Future<int> size() async =>
+      (await _read(_kSearch)).length + (await _read(_kEpisodes)).length;
+
+  // ── internals ────────────────────────────────────────────────────────────
+
+  static String _normalize(String value) =>
+      value.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+
+  Future<Map<String, dynamic>?> _get(String bucket, String key) async {
+    final entries = await _read(bucket);
+    final entry = entries[key];
+    if (entry == null) return null;
+
+    final at = DateTime.tryParse(entry['at']?.toString() ?? '');
+    if (at == null || DateTime.now().difference(at) > ttl) {
+      entries.remove(key);
+      await _write(bucket, entries);
+      return null;
+    }
+    return entry;
+  }
+
+  Future<void> _put(
+    String bucket,
+    String key,
+    Map<String, dynamic> value,
+  ) async {
+    final entries = await _read(bucket);
+    entries[key] = {...value, 'at': DateTime.now().toIso8601String()};
+
+    if (entries.length > maxEntries) {
+      final sorted = entries.entries.toList()
+        ..sort(
+          (a, b) => (b.value['at']?.toString() ?? '')
+              .compareTo(a.value['at']?.toString() ?? ''),
+        );
+      entries
+        ..clear()
+        ..addEntries(sorted.take(maxEntries));
+    }
+    await _write(bucket, entries);
+  }
+
+  Future<Map<String, Map<String, dynamic>>> _read(String bucket) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(bucket);
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return {};
+      return decoded.map(
+        (k, v) => MapEntry(
+          k.toString(),
+          v is Map ? Map<String, dynamic>.from(v) : <String, dynamic>{},
+        ),
+      );
+    } catch (e) {
+      // Storage unavailable: resolve normally instead of failing.
+      debugPrint('[MirrorIndex] read failed: $e');
+      return {};
+    }
+  }
+
+  Future<void> _write(
+    String bucket,
+    Map<String, Map<String, dynamic>> entries,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(bucket, jsonEncode(entries));
+    } catch (e) {
+      debugPrint('[MirrorIndex] write failed: $e');
+    }
+  }
+}

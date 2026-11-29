@@ -1,0 +1,1616 @@
+import 'dart:async';
+import 'dart:ui' hide TextStyle, Gradient;
+import 'dart:math' as math;
+import 'dart:ffi' hide Size;
+import 'package:ffi/ffi.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+import 'package:fasel_plus/core/models/domain_models.dart';
+import 'package:fasel_plus/core/models/watch_data.dart';
+import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/services/mirror_stream_service.dart';
+import 'package:fasel_plus/core/utils/top_notification.dart';
+import 'package:fasel_plus/core/utils/video_logger.dart';
+import 'package:fasel_plus/core/utils/html_parser.dart';
+import 'package:fasel_plus/core/widgets/app_back_button.dart';
+import 'package:fasel_plus/features/profile/downloads_page.dart';
+import 'package:fasel_plus/core/widgets/app_cached_image.dart';
+import 'package:fasel_plus/core/widgets/app_loader.dart';
+import 'package:fasel_plus/core/theme/design_system.dart';
+import 'package:fasel_plus/core/extensions/layout_extension.dart';
+import 'package:fasel_plus/core/constants/app_constants.dart' hide AppColors;
+part 'video_player_components.dart';
+
+/// A premium video player page inspired by the Fasel+ web player.
+/// Features: skip-intro, next-episode, autoplay countdown, double-tap seek,
+/// glassmorphism controls, and smooth animations.
+class VideoPlayerPage extends StatefulWidget {
+  final FaselService service;
+  final String watchUrl;
+  final String? title;
+  final String? subtitle;
+  final String? posterUrl;
+  final bool isLocalPage;
+  final String? dataType;
+  final Movie? fallbackMovie;
+  final bool isAutoNext;
+
+  /// Season and episode numbers of what is playing.
+  ///
+  /// Passed explicitly by the caller that knows them (`episodes_section`), so
+  /// the mirror is asked for *that* episode and the header can show it. The
+  /// watch page itself carries no episode labels.
+  final int? season;
+  final int? episode;
+
+  const VideoPlayerPage({
+    super.key,
+    required this.service,
+    required this.watchUrl,
+    this.title,
+    this.subtitle,
+    this.posterUrl,
+    this.isLocalPage = false,
+    this.dataType,
+    this.fallbackMovie,
+    this.isAutoNext = false,
+    this.season,
+    this.episode,
+  });
+
+  @override
+  State<VideoPlayerPage> createState() => _VideoPlayerPageState();
+}
+
+class _VideoPlayerPageState extends State<VideoPlayerPage>
+    with TickerProviderStateMixin, WidgetsBindingObserver {
+  // MediaKit core
+  late final Player _player;
+  late final VideoController _videoController;
+  WatchPageData? _watchData;
+  Future<WatchPageData?>? _fullWatchDataFuture;
+
+  bool _isLoading = true;
+  bool _hasError = false;
+  String _errorMessage = '';
+
+  // Granular notifiers — only rebuild the widgets that listen to them
+  final ValueNotifier<Duration> _positionNotifier = ValueNotifier(
+    Duration.zero,
+  );
+  final ValueNotifier<Duration> _durationNotifier = ValueNotifier(
+    Duration.zero,
+  );
+  final ValueNotifier<bool> _bufferingNotifier = ValueNotifier(false);
+  final ValueNotifier<bool> _playingNotifier = ValueNotifier(false);
+  final ValueNotifier<bool> _endedNotifier = ValueNotifier(false);
+
+  /// media_kit forwards every mpv `time-pos` event (24–60/s). The chrome only
+  /// needs ~10 ticks/s, and each push rebuilds the time row and seek bar.
+  DateTime _lastPositionPush = DateTime.fromMillisecondsSinceEpoch(0);
+  static const Duration _positionPushInterval = Duration(milliseconds: 100);
+
+  // Stale async guard: increments on every _loadVideo call
+  int _loadId = 0;
+  int _playerInitId = 0; // Guard for double initialization
+
+  /// Silent retries used when the very first load finishes without a stream
+  /// (faselplus' first request can fail while the retry succeeds).
+  int _autoRetryCount = 0;
+  static const int _maxAutoRetries = 2;
+
+  /// Guards against stacking two copies of the episodes sheet.
+  bool _episodesSheetOpen = false;
+
+  /// Whether the season/episode list was already recovered from the title page.
+  ///
+  /// One attempt only: the recovery is what fills a multi-season list when the
+  /// player was opened from a hero slider, and repeating it on every menu open
+  /// would hammer the title endpoint.
+  bool _seriesMetadataTried = false;
+
+  /// Watchlist state for the player's heart button.
+  bool _inWatchlist = false;
+  bool _watchlistBusy = false;
+
+  /// Guards the one-time "mark as finished" write.
+  bool _finishedMarked = false;
+
+  // Controls visibility
+  bool _showControls = true;
+  Timer? _hideControlsTimer;
+
+  // Skip intro
+  bool _showSkipIntro = false;
+
+  // Next episode
+  bool _showNextEpisode = false;
+
+  // Autoplay countdown
+  bool _showAutoplay = false;
+  int _autoplayCountdown = 5;
+  Timer? _autoplayTimer;
+  bool _autoplayCancelled = false;
+
+  // Seeking
+  bool _isSeeking = false;
+  double _seekPosition = 0;
+
+  // Volume
+  double _currentVolume = 1.0;
+
+  // Animation controllers
+  late AnimationController _controlsAnimController;
+  late Animation<double> _controlsOpacity;
+  late AnimationController _skipIntroAnimController;
+  late AnimationController _nextEpAnimController;
+
+  // Double tap seek
+  bool _showForwardSeek = false;
+  bool _showBackwardSeek = false;
+  Timer? _seekAnimTimer;
+
+  // Locked controls
+  bool _isLocked = false;
+
+  // Playback speed
+  double _playbackSpeed = 1.0;
+
+  // Quality switch
+  bool _isChangingQuality = false;
+  String _currentQualityLabel = 'تلقائي';
+
+  /// Label shown in the switch badge, and whether the switch failed.
+  String _qualityBadgeLabel = '';
+  bool _qualityBadgeFailed = false;
+
+  // Watch Progress throttling
+  double _lastSentPosition = -1;
+  int _lastSentPercent = -1;
+  DateTime _lastSentTime = DateTime.fromMillisecondsSinceEpoch(0);
+  Timer? _localSaveTimer;
+  bool _isDisposed = false;
+  bool _isTransitioningToNext = false;
+  bool _smartDownloadTriggered = false;
+  String? _currentResolvedStreamUrl;
+  final Set<String> _loadingEpisodeDownloads = {};
+
+  // Stream subscription management — prevent leaks after dispose
+  final List<StreamSubscription<dynamic>> _playerSubscriptions = [];
+
+  @override
+  void initState() {
+    super.initState();
+    CastService().addListener(_onCastServiceChanged);
+
+    // Force landscape orientation for the player
+    SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    // Hide system UI for immersive experience
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+
+    _controlsAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 300),
+    );
+    _controlsOpacity = Tween<double>(begin: 0, end: 1).animate(
+      CurvedAnimation(parent: _controlsAnimController, curve: Curves.easeInOut),
+    );
+    _controlsAnimController.value = 1.0;
+
+    _skipIntroAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 400),
+    );
+
+    _nextEpAnimController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 400),
+    );
+
+    // Initialize MediaKit Player - 4MB initial buffer for fast first-frame
+    // The player will dynamically buffer more as needed during playback
+    _player = Player(
+      configuration: const PlayerConfiguration(
+        bufferSize: 4 * 1024 * 1024, // 4MB: 8x faster first-frame vs 32MB
+      ),
+    );
+    _videoController = VideoController(_player);
+
+    // Enable wakelock so screen doesn't sleep during playback
+    WakelockPlus.enable();
+
+    // Listeners for MediaKit — stored for proper cancellation in dispose()
+    _playerSubscriptions.addAll([
+      _player.stream.position.listen((pos) {
+        if (!mounted) return;
+        final now = DateTime.now();
+        if (now.difference(_lastPositionPush) < _positionPushInterval) return;
+        _lastPositionPush = now;
+        _positionNotifier.value = pos;
+        _onVideoUpdate();
+      }),
+      _player.stream.duration.listen((dur) => _durationNotifier.value = dur),
+      _player.stream.buffering.listen((buf) => _bufferingNotifier.value = buf),
+      _player.stream.playing.listen((playing) => _playingNotifier.value = playing),
+      _player.stream.completed.listen((completed) {
+        if (completed) _onVideoEnded();
+      }),
+    ]);
+
+    _localSaveTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _saveAndSyncProgress(localOnly: true),
+    );
+    WidgetsBinding.instance.addObserver(this);
+
+    _loadVideo();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached) {
+      _saveAndSyncProgress(forced: true);
+    }
+  }
+
+  // ==============================================================
+  final Stopwatch _loadStopwatch = Stopwatch();
+  bool _firstFrameLogged = false;
+  bool _resumeApplied = false;
+
+  /// Identity of the item playing, used to keep or drop cached quality links.
+  String get _qualityKey =>
+      '${widget.title ?? ''}|${widget.season ?? 0}|${widget.episode ?? 0}|'
+      '${widget.watchUrl.hashCode}';
+
+  // VIDEO LOADING
+  // ==============================================================
+
+  Future<void> _loadVideo() async {
+    _loadStopwatch.reset();
+    _loadStopwatch.start();
+    VideoLogger.log(PlayerOp.init, 'Loading Video Flow Started (t=0ms)');
+    VideoLogger.log(
+      PlayerOp.init,
+      'Hint: s=${widget.season} e=${widget.episode} type=${widget.dataType}',
+    );
+    final currentLoadId = ++_loadId;
+
+    // A different item is starting: drop the previous quality URLs so a stale
+    // season/episode set can never be reused for this one.
+    QualityLinkCache.instance.retain(_qualityKey);
+
+    // Cancel timers from previous load
+    _hideControlsTimer?.cancel();
+    _autoplayTimer?.cancel();
+    _autoplayTimer = null;
+    _seekAnimTimer?.cancel();
+
+    // Stop previous playback in MediaKit (fire-and-forget on first load)
+    unawaited(_player.stop());
+
+    // Reset ALL transient playback state so nothing leaks from previous episode
+    _watchData = null;
+    _fullWatchDataFuture = null;
+    _showSkipIntro = false;
+    _showNextEpisode = false;
+    _showAutoplay = false;
+    _autoplayCancelled = false;
+    _autoplayCountdown = 5;
+    _isSeeking = false;
+    _seekPosition = 0;
+    _showForwardSeek = false;
+    _showBackwardSeek = false;
+    _isChangingQuality = false;
+    _currentQualityLabel = 'تلقائي';
+    _positionNotifier.value = Duration.zero;
+    _durationNotifier.value = Duration.zero;
+    _bufferingNotifier.value = false;
+    _playingNotifier.value = false;
+    _endedNotifier.value = false;
+    _skipIntroAnimController.reset();
+    _nextEpAnimController.reset();
+    _lastSentPosition = -1;
+    _lastSentPercent = -1;
+    _lastSentTime = DateTime.fromMillisecondsSinceEpoch(0);
+    _smartDownloadTriggered = false;
+    _currentResolvedStreamUrl = null;
+
+    try {
+      setState(() {
+        _isLoading = true;
+        _hasError = false;
+        _showControls = true;
+      });
+      _controlsAnimController.value = 1.0;
+
+      if (widget.isLocalPage) {
+        setState(() {
+          _isLoading = false;
+        });
+        _initializePlayer(widget.watchUrl, currentLoadId);
+        return;
+      }
+
+      bool fastUrlReceived = false;
+
+      widget.service
+          .fetchWatchStartupData(
+            widget.watchUrl,
+            seriesTitleHint: widget.title,
+            seasonHint: widget.season,
+            episodeHint: widget.episode,
+            subtitleHint: widget.subtitle,
+            isSeriesHint: widget.dataType == null
+                ? null
+                : widget.dataType == 'series',
+            onStreamReady: (fastStreamUrl) {
+              if (currentLoadId != _loadId || !mounted) return;
+              if (fastStreamUrl.isNotEmpty && !fastUrlReceived) {
+                fastUrlReceived = true;
+                VideoLogger.log(
+                  PlayerOp.network,
+                  'Stream resolved in ${_loadStopwatch.elapsedMilliseconds}ms: $fastStreamUrl',
+                );
+                _initializePlayer(fastStreamUrl, currentLoadId);
+              }
+            },
+          )
+          .then((data) {
+            if (currentLoadId != _loadId || !mounted) return;
+
+            if (data == null) {
+              if (!fastUrlReceived) {
+                setState(() {
+                  _isLoading = false;
+                  _hasError = true;
+                  _errorMessage =
+                      'الخادم أرجع صفحة غير صالحة أو فشل تحميل البيانات';
+                });
+              }
+              return;
+            }
+
+            setState(() {
+              _watchData = data;
+            });
+            _cacheQualityLinks(data);
+            _prefetchNextEpisode(data);
+            _refreshWatchlistState();
+
+            // If the player is already initialized from fastUrl and we just received resumePercentage, jump now.
+            if (fastUrlReceived &&
+                data.resumePercentage != null) {
+              final double p = data.resumePercentage!;
+              if (p > 0.02 && p < 0.95 && _seekPosition == 0.0) {
+                _seekPosition = p;
+                _player.seek(
+                  Duration(
+                    milliseconds:
+                        (p * _player.state.duration.inMilliseconds)
+                            .toInt(),
+                  ),
+                );
+              }
+            }
+
+            // Save watch history (fire-and-forget)
+            if (data.watchHistoryAction != null &&
+                data.watchHistoryTitle != null) {
+              widget.service
+                  .saveWatchHistory(
+                    action: data.watchHistoryAction!,
+                    title: data.watchHistoryTitle!,
+                    episode: data.watchHistoryEpisode ?? '',
+                    type: data.watchHistoryType ?? '',
+                    section: data.watchHistorySection ?? '',
+                  )
+                  .catchError((e) {
+                    VideoLogger.error('Watch history save failed', e);
+                    return false;
+                  });
+            }
+
+            if (!fastUrlReceived) {
+              String? fallbackStream = data.streamUrl;
+              if ((fallbackStream == null || fallbackStream.isEmpty) &&
+                  data.qualities != null &&
+                  data.qualities!.isNotEmpty) {
+                fallbackStream =
+                    data.qualities!['تلقائي'] ??
+                    data.qualities!['1080p'] ??
+                    data.qualities!.values.first;
+                debugPrint(
+                  'Fallback stream chosen from qualities: $fallbackStream',
+                );
+              }
+
+              if (fallbackStream != null && fallbackStream.isNotEmpty) {
+                fastUrlReceived = true;
+                VideoLogger.log(
+                  PlayerOp.network,
+                  'Fallback stream chosen: $fallbackStream',
+                );
+                _initializePlayer(fallbackStream, currentLoadId);
+              } else if (!_scheduleAutoRetry(currentLoadId)) {
+                setState(() {
+                  _isLoading = false;
+                  _hasError = true;
+                  _errorMessage = 'لم يتم العثور على روابط للبث';
+                });
+              }
+            }
+          })
+          .catchError((e) {
+            VideoLogger.error('Video load fetchWatchPageData failed', e);
+            if (currentLoadId != _loadId || !mounted) return;
+            if (!fastUrlReceived && !_scheduleAutoRetry(currentLoadId)) {
+              setState(() {
+                _isLoading = false;
+                _hasError = true;
+                _errorMessage = 'حدث خطأ في تحميل الفيديو';
+              });
+            }
+          });
+    } catch (e) {
+      VideoLogger.error('Video load outer try block failed', e);
+    }
+  }
+
+  /// Retries the load silently when the first attempt ends without a stream.
+  ///
+  /// The mirror resolution is normally warm by the second attempt, and
+  /// faselplus' first request is the piece that fails transiently — that is why
+  /// tapping "إعادة المحاولة" used to work while the first open did not.
+  /// Returns `true` when a retry was scheduled (caller should not show an error).
+  bool _scheduleAutoRetry(int loadId) {
+    if (_autoRetryCount >= _maxAutoRetries) return false;
+    _autoRetryCount++;
+    VideoLogger.log(
+      PlayerOp.network,
+      'Auto-retry $_autoRetryCount/$_maxAutoRetries after empty stream',
+    );
+    Future.delayed(const Duration(milliseconds: 700), () {
+      if (!mounted || loadId != _loadId) return;
+      widget.service.invalidateWatchPageCache(widget.watchUrl);
+      _loadVideo();
+    });
+    return true;
+  }
+
+  Future<WatchPageData?> _ensureFullWatchData() {
+    final existing = _fullWatchDataFuture;
+    if (existing != null) return existing;
+    if (_watchData != null && !_watchData!.isPartial) {
+      return Future.value(_watchData);
+    }
+
+    final future = widget.service
+        .fetchWatchPageData(
+          widget.watchUrl,
+          seriesTitleHint: widget.title,
+          seasonHint: widget.season,
+          episodeHint: widget.episode,
+          subtitleHint: widget.subtitle,
+          isSeriesHint: widget.dataType == null
+              ? null
+              : widget.dataType == 'series',
+        )
+        .then((data) {
+          if (!mounted || data == null) return data;
+          setState(() {
+            _watchData = data;
+          });
+          _cacheQualityLinks(data);
+          _prefetchNextEpisode(data);
+          _refreshWatchlistState();
+          return data;
+        })
+        .whenComplete(() {
+          _fullWatchDataFuture = null;
+        });
+
+    _fullWatchDataFuture = future;
+    return future;
+  }
+
+  Future<void> _setMpvProperty(String name, String value) async {
+    try {
+      final handleAddress = await _player.handle;
+      if (handleAddress > 0) {
+        final dylib = DynamicLibrary.process();
+        final mpvSetPropertyString = dylib.lookupFunction<
+            Int32 Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>),
+            int Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>)
+        >('mpv_set_property_string');
+
+        final namePtr = name.toNativeUtf8();
+        final valuePtr = value.toNativeUtf8();
+        try {
+          mpvSetPropertyString(
+            Pointer<Void>.fromAddress(handleAddress),
+            namePtr,
+            valuePtr,
+          );
+          VideoLogger.log(PlayerOp.playback, 'Set MPV property: $name = $value');
+        } finally {
+          calloc.free(namePtr);
+          calloc.free(valuePtr);
+        }
+      }
+    } catch (e) {
+      VideoLogger.error('Failed to set MPV property $name', e);
+    }
+  }
+
+  Future<void> _initializePlayer(String streamUrl, int loadIdRef) async {
+    _currentResolvedStreamUrl = streamUrl;
+    _autoRetryCount = 0;
+
+    // ── Fast-start optimization ──────────────────────────────────────────────
+    // If the URL is a master.m3u8 (ABR playlist) AND we already have specific
+    // quality URLs from the HTML scraper, use the specific quality URL directly.
+    // This skips mpv's ABR probing: no downloading 5 quality playlists + 10
+    // test segments before playback starts. Massive speedup (saves 2-4 seconds).
+    String resolvedUrl = streamUrl;
+    if (streamUrl.contains('master') &&
+        _watchData?.qualities != null &&
+        _watchData!.qualities!.isNotEmpty) {
+      final specificUrl =
+          _watchData!.qualities!['تلقائي'] ??
+          _watchData!.qualities!['1080p'] ??
+          _watchData!.qualities!['HD 1080'] ??
+          _watchData!.qualities!.values.first;
+      if (specificUrl.isNotEmpty && !specificUrl.contains('master')) {
+        resolvedUrl = specificUrl;
+        VideoLogger.log(
+          PlayerOp.network,
+          'ABR bypass: using specific quality URL → ${specificUrl.split('/').last}',
+        );
+      }
+    }
+
+    VideoLogger.log(PlayerOp.init, 'Player INIT Process for: $resolvedUrl');
+    final currentInitId = ++_playerInitId;
+    _firstFrameLogged = false;
+    _resumeApplied = false;
+    // A fresh load may belong to another title, so allow one new recovery.
+    _seriesMetadataTried = false;
+    _finishedMarked = false;
+
+    try {
+      // ── mpv fast-start properties ────────────────────────────────────────
+      // probesize:       how much data to analyze before reporting stream info
+      //                  default = 5MB  →  256KB  (saves 2-3 seconds on HLS)
+      // analyzeduration: how long to spend analyzing
+      //                  default = 5s   →  0.5s   (avoids long initial stall)
+      // These must be set BEFORE open() to take effect on the first load.
+      await _setMpvProperty('demuxer-lavf-probesize', '262144');     // 256KB
+      await _setMpvProperty('demuxer-lavf-analyzeduration', '500000'); // 0.5s
+
+      await _player.open(
+        Media(resolvedUrl),
+        play: true,
+      );
+
+      // Apply initial state (resume, speed, etc.)
+      if (_isChangingQuality ||
+          (_watchData?.resumePercentage != null && _seekPosition == 0.0)) {
+        final double p =
+            _isChangingQuality
+                ? _seekPosition
+                : (_watchData?.resumePercentage ?? 0.0);
+        if (p > 0.02 && p < 0.95) {
+          // Skip Duration.zero emits to avoid seeking to the wrong position
+          _player.stream.duration
+              .where((d) => d > Duration.zero)
+              .first
+              .then((duration) {
+            _player.seek(
+              Duration(milliseconds: (p * duration.inMilliseconds).toInt()),
+            );
+            VideoLogger.log(
+              PlayerOp.playback,
+              'Auto-resumed to ${(p * 100).toStringAsFixed(1)}%',
+            );
+          });
+        }
+        _isChangingQuality = false;
+      }
+      
+      // Sync speed
+      if (_playbackSpeed != 1.0) {
+        _player.setRate(_playbackSpeed);
+      }
+
+      VideoLogger.log(
+        PlayerOp.playback,
+        '[PLAYER_TIMING] stage=controller_init total=${_loadStopwatch.elapsedMilliseconds}ms',
+      );
+
+      if (mounted) {
+        setState(() => _isLoading = false);
+        _startHideControlsTimer();
+      }
+    } catch (e, stack) {
+      VideoLogger.error('Video initialization failed', e, stack);
+      if (loadIdRef != _loadId || currentInitId != _playerInitId || !mounted) {
+        return;
+      }
+
+      setState(() {
+        _isLoading = false;
+        _hasError = true;
+        _errorMessage = 'فشل في تشغيل الفيديو';
+      });
+    }
+  }
+
+
+  // ==============================================================
+  // LOCAL CONTINUE WATCHING
+  // ==============================================================
+
+  // ==============================================================
+  // QUALITY LINK CACHE
+  // ==============================================================
+
+  /// Warms the next episode while the current one plays, so "next" is instant.
+  ///
+  /// Runs only after the current stream is live and only when the next episode
+  /// is actually known; failures are ignored because this is an optimisation.
+  Future<void> _prefetchNextEpisode(WatchPageData data) async {
+    final nextUrl = data.nextEpisodeUrl;
+    if (nextUrl == null || nextUrl.isEmpty) return;
+
+    final season = _resumeSeasonNumber();
+    final nextEpisode = (_resumeEpisodeNumber() ?? 1) + 1;
+
+    // Give the current playback a moment before spending bandwidth on the next.
+    await Future<void>.delayed(const Duration(seconds: 6));
+    if (!mounted) return;
+
+    widget.service.prefetchStreamOnly(
+      nextUrl,
+      seriesTitleHint: widget.title ?? data.title,
+      isSeriesHint: true,
+      seasonHint: season,
+      episodeHint: nextEpisode,
+    );
+  }
+
+  /// Keeps this item's quality URLs so a later switch is instant.
+  ///
+  /// Only real quality buttons are stored; a single fallback URL means the
+  /// mirror had no qualities this time, so the cache is dropped instead of
+  /// pinning a stale one.
+  void _cacheQualityLinks(WatchPageData data) {
+    final qualities = data.qualities;
+    if (qualities == null || qualities.isEmpty) {
+      QualityLinkCache.instance.retain(_qualityKey);
+      return;
+    }
+    QualityLinkCache.instance.store(_qualityKey, qualities);
+  }
+
+  /// Seeks back to the stored position once, on the first frame.
+  ///
+  /// Runs after the first frame so the seek lands on a live playlist.
+  Future<void> _applyResume() async {    if (_resumeApplied) return;
+    _resumeApplied = true;
+
+    final title = _resumeTitle();
+    if (title == null || title.isEmpty) return;
+
+    final saved = await ResumeStore.resumeFor(
+      title: title,
+      season: _resumeSeasonNumber(),
+      episode: _resumeEpisodeNumber(),
+    );
+    if (!mounted || saved == null) return;
+
+    VideoLogger.log(PlayerOp.playback, 'Resume at ${saved.inSeconds}s');
+    await _player.seek(saved);
+  }
+
+  // ==============================================================
+  // VIDEO UPDATE LISTENER
+  // ==============================================================
+
+  void _onVideoUpdate() {
+    if (!mounted) return;
+
+    final posSeconds = _player.state.position.inMilliseconds / 1000.0;
+    bool needsRebuild = false;
+
+    // First frame logging
+    if (!_firstFrameLogged && _player.state.position > Duration.zero) {
+      _firstFrameLogged = true;
+      VideoLogger.log(PlayerOp.playback, 'First frame rendered');
+      _applyResume();
+    }
+
+    // Skip intro visibility
+    if (_watchData?.hasSkipIntro == true) {
+      final shouldShow = posSeconds >= (_watchData!.skipIntroStart ?? 0) &&
+                        posSeconds <= (_watchData!.skipIntroEnd ?? 0);
+      if (shouldShow != _showSkipIntro) {
+        _showSkipIntro = shouldShow;
+        needsRebuild = true;
+        if (shouldShow) {
+          _skipIntroAnimController.forward();
+        } else {
+          _skipIntroAnimController.reverse();
+        }
+      }
+    }
+
+    // Next episode & Autoplay
+    if (_watchData?.hasNextEpisode == true && _watchData?.nextEpisodeShowTime != null) {
+      final shouldShow = posSeconds >= _watchData!.nextEpisodeShowTime!;
+      if (shouldShow != _showNextEpisode) {
+        _showNextEpisode = shouldShow;
+        needsRebuild = true;
+        if (shouldShow) {
+          _nextEpAnimController.forward();
+          if (_watchData!.hasAutoplay && !_autoplayCancelled) _startAutoplayCountdown();
+        } else {
+          _nextEpAnimController.reverse();
+          _cancelAutoplayTimer();
+        }
+      }
+    }
+
+    if (needsRebuild) setState(() {});
+  }
+
+  void _onVideoEnded() {
+    if (_watchData?.hasAutoplay == true && !_autoplayCancelled) {
+      _playNextEpisode();
+    } else {
+      _endedNotifier.value = true;
+      _setControlsVisible(true);
+    }
+  }
+
+  // ==============================================================
+  // AUTOPLAY COUNTDOWN
+  // ==============================================================
+
+  void _startAutoplayCountdown() {
+    if (_autoplayTimer != null) return;
+    _autoplayCountdown = _watchData?.autoplayCountdown ?? 5;
+    setState(() => _showAutoplay = true);
+
+    _autoplayTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      setState(() {
+        _autoplayCountdown--;
+      });
+      if (_autoplayCountdown <= 0) {
+        timer.cancel();
+        _playNextEpisode();
+      }
+    });
+  }
+
+  void _cancelAutoplay() {
+    _cancelAutoplayTimer();
+    setState(() {
+      _autoplayCancelled = true;
+      _showAutoplay = false;
+    });
+  }
+
+  void _cancelAutoplayTimer() {
+    _autoplayTimer?.cancel();
+    _autoplayTimer = null;
+  }
+
+  // ==============================================================
+  // WATCH PROGRESS LOGGING
+  // ==============================================================
+
+  void _saveAndSyncProgress({bool localOnly = false, bool forced = false}) {
+    if (_isDisposed || _watchData == null || _watchData?.playbackId == null) return;
+
+    final durationSeconds = _player.state.duration.inMilliseconds / 1000.0;
+    if (durationSeconds <= 0) return;
+
+    final positionSeconds = _player.state.position.inMilliseconds / 1000.0;
+    final percent = ((positionSeconds / durationSeconds) * 100).floor().clamp(
+      0,
+      100,
+    );
+
+    if (!localOnly && !forced) {
+      final now = DateTime.now();
+      final timeSinceLastSend = now.difference(_lastSentTime).inSeconds;
+      final percentChange = (percent - _lastSentPercent).abs();
+
+      if (timeSinceLastSend < 15 && percentChange < 5) return;
+      if (positionSeconds == _lastSentPosition) return;
+    }
+
+    if (!localOnly) {
+      _lastSentPosition = positionSeconds;
+      _lastSentPercent = percent;
+      _lastSentTime = DateTime.now();
+    }
+
+    final String uniqueKey = _watchData?.playbackId ?? '';
+
+    final snapshot = WatchProgressSnapshot(
+      key: uniqueKey,
+      playbackId: uniqueKey,
+      titleId: _watchData?.watchHistoryTitle ?? '',
+      type: _watchData?.watchHistoryType ?? '',
+      section: _watchData?.watchHistorySection ?? '',
+      season: _watchData?.watchHistorySeason,
+      episode: _watchData?.watchHistoryEpisode ?? '',
+      position: positionSeconds,
+      percent: percent,
+      updatedAt: DateTime.now().millisecondsSinceEpoch,
+    );
+
+    if (localOnly) {
+      WatchProgressManager().saveLocally(snapshot);
+    } else {
+      WatchProgressManager().sendToServer(snapshot);
+    }
+
+    // Local continue-watching record: full title + season + episode + time.
+    final resumeTitle = _resumeTitle();
+    if (resumeTitle != null && resumeTitle.isNotEmpty) {
+      unawaited(
+        ResumeStore.save(
+          title: resumeTitle,
+          season: _resumeSeasonNumber(),
+          episode: _resumeEpisodeNumber(),
+          posterUrl: widget.posterUrl ?? _watchData?.posterUrl,
+          position: _player.state.position,
+          duration: _player.state.duration,
+        ),
+      );
+    }
+
+    // Near the end the title belongs in «تمت مشاهدتها», not in
+    // «متابعة المشاهدة». The rule lives in the store so it can be tested:
+    // 13 minutes or less remaining, and the viewer past the midpoint.
+    // Without this nothing ever reached that list: the store had markFinished,
+    // but the player never called it.
+    if (!_finishedMarked &&
+        resumeTitle != null &&
+        resumeTitle.isNotEmpty &&
+        ResumeStore.isFinishedPosition(
+          _player.state.position,
+          _player.state.duration,
+        )) {
+      _finishedMarked = true;
+      unawaited(
+        ResumeStore.markFinished(
+          title: resumeTitle,
+          season: _resumeSeasonNumber(),
+          episode: _resumeEpisodeNumber(),
+          posterUrl: widget.posterUrl ?? _watchData?.posterUrl,
+        ),
+      );
+    }
+
+    if (percent >= 90 && !_smartDownloadTriggered) {
+      _triggerSmartDownloads();
+    }
+  }
+
+  /// Title used for the local resume record: the series/movie name where the
+  /// app knows it, falling back to the page title.
+  String? _resumeTitle() {
+    final movie = widget.fallbackMovie;
+    if (movie != null) return movie.title;
+    final t = widget.title?.trim();
+    if (t != null && t.isNotEmpty) return t;
+    return _watchData?.title.trim();
+  }
+
+  /// Episode number of the local record; the page knows it as the history
+  /// episode, otherwise the numeric part of the subtitle.
+  int? _resumeEpisodeNumber() {
+    final known = _watchData?.watchHistoryEpisode;
+    if (known == null) return null;
+    final direct = int.tryParse(known.toString());
+    if (direct != null) return direct;
+    final m = RegExp(r'\d+').firstMatch(known.toString());
+    return m == null ? null : int.tryParse(m.group(0)!);
+  }
+
+  /// Season number of the local record (the page stores it as text).
+  int? _resumeSeasonNumber() {
+    final known = _watchData?.watchHistorySeason;
+    if (known == null) return null;
+    final direct = int.tryParse(known.toString());
+    if (direct != null) return direct;
+    final m = RegExp(r'\d+').firstMatch(known.toString());
+    return m == null ? null : int.tryParse(m.group(0)!);
+  }
+
+  // ==============================================================
+  // CONTROLS
+  // ==============================================================
+
+  void _startHideControlsTimer() {
+    _hideControlsTimer?.cancel();
+    _hideControlsTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _player.state.playing && !_isSeeking) {
+        _setControlsVisible(false);
+      }
+    });
+  }
+
+  void _setControlsVisible(bool visible) {
+    setState(() => _showControls = visible);
+    if (visible) {
+      _controlsAnimController.forward();
+      _startHideControlsTimer();
+    } else {
+      _controlsAnimController.reverse();
+    }
+  }
+
+  void _toggleControls() {
+    if (_isLocked) {
+      // When locked, show unlock button only
+      setState(() => _showControls = !_showControls);
+      if (_showControls) {
+        _hideControlsTimer?.cancel();
+        _hideControlsTimer = Timer(const Duration(seconds: 3), () {
+          if (mounted) setState(() => _showControls = false);
+        });
+      }
+      return;
+    }
+    _setControlsVisible(!_showControls);
+  }
+
+  void _togglePlayPause() {
+    if (CastService().isCasting) {
+      final isPlaying = _playingNotifier.value;
+      if (isPlaying) {
+        CastService().pause();
+        _playingNotifier.value = false;
+      } else {
+        CastService().play();
+        _playingNotifier.value = true;
+      }
+      return;
+    }
+
+    final isPlaying = _player.state.playing;
+    final isEnded =
+        _player.state.position >= _player.state.duration && _player.state.duration > Duration.zero;
+
+    if (isEnded) {
+      _player.seek(Duration.zero);
+      _player.play();
+      _startHideControlsTimer();
+    } else if (isPlaying) {
+      _saveAndSyncProgress(forced: true);
+      _player.pause();
+      _setControlsVisible(true);
+      _hideControlsTimer?.cancel();
+    } else {
+      _player.play();
+      _startHideControlsTimer();
+    }
+  }
+
+  void _seekRelative(int seconds) {
+    if (CastService().isCasting) {
+      final current = _positionNotifier.value;
+      var target = current + Duration(seconds: seconds);
+      if (target < Duration.zero) target = Duration.zero;
+      final duration = _durationNotifier.value;
+      if (target > duration) target = duration;
+      _positionNotifier.value = target;
+      CastService().seek(target);
+      return;
+    }
+
+    final current = _player.state.position;
+    final duration = _player.state.duration;
+    var target = current + Duration(seconds: seconds);
+    if (target < Duration.zero) target = Duration.zero;
+    if (target > duration) target = duration;
+    _player.seek(target);
+  }
+
+  void _onDoubleTapLeft() {
+    _seekRelative(-10);
+    setState(() => _showBackwardSeek = true);
+    _seekAnimTimer?.cancel();
+    _seekAnimTimer = Timer(const Duration(milliseconds: 800), () {
+      if (mounted) setState(() => _showBackwardSeek = false);
+    });
+  }
+
+  void _onDoubleTapRight() {
+    _seekRelative(10);
+    setState(() => _showForwardSeek = true);
+    _seekAnimTimer?.cancel();
+    _seekAnimTimer = Timer(const Duration(milliseconds: 800), () {
+      if (mounted) setState(() => _showForwardSeek = false);
+    });
+  }
+
+  void _skipIntro() {
+    if (_watchData?.skipIntroEnd != null) {
+      _player.seek(
+        Duration(milliseconds: (_watchData!.skipIntroEnd! * 1000).toInt()),
+      );
+      setState(() => _showSkipIntro = false);
+    }
+  }
+
+  void _playNextEpisode() {
+    _cancelAutoplayTimer();
+    _saveAndSyncProgress(forced: true);
+    _player.pause();
+
+    if (_watchData?.nextEpisodeUrl != null) {
+      setState(() => _isTransitioningToNext = true);
+
+      // Prefetch next episode stream before navigation.
+      widget.service.prefetchStreamOnly(_watchData!.nextEpisodeUrl!);
+
+      // Resolve actual next episode title/number from current data
+      String nextSubtitle = 'الحلقة التالية';
+      if (_watchData != null && _watchData!.episodes.isNotEmpty) {
+        try {
+          final nextEp = _watchData!.episodes.firstWhere(
+            (e) => e.watchUrl == _watchData!.nextEpisodeUrl,
+          );
+          nextSubtitle = nextEp.title;
+        } catch (_) {
+          // Fallback to "الحلقة التالية" if not found in current season list
+        }
+      }
+
+      Navigator.pushReplacement(
+        context,
+        PageRouteBuilder(
+          pageBuilder: (context, anim, secondaryAnim) => VideoPlayerPage(
+            service: widget.service,
+            watchUrl: _watchData!.nextEpisodeUrl!,
+            title: widget.title,
+            subtitle: nextSubtitle,
+            isAutoNext: true,
+          ),
+          transitionsBuilder: (context, anim, secondaryAnim, child) {
+            return FadeTransition(opacity: anim, child: child);
+          },
+          transitionDuration: const Duration(milliseconds: 500),
+        ),
+      );
+    }
+  }
+
+  void _toggleVolume() {
+    setState(() {
+      _currentVolume = _currentVolume > 0 ? 0 : 1.0;
+      _player.setVolume(_currentVolume * 100); // MediaKit uses 0-100
+    });
+  }
+
+  String _formatDuration(Duration d) {
+    final hours = d.inHours;
+    final minutes = d.inMinutes.remainder(60);
+    final seconds = d.inSeconds.remainder(60);
+    if (hours > 0) {
+      return '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+    }
+    return '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}';
+  }
+
+  // ---------------------------------------------------------------
+  // SAFE BACK NAVIGATION
+  // Awaiting stop() before pop() prevents the Windows D3D crash:
+  // Video widget (and its D3D Texture) must NOT be destroyed while
+  // the mpv GPU thread is still writing frames to that texture.
+  // ---------------------------------------------------------------
+  bool _isExiting = false;
+
+  Future<void> _safeExitPlayer() async {
+    if (_isExiting) return; // Guard against double-tap
+    _isExiting = true;
+
+    // 1. Pause immediately for instant UX feedback
+    _player.pause();
+
+    // 2. Fully stop mpv and wait for the native thread to flush
+    try {
+      await _player.stop();
+    } catch (_) {}
+
+    // 3. Give the GPU/ANGLE thread 80ms to finish its in-flight frame
+    //    This is the key fix: navigator.pop() destroys the Video widget
+    //    (= D3D texture) synchronously. Without this delay the GPU thread
+    //    still holds a reference to the freed texture → SIGABRT.
+    await Future.delayed(const Duration(milliseconds: 80));
+
+    // 4. Now it's safe to pop — Video widget will be removed from tree
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  void dispose() {
+    _isDisposed = true; // Set first to prevent callbacks from firing
+    CastService().removeListener(_onCastServiceChanged);
+    if (CastService().isCasting) {
+      CastService().disconnect();
+    }
+    _saveAndSyncProgress(forced: true);
+
+    WakelockPlus.disable();
+    _localSaveTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _hideControlsTimer?.cancel();
+    _autoplayTimer?.cancel();
+
+    // Cancel all stream subscriptions before disposing the player
+    for (final sub in _playerSubscriptions) {
+      sub.cancel();
+    }
+
+    // Safe disposal: use Future.delayed(150ms) so the mpv GPU thread has
+    // time to finish its current in-flight frame before the native handle
+    // is freed. postFrameCallback fires too early (same frame as dispose)
+    // and doesn't give enough time for the Windows ANGLE thread to flush.
+    final playerToDispose = _player;
+    Future.delayed(const Duration(milliseconds: 150), () {
+      playerToDispose.dispose();
+    });
+
+    _controlsAnimController.dispose();
+    _skipIntroAnimController.dispose();
+    _nextEpAnimController.dispose();
+    _positionNotifier.dispose();
+    _durationNotifier.dispose();
+    _bufferingNotifier.dispose();
+    _playingNotifier.dispose();
+    _endedNotifier.dispose();
+
+    // Restore orientation only if we are truly closing the player
+    if (!_isTransitioningToNext) {
+      SystemChrome.setPreferredOrientations([
+        DeviceOrientation.portraitUp,
+        DeviceOrientation.portraitDown,
+        DeviceOrientation.landscapeLeft,
+        DeviceOrientation.landscapeRight,
+      ]);
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
+
+    super.dispose();
+  }
+
+  void _onCastServiceChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _triggerSmartDownloads() {
+    if (_smartDownloadTriggered) return;
+    final nextEpUrl = _watchData?.nextEpisodeUrl;
+    if (nextEpUrl == null || nextEpUrl.isEmpty) return;
+
+    _smartDownloadTriggered = true;
+    DownloadManager().triggerSmartDownloads(
+      currentEpisodeUrl: widget.watchUrl,
+      nextEpisodeUrl: nextEpUrl,
+      seriesTitle: _watchData?.title ?? widget.title ?? 'مسلسل',
+    );
+  }
+
+  void _startCastFlow(CastDevice device) async {
+    final streamUrl = _currentResolvedStreamUrl ?? _watchData?.streamUrl;
+    if (streamUrl == null || streamUrl.isEmpty) {
+      TopNotification.show(
+        context,
+        message: 'عذراً، لم يتم العثور على رابط فيديو صالح للبث اللاسلكي',
+        type: NotificationType.error,
+      );
+      return;
+    }
+
+    _player.pause();
+    
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(
+        child: AppLoader(size: AppLoader.medium),
+      ),
+    );
+
+    final success = await CastService().connectAndCast(device, streamUrl);
+    
+    if (mounted) {
+      Navigator.pop(context); // Close loading dialog
+    }
+
+    if (!mounted) return;
+
+    if (success) {
+      _playingNotifier.value = true;
+      final localPos = _player.state.position;
+      if (localPos > Duration.zero) {
+        CastService().seek(localPos);
+      }
+      
+      TopNotification.show(
+        context,
+        message: 'تم الاتصال وبدء البث على ${device.name}',
+        type: NotificationType.success,
+      );
+      setState(() {});
+    } else {
+      TopNotification.show(
+        context,
+        message: 'فشل الاتصال بالشاشة الذكية',
+        type: NotificationType.error,
+      );
+      _player.play();
+    }
+  }
+
+  // ==============================================================
+  // BUILD
+  // ==============================================================
+
+  @override
+  Widget build(BuildContext context) {
+    final safePadding = MediaQuery.of(context).padding;
+    final screenHeight = MediaQuery.of(context).size.height;
+    final hPad = safePadding.left > 0 ? safePadding.left : 16.0;
+    // In landscape, buttons above the bottom bar – scale based on screen height
+    final btnBottom = (screenHeight * 0.22).clamp(110.0, 140.0);
+
+    return PopScope(
+      // canPop: false — we manage navigation manually via _safeExitPlayer()
+      // to guarantee the GPU thread has flushed before Video widget disposal.
+      canPop: false,
+      onPopInvokedWithResult: (bool didPop, dynamic result) {
+        if (!didPop) _safeExitPlayer();
+      },
+      child: Focus(
+        autofocus: true,
+        descendantsAreFocusable: true,
+        onKeyEvent: (node, event) {
+          if (event is KeyDownEvent) {
+            final key = event.logicalKey;
+
+            if (key == LogicalKeyboardKey.mediaPlayPause) {
+              _togglePlayPause();
+              return KeyEventResult.handled;
+            }
+
+            if (!_showControls) {
+              if (key == LogicalKeyboardKey.select ||
+                  key == LogicalKeyboardKey.enter ||
+                  key == LogicalKeyboardKey.numpadEnter ||
+                  key == LogicalKeyboardKey.arrowUp ||
+                  key == LogicalKeyboardKey.arrowDown) {
+                _setControlsVisible(true);
+                return KeyEventResult.handled;
+              } else if (key == LogicalKeyboardKey.arrowLeft ||
+                  key == LogicalKeyboardKey.mediaRewind) {
+                _onDoubleTapLeft();
+                return KeyEventResult.handled;
+              } else if (key == LogicalKeyboardKey.arrowRight ||
+                  key == LogicalKeyboardKey.mediaFastForward) {
+                _onDoubleTapRight();
+                return KeyEventResult.handled;
+              }
+            }
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Scaffold(
+          backgroundColor: Colors.black,
+          body: Stack(
+            children: [
+              // === Video Layer ===
+              if (!_isLoading && !_hasError)
+                Center(
+                  child: CastService().isCasting
+                      ? _buildCastingScreen()
+                      : Video(
+                          controller: _videoController,
+                          controls: null,
+                        ),
+                ),
+                
+              // === Gesture Zones ===
+              if (!_isLoading && !_hasError) ..._buildGestureZones(),
+
+              // === Double Tap Seek Indicators ===
+              if (_showBackwardSeek)
+                Positioned(
+                  left: hPad + 44,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: _buildSeekBubble(
+                      CupertinoIcons.gobackward_10,
+                      '-10',
+                    ),
+                  ),
+                ),
+              if (_showForwardSeek)
+                Positioned(
+                  right: hPad + 44,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: _buildSeekBubble(CupertinoIcons.goforward_10, '+10'),
+                  ),
+                ),
+
+              // === Controls Overlay ===
+              if (!_isLoading && !_hasError && !_isLocked)
+                FadeTransition(
+                  opacity: _controlsOpacity,
+                  child: IgnorePointer(
+                    ignoring: !_showControls,
+                    child: GestureDetector(
+                      onTap: _toggleControls,
+                      behavior: HitTestBehavior.translucent,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.black.withValues(alpha: 0.7),
+                              Colors.transparent,
+                              Colors.transparent,
+                              Colors.black.withValues(alpha: 0.85),
+                            ],
+                            stops: const [0, 0.2, 0.65, 1],
+                          ),
+                        ),
+                        child: Stack(
+                          children: [
+                            _buildTopBar(),
+                            _buildCenterPlayPause(),
+                            _buildBottomBar(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+
+              // === Lock button (when locked) ===
+              if (_isLocked && _showControls)
+                Positioned(
+                  top: safePadding.top + 16,
+                  left: hPad,
+                  right: hPad,
+                  child: Center(
+                    child: GestureDetector(
+                      onTap: () => setState(() => _isLocked = false),
+                      child: _buildGlassPill(
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              CupertinoIcons.lock_fill,
+                              color: Colors.white,
+                              size: 16,
+                            ),
+                            SizedBox(width: 6),
+                            Text(
+                              'اضغط لفتح القفل',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+
+              // === Skip Intro Button ===
+              if (_showSkipIntro)
+                Positioned(
+                  bottom: btnBottom,
+                  left: hPad + 8,
+                  child: _buildAnimatedSlide(
+                    controller: _skipIntroAnimController,
+                    fromLeft: true,
+                    child: _buildSkipIntroButton(),
+                  ),
+                ),
+
+              // === Next Episode Button ===
+              if (_showNextEpisode && !_showAutoplay)
+                Positioned(
+                  bottom: btnBottom,
+                  left: hPad + 8,
+                  child: _buildAnimatedSlide(
+                    controller: _nextEpAnimController,
+                    fromLeft: true,
+                    child: _buildNextEpisodeButton(),
+                  ),
+                ),
+
+              // === Autoplay Countdown ===
+              if (_showAutoplay) _buildAutoplayCountdown(),
+
+              // === Top-Level Indicators (Loading/Error) ===
+              // Show poster image during loading instead of blank black screen
+              if (_isLoading && (widget.posterUrl != null || _watchData?.posterUrl != null))
+                Positioned.fill(
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      AppCachedImage(
+                        imageUrl: widget.posterUrl ?? _watchData!.posterUrl!,
+                        fit: BoxFit.cover,
+                        placeholder: const SizedBox.shrink(), // No loader overlap
+                      ),
+                      Container(color: Colors.black.withValues(alpha: 0.55)),
+                    ],
+                  ),
+                ),
+              if (_isLoading) _buildLoadingState(),
+              if (_hasError) _buildErrorState(),
+
+              // === Buffering Spinner (Always Top) ===
+              if (!_isLoading && !_hasError)
+                IgnorePointer(
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: _playingNotifier,
+                    builder: (_, isPlaying, child) {
+                      return ValueListenableBuilder<bool>(
+                        valueListenable: _bufferingNotifier,
+                        builder: (_, isBuffering, child) {
+                          final showSpinner = isPlaying && isBuffering;
+                          if (!showSpinner) {
+                            return const SizedBox.shrink();
+                          }
+                          return child!;
+                        },
+                        child: child,
+                      );
+                    },
+                    child: Center(child: AppLoader(size: AppLoader.large)),
+                  ),
+                ),
+
+              // === Quality Switch Overlay ===
+              if (_isChangingQuality)
+                Positioned.fill(
+                  child: QualityChangeHUD(
+                    qualityLabel: _qualityBadgeLabel,
+                    failed: _qualityBadgeFailed,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ==============================================================
+// PREMIUM QUALITY CHANGE ANIMATED HUD
+// ==============================================================
+
+// ==============================================================
+// QUALITY SWITCH BADGE
+// ==============================================================
+
+/// Compact badge shown while the stream is swapped.
+///
+/// Follows the app's design system: dark surface, large radius, single
+/// `primary` accent, one short entrance. No full-screen dim, so playback stays
+/// visible underneath.
+class QualityChangeHUD extends StatelessWidget {
+  const QualityChangeHUD({
+    super.key,
+    required this.qualityLabel,
+    this.failed = false,
+  });
+
+  final String qualityLabel;
+  final bool failed;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = failed ? Colors.redAccent : AppColors.primary;
+
+    return IgnorePointer(
+      child: Center(
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: 1),
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          builder: (context, t, child) => Opacity(
+            opacity: t,
+            child: Transform.scale(scale: 0.94 + 0.06 * t, child: child),
+          ),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceElevated.withValues(alpha: 0.92),
+              borderRadius: BorderRadius.circular(AppRadius.lg),
+              border: Border.all(color: accent.withValues(alpha: 0.45)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      failed
+                          ? CupertinoIcons.exclamationmark_triangle
+                          : CupertinoIcons.arrow_2_circlepath,
+                      size: 15,
+                      color: accent,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      failed ? 'تعذر تغيير الجودة' : 'جودة $qualityLabel',
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                if (!failed) ...[
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: 108,
+                    height: 2,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(2),
+                      child: LinearProgressIndicator(
+                        minHeight: 2,
+                        backgroundColor: Colors.white24,
+                        valueColor: AlwaysStoppedAnimation<Color>(accent),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+

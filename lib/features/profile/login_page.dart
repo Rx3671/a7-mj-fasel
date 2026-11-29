@@ -1,0 +1,589 @@
+import 'dart:async';
+import 'dart:ui';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:fasel_plus/core/widgets/app_loader.dart';
+import 'package:flutter_svg/svg.dart';
+import 'package:fasel_plus/features/home/home_page.dart';
+import 'package:fasel_plus/features/profile/sign_up_page.dart';
+import 'package:fasel_plus/core/models/domain_models.dart';
+import 'package:fasel_plus/services/local_account_store.dart';
+import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/core/widgets/tv_text_field.dart';
+import 'package:fasel_plus/core/utils/top_notification.dart';
+import 'package:fasel_plus/core/constants/app_constants.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+class LoginPage extends StatefulWidget {
+  final FaselService? service;
+  const LoginPage({super.key, this.service});
+
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
+  static final FaselService _sharedService = FaselService();
+  late final FaselService _service;
+
+  final _emailController = TextEditingController();
+  final _passwordController = TextEditingController();
+
+  int _loginLoadId = 0; // Async guard
+
+  bool _isLoading = false;
+  bool _isCheckingAutoLogin = true;
+  bool _obscurePassword = true;
+  late AnimationController _logoAnimationController;
+  late AnimationController _formAnimationController;
+  late Animation<double> _logoScaleAnimation;
+  late Animation<double> _formFadeAnimation;
+  late Animation<Offset> _formSlideAnimation;
+
+  @override
+  void initState() {
+    super.initState();
+    _service = widget.service ?? _sharedService;
+    _setupAnimations();
+    _checkAutoLogin();
+  }
+
+  void _setupAnimations() {
+    _logoAnimationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    );
+    _formAnimationController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 800),
+    );
+
+    _logoScaleAnimation = Tween<double>(begin: 0.5, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _logoAnimationController,
+        curve: Curves.elasticOut,
+      ),
+    );
+
+    _formFadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(parent: _formAnimationController, curve: Curves.easeOut),
+    );
+
+    _formSlideAnimation =
+        Tween<Offset>(begin: const Offset(0, 0.2), end: Offset.zero).animate(
+          CurvedAnimation(
+            parent: _formAnimationController,
+            curve: Curves.easeOutCubic,
+          ),
+        );
+  }
+
+  @override
+  void dispose() {
+    _logoAnimationController.dispose();
+    _formAnimationController.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
+
+  /// WhatsApp support chat for the store.
+  static const String supportChatUrl = 'https://wa.me/966563888398';
+
+  Future<void> _openSupportChat() async {
+    final uri = Uri.parse(supportChatUrl);
+    try {
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+        return;
+      }
+    } catch (_) {
+      // Fall through to the notice below.
+    }
+    if (!mounted) return;
+    TopNotification.show(
+      context,
+      title: 'الدعم',
+      message: 'تعذّر فتح واتساب على هذا الجهاز',
+      type: NotificationType.error,
+    );
+  }
+
+  Future<void> _checkAutoLogin() async {
+    // Local only: prefill the stored account's e-mail if there is one.
+    final account = await LocalAccountStore.current();
+
+    if (mounted) {
+      setState(() {
+        _isCheckingAutoLogin = false;
+        if (account != null) _emailController.text = account.email;
+      });
+      _logoAnimationController.forward();
+      Future.delayed(const Duration(milliseconds: 400), () {
+        if (mounted) _formAnimationController.forward();
+      });
+    }
+  }
+
+  void _doLogin() async {
+    final email = _emailController.text.trim();
+    final password = _passwordController.text.trim();
+
+    if (email.isEmpty && password.isEmpty) {
+      showCupertinoDialog(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: const Text(
+            'تنبيه',
+            style: TextStyle(fontFamily: 'ThmanyahSans', fontWeight: FontWeight.bold),
+          ),
+          content: const Padding(
+            padding: EdgeInsets.only(top: 10.0),
+            child: Text(
+              'تستهبل؟',
+              style: TextStyle(
+                fontFamily: 'ThmanyahSans',
+                fontSize: 16.0,
+                color: Colors.white,
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              child: const Text(
+                'حسناً عذراً',
+                style: TextStyle(fontFamily: 'ThmanyahSans', color: Color(0xFFFF4081)),
+              ),
+              onPressed: () => Navigator.pop(context),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
+    if (email.isEmpty || password.isEmpty) {
+      _showErrorDialog(
+        title: 'حقول مطلوبة',
+        message: email.isEmpty
+            ? 'الرجاء إدخال البريد الإلكتروني للمتابعة'
+            : 'الرجاء إدخال كلمة المرور للمتابعة',
+      );
+      return;
+    }
+
+    final int currentLoadId = ++_loginLoadId;
+    if (mounted) setState(() => _isLoading = true);
+
+    // Local check only — no network, no faselplus account involved.
+    final error = await LocalAuthPath.signIn(email: email, password: password);
+
+    if (mounted && currentLoadId == _loginLoadId) {
+      setState(() => _isLoading = false);
+
+      if (error == null) {
+        // The transport bridge is independent; make sure it is running so the
+        // content requests have a session underneath.
+        unawaited(SilentSessionService.instance.run());
+        if (mounted) _openHome();
+      } else {
+        _showErrorDialog(title: 'فشل تسجيل الدخول', message: error);
+      }
+    }
+  }
+
+  Future<void> _openHome() async {
+    final account = await LocalAccountStore.current();
+    if (!mounted || account == null) return;
+    final profile = UserProfile(
+      uuid: 'local',
+      name: account.name,
+      avatarUrl: account.avatarUrl,
+    );
+    _service.auth.setCurrentProfile(profile);
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => HomePage(service: _service, profile: profile),
+      ),
+    );
+  }
+
+  void _showErrorDialog({required String title, required String message}) {
+    TopNotification.show(
+      context,
+      title: title,
+      message: message,
+      type: NotificationType.error,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_isCheckingAutoLogin) {
+      return _buildLoadingScreen();
+    }
+
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: GestureDetector(
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: SafeArea(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 500),
+              child: SingleChildScrollView(
+                padding: EdgeInsets.symmetric(
+                  horizontal: AppSizes.responsiveValue(context, 24, 40, 48),
+                ),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    // Logo with Animation
+                    ScaleTransition(
+                      scale: _logoScaleAnimation,
+                      child: _buildLogo(),
+                    ),
+                    const SizedBox(height: 36),
+
+                    // Form with Animation
+                    FadeTransition(
+                      opacity: _formFadeAnimation,
+                      child: SlideTransition(
+                        position: _formSlideAnimation,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(24),
+                          child: BackdropFilter(
+                            filter: ImageFilter.blur(sigmaX: 16.0, sigmaY: 16.0),
+                            child: Container(
+                              padding: EdgeInsets.all(
+                                AppSizes.responsiveValue(context, 24, 32, 36),
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.4),
+                                borderRadius: BorderRadius.circular(24),
+                              ),
+                              child: _buildForm(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLoadingScreen() {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0.8, end: 1.05),
+              duration: const Duration(milliseconds: 1500),
+              curve: Curves.easeInOut,
+              builder: (context, scale, child) {
+                return Transform.scale(scale: scale, child: child);
+              },
+              child: _buildLogo(),
+              onEnd: () {},
+            ),
+            const SizedBox(height: 48),
+            const AppLoader(),
+            const SizedBox(height: 20),
+            const Text(
+              'جاري التحميل...',
+              style: TextStyle(
+                color: Colors.white,
+                fontSize: 15,
+                letterSpacing: 0.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLogo() {
+    // Responsive logo size — 3-tier
+    final double logoWidth = AppSizes.responsiveValue(context, 150, 200, 240);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: logoWidth,
+          child: Center(
+            child: SvgPicture.asset(
+              'assets/images/intro_logo.svg',
+              width: logoWidth,
+              fit: BoxFit.contain,
+            ),
+          ),
+        ),
+
+        // Store mark sits under the logo, centred on it and clearly smaller than
+        // the wordmark so it reads as a caption rather than a second logo.
+        const SizedBox(height: 8),
+        _AnimatedBrandMark(
+          size: (logoWidth * 0.13).clamp(18.0, 30.0),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildForm() {
+    return Column(
+      children: [
+        Text(
+          'سجّل دخولك للمتابعة',
+          style: TextStyle(
+            fontSize: 16,
+            color: Colors.white.withValues(alpha: 0.6),
+            letterSpacing: 0.5,
+          ),
+        ),
+        const SizedBox(height: 48),
+
+        // Email Field
+        TVTextField(
+          controller: _emailController,
+          placeholder: 'البريد الإلكتروني',
+          icon: CupertinoIcons.mail,
+          keyboardType: TextInputType.emailAddress,
+        ),
+        const SizedBox(height: 16),
+
+        // Password Field
+        TVTextField(
+          controller: _passwordController,
+          placeholder: 'كلمة المرور',
+          icon: CupertinoIcons.lock,
+          obscureText: _obscurePassword,
+          suffixIcon: GestureDetector(
+            onTap: () => setState(() => _obscurePassword = !_obscurePassword),
+            child: Icon(
+              _obscurePassword ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
+              color: CupertinoColors.systemGrey,
+              size: 22,
+            ),
+          ),
+        ),
+        const SizedBox(height: 40),
+
+        // Login Button
+        SizedBox(
+          width: double.infinity,
+          height: 55,
+          child: ElevatedButton(
+            onPressed: _isLoading ? null : _doLogin,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: Colors.black,
+              disabledBackgroundColor: Colors.white.withValues(alpha: 0.1),
+              disabledForegroundColor: Colors.white38,
+              shape: const StadiumBorder(),
+              elevation: 0,
+            ),
+            child: _isLoading
+                ? const AppLoader(size: 28, color: Colors.black)
+                : const Text(
+                    'تسجيل الدخول',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      fontFamily: 'ThmanyahSans',
+                      color: Colors.black,
+                    ),
+                  ),
+          ),
+        ),
+        const SizedBox(height: 32),
+
+        // Create account — local auth path, not the server's /signup flow.
+        TextButton(
+          onPressed: _isLoading
+              ? null
+              : () async {
+                  final email = await Navigator.push<String>(
+                    context,
+                    MaterialPageRoute(builder: (_) => const SignUpPage()),
+                  );
+                  if (!mounted) return;
+                  if (email != null && email.isNotEmpty) {
+                    _emailController.text = email;
+                    setState(() {});
+                  }
+                },
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'ليس لديك حساب؟',
+                style: TextStyle(color: Colors.white54, fontSize: 14),
+              ),
+              SizedBox(width: 6),
+              Text(
+                'إنشاء حساب',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Support line. The mark is the emoji itself rather than an asset: it
+        // matches the platform's own artwork and needs no image file. Thmanyah
+        // has no emoji glyph, so the fallback list is explicit — without it the
+        // character can render as a hollow box.
+        //
+        // Tapping it opens the store's WhatsApp support chat.
+        //
+        // Two different roles on one line: the question is a muted caption, the
+        // call to action is a white link like «إنشاء حساب» and is the only part
+        // that responds to a tap.
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              'عندك مشكلة؟',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.55),
+                fontSize: 13,
+                fontFamily: 'ThmanyahSans',
+              ),
+            ),
+            const SizedBox(width: 6),
+            GestureDetector(
+              onTap: _openSupportChat,
+              behavior: HitTestBehavior.opaque,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Text(
+                  'دق علينا 🤙',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'ThmanyahSans',
+                    fontFamilyFallback: [
+                      'Apple Color Emoji',
+                      'Segoe UI Emoji',
+                      'Noto Color Emoji',
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+
+        // Footer
+        Text(
+          'بتسجيل الدخول، أنت توافق على شروط الاستخدام',
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.3),
+            fontSize: 12,
+          ),
+          textAlign: TextAlign.center,
+        ),
+      ],
+    );
+  }
+}
+
+// ==============================================================
+// ANIMATED BRAND MARK
+// ==============================================================
+
+/// Large store mark shown above the wordmark.
+///
+/// The fill is a gradient that sweeps across the glyph continuously, so the mark
+/// reads as alive without moving or scaling — a transform on the logo would
+/// fight the entrance animation already running on the login header.
+class _AnimatedBrandMark extends StatefulWidget {
+  const _AnimatedBrandMark({required this.size});
+
+  final double size;
+
+  @override
+  State<_AnimatedBrandMark> createState() => _AnimatedBrandMarkState();
+}
+
+class _AnimatedBrandMarkState extends State<_AnimatedBrandMark>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+
+  // Brand gold and brand red, sweeping past the glyph.
+  static const List<Color> _colors = [
+    Color(0xFFFFC107),
+    Color(0xFFFFE082),
+    Color(0xFFE50914),
+    Color(0xFFFFC107),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 5),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        // -2 → +2 keeps the band fully off both edges at the extremes.
+        final shift = (_controller.value * 4) - 2;
+        final child = Text(
+          'A7 Store',
+          textDirection: TextDirection.ltr,
+          style: TextStyle(
+            fontSize: widget.size,
+            fontWeight: FontWeight.w900,
+            fontFamily: 'ThmanyahSans',
+            letterSpacing: 0.5,
+            height: 1.0,
+            color: Colors.white,
+          ),
+        );
+
+        return ShaderMask(
+          blendMode: BlendMode.srcIn,
+          shaderCallback: (rect) => LinearGradient(
+            begin: Alignment(shift - 1, -1),
+            end: Alignment(shift + 1, 1),
+            colors: _colors,
+          ).createShader(rect),
+          child: child,
+        );
+      },
+    );
+  }
+}

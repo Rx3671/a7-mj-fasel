@@ -1,0 +1,247 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:fasel_plus/services/cloud_account.dart';
+
+/// A local user account.
+///
+/// Fully separate from the silent service account: this is the identity the
+/// app shows and gates on, it never reaches faselplus.ac, and nothing here is
+/// tied to the transport account that actually fetches data.
+class LocalAccount {
+  const LocalAccount({
+    required this.email,
+    required this.name,
+    required this.createdAt,
+    this.avatarUrl = '',
+  });
+
+  final String email;
+  final String name;
+  final DateTime createdAt;
+  final String avatarUrl;
+
+  Map<String, dynamic> toJson() => {
+    'email': email,
+    'name': name,
+    'createdAt': createdAt.toIso8601String(),
+    'avatar': avatarUrl,
+  };
+
+  static LocalAccount? fromJson(Map<String, dynamic>? raw) {
+    if (raw == null) return null;
+    final email = raw['email']?.toString();
+    final name = raw['name']?.toString();
+    if (email == null || name == null || email.isEmpty) return null;
+    return LocalAccount(
+      email: email,
+      name: name,
+      createdAt:
+          DateTime.tryParse(raw['createdAt']?.toString() ?? '') ??
+          DateTime.now(),
+      avatarUrl: raw['avatar']?.toString() ?? '',
+    );
+  }
+}
+
+/// On-device store for the single local account.
+///
+/// One account per device, one password, session lasts until sign-out.
+class LocalAccountStore {
+  const LocalAccountStore._();
+
+  static const String _kAccount = 'local_account';
+  static const String _kPassword = 'local_account_password';
+  static const String _kSignedIn = 'local_account_signed_in';
+
+  /// Registers the account, replacing any previous one.
+  ///
+  /// Returns an error message, or null on success.
+  static Future<String?> register({
+    required String email,
+    required String password,
+    required String name,
+    String avatarUrl = '',
+  }) async {
+    // Lower-cased to match Firebase Auth, which normalises the address; storing
+    // the typed form made the two disagree on sign-in.
+    final mail = email.trim().toLowerCase();
+    final display = name.trim();
+
+    if (!_emailOk(mail)) return 'البريد الإلكتروني غير صحيح';
+    if (password.length < _minPassword) {
+      return 'كلمة المرور يجب ألا تقل عن  أحرف';
+    }
+    if (password.length > _maxPassword) {
+      return 'كلمة المرور طويلة جداً';
+    }
+    if (display.length < 2) return 'اسم البروفايل يجب ألا يقل عن حرفين';
+    if (display.length > 20) return 'اسم البروفايل يجب ألا يزيد عن 20 حرفاً';
+
+    final prefs = await SharedPreferences.getInstance();
+    final account = LocalAccount(
+      email: mail,
+      name: display,
+      createdAt: DateTime.now(),
+      avatarUrl: avatarUrl,
+    );
+    await prefs.setString(_kAccount, jsonEncode(account.toJson()));
+    await prefs.setString(_kPassword, base64Encode(utf8.encode(password)));
+    await prefs.setBool(_kSignedIn, true);
+    // Mirror to Firebase Auth + Firestore; never blocks the local account.
+    unawaited(
+      CloudAccount.instance.register(
+        email: mail,
+        password: password,
+        name: display,
+        avatarUrl: avatarUrl,
+        createdAt: account.createdAt,
+      ),
+    );
+    debugPrint('[LocalAccount] registered $mail');
+    return null;
+  }
+
+  /// Updates the profile name and avatar of the stored account.
+  static Future<String?> updateProfile({
+    required String name,
+    required String avatarUrl,
+  }) async {
+    final account = await current();
+    if (account == null) return 'لا يوجد حساب محلي';
+    final display = name.trim();
+    if (display.length < 2) return 'اسم البروفايل يجب ألا يقل عن حرفين';
+    if (display.length > 20) return 'اسم البروفايل يجب ألا يزيد عن 20 حرفاً';
+
+    final prefs = await SharedPreferences.getInstance();
+    final updated = LocalAccount(
+      email: account.email,
+      name: display,
+      createdAt: account.createdAt,
+      avatarUrl: avatarUrl,
+    );
+    await prefs.setString(_kAccount, jsonEncode(updated.toJson()));
+    unawaited(
+      CloudAccount.instance.pushProfile(name: display, avatarUrl: avatarUrl),
+    );
+    return null;
+  }
+
+  /// Checks the credentials and starts the session.
+  ///
+  /// Returns an error message, or null on success.
+  static Future<String?> signIn({
+    required String email,
+    required String password,
+  }) async {
+    final account = await current();
+    if (account == null) return 'لا يوجد حساب محلي على هذا الجهاز';
+    if (account.email.toLowerCase() != email.trim().toLowerCase()) {
+      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
+    }
+    final stored = await _password();
+    if (stored == null || stored != password) {
+      return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kSignedIn, true);
+    // Mirror sign-in and pull the cloud lists back into the local stores.
+    unawaited(
+      CloudAccount.instance.signIn(email.trim(), password).then((ok) {
+        if (ok) unawaited(CloudAccount.instance.hydrateLocal());
+      }),
+    );
+    return null;
+  }
+
+  /// Replaces the stored password. The session stays open.
+  static Future<String?> changePassword(String newPassword) async {
+    if (newPassword.length < _minPassword) {
+      return 'كلمة المرور يجب ألا تقل عن  أحرف';
+    }
+    if (newPassword.length > _maxPassword) {
+      return 'كلمة المرور طويلة جداً';
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kPassword, base64Encode(utf8.encode(newPassword)));
+    unawaited(CloudAccount.instance.changePassword(newPassword));
+    return null;
+  }
+
+  /// Ends the session but keeps the account.
+  static Future<void> signOut() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_kSignedIn, false);
+    unawaited(CloudAccount.instance.signOut());
+  }
+
+  /// Deletes the account and the session.
+  static Future<void> remove() async {
+    unawaited(CloudAccount.instance.remove());
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kAccount);
+    await prefs.remove(_kPassword);
+    await prefs.remove(_kSignedIn);
+  }
+
+  /// The stored account, if any.
+  static Future<LocalAccount?> current() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kAccount);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      return decoded is Map
+          ? LocalAccount.fromJson(Map<String, dynamic>.from(decoded))
+          : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<String?> _password() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_kPassword);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return utf8.decode(base64Decode(raw));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Whether an account exists and its session is still open.
+  ///
+  /// Callers use this as the app gate: no account, or a closed session, means
+  /// the local login screen.
+  static Future<bool> isSignedIn() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!(prefs.getBool(_kSignedIn) ?? false)) return false;
+    return (await current()) != null;
+  }
+
+  /// Same shape Firebase Auth accepts, so local registration can never succeed
+  /// with an address the cloud would later reject.
+  static final RegExp _emailPattern = RegExp(
+    r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}$',
+  );
+
+  static bool _emailOk(String v) => _emailPattern.hasMatch(v.trim());
+
+  /// Firebase's own limits: 6 characters minimum, 4096 maximum. The local floor
+  /// is stricter (8) on purpose — a stricter local rule cannot conflict with
+  /// Firebase, a looser one would register locally and then fail in the cloud.
+  static const int _minPassword = 8;
+  static const int _maxPassword = 4096;
+
+  /// Suggested profile name from the e-mail local part.
+  static String suggestedName(String email) {
+    final local = email.split('@').first.replaceAll(RegExp(r'[._-]+'), ' ');
+    final trimmed = local.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed.length > 20 ? trimmed.substring(0, 20) : trimmed;
+  }
+}

@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="description" content="Fasel Plus - أفلامك ومسلسلاتك المفضلة">
+  
+  <!-- WebOS TV Meta Tags -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="application-name" content="Fasel Plus">
+  <meta name="theme-color" content="#000000">
+  
+  <!-- TV App Meta -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Fasel Plus">
+  
+  <!-- Icons -->
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" href="favicon.png"/>
+
+  <title>Fasel Plus</title>
+  <link rel="manifest" href="manifest.json">
+  
+  <!-- Preload critical resources -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  
+  <style>
+    /* WebOS TV optimized loading screen */
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #000000;
+      overflow: hidden;
+      font-family: 'LG Smart UI', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    
+    /* Hide scrollbars */
+    * {
+      scrollbar-width: none !important;
+      -ms-overflow-style: none !important;
+    }
+    *::-webkit-scrollbar {
+      display: none !important;
+    }
+    
+    /* Loading screen */
+    .loading-container {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      background: radial-gradient(ellipse at 30% 20%, rgba(255, 193, 7, 0.15) 0%, transparent 50%),
+                  radial-gradient(ellipse at 70% 80%, rgba(255, 193, 7, 0.1) 0%, transparent 50%),
+                  #000000;
+    }
+    
+    .logo {
+      font-size: 56px;
+      font-weight: 900;
+      letter-spacing: -2px;
+      margin-bottom: 24px;
+    }
+    
+    .logo-primary {
+      color: #ffffff;
+    }
+    
+    .logo-secondary {
+      color: #FFC107;
+    }
+    
+    .loading-spinner {
+      width: 40px;
+      height: 40px;
+      border: 3px solid rgba(255, 255, 255, 0.1);
+      border-top-color: #FFC107;
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+    
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+    
+    .loading-text {
+      margin-top: 16px;
+      color: rgba(255, 255, 255, 0.6);
+      font-size: 18px;
+    }
+  </style>
+</head>
+<body>
+  <!-- Loading screen (will be replaced by Flutter) -->
+  <div class="loading-container" id="loading">
+    <div class="logo">
+      <span class="logo-primary">Fasel</span><span class="logo-secondary">+</span>
+    </div>
+    <div class="loading-spinner"></div>
+    <div class="loading-text">جاري التحميل...</div>
+  </div>
+
+  <!-- Flutter App -->
+  <script src="flutter_bootstrap.js" async></script>
+  
+  <!-- WebOS JS Bridge for LS2 Service Communication -->
+  <script>
+    // WebOS LS2 Service Bridge
+    window.webOSBridge = {
+      isWebOS: typeof webOS !== 'undefined' || typeof webOSSystem !== 'undefined',
+      
+      // Call WebOS Luna Service
+      callService: function(uri, params) {
+        return new Promise(function(resolve, reject) {
+          if (!window.webOSBridge.isWebOS) {
+            // Fallback for non-WebOS environments (direct HTTP)
+            reject(new Error('Not running on WebOS'));
+            return;
+          }
+          
+          try {
+            var request = new LS2Request().send({
+              service: uri,
+              method: params.method || '',
+              parameters: params.parameters || {},
+              onSuccess: function(response) {
+                resolve(response);
+              },
+              onFailure: function(error) {
+                reject(error);
+              }
+            });
+          } catch (e) {
+            reject(e);
+          }
+        });
+      },
+      
+      // Login via WebOS service
+      login: function(email, password) {
+        return this.callService('luna://com.faselplus.app.service/login', {
+          parameters: { email: email, password: password }
+        });
+      },
+      
+      // Logout via WebOS service  
+      logout: function() {
+        return this.callService('luna://com.faselplus.app.service/logout', {
+          parameters: {}
+        });
+      },
+      
+      // Fetch profiles
+      fetchProfiles: function() {
+        return this.callService('luna://com.faselplus.app.service/fetchProfiles', {
+          parameters: {}
+        });
+      },
+      
+      // Select profile
+      selectProfile: function(uuid) {
+        return this.callService('luna://com.faselplus.app.service/selectProfile', {
+          parameters: { uuid: uuid }
+        });
+      },
+      
+      // Fetch home data
+      fetchHomeData: function() {
+        return this.callService('luna://com.faselplus.app.service/fetchHomeData', {
+          parameters: {}
+        });
+      },
+      
+      // Fetch section content
+      fetchSectionContent: function(requestKey) {
+        return this.callService('luna://com.faselplus.app.service/fetchSectionContent', {
+          parameters: { requestKey: requestKey }
+        });
+      },
+      
+      // Fetch details
+      fetchDetails: function(url) {
+        return this.callService('luna://com.faselplus.app.service/fetchDetails', {
+          parameters: { url: url }
+        });
+      },
+      
+      // Search
+      search: function(query, type, page) {
+        return this.callService('luna://com.faselplus.app.service/search', {
+          parameters: { query: query, type: type || 'all', page: page || 1 }
+        });
+      }
+    };
+    
+    // Make bridge available to Flutter
+    window.callWebOSService = window.webOSBridge.callService.bind(window.webOSBridge);
+  </script>
+</body>
+</html>

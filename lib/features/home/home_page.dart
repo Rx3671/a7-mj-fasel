@@ -1,0 +1,1209 @@
+import 'dart:ui';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:fasel_plus/core/utils/scroll_state.dart';
+import 'package:fasel_plus/core/widgets/app_cached_image.dart';
+import 'package:fasel_plus/core/widgets/app_loader.dart';
+import 'package:fasel_plus/core/models/domain_models.dart';
+import 'package:fasel_plus/features/search/search_page.dart';
+import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/features/profile/settings_page.dart';
+import 'package:fasel_plus/features/home/explore_page.dart';
+import 'package:fasel_plus/features/home/movies_page.dart';
+import 'package:fasel_plus/features/home/series_page.dart';
+import 'package:fasel_plus/features/home/anime_page.dart';
+import 'package:fasel_plus/features/home/shows_page.dart';
+import 'package:fasel_plus/features/home/widgets/series_hero_slider.dart';
+import 'package:fasel_plus/core/widgets/shared_movie_card.dart';
+import 'package:fasel_plus/features/profile/watchlist_page.dart';
+import 'package:fasel_plus/core/constants/app_constants.dart' hide AppColors;
+import 'package:fasel_plus/core/extensions/layout_extension.dart';
+import 'package:fasel_plus/core/theme/design_system.dart';
+import 'package:fasel_plus/core/widgets/shimmer_loader.dart';
+import 'package:fasel_plus/core/widgets/responsive_widgets.dart';
+import 'package:fasel_plus/core/widgets/continue_watching_card.dart';
+
+class HomePage extends StatefulWidget {
+  final FaselService service;
+  final UserProfile profile;
+  const HomePage({super.key, required this.service, required this.profile});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage>
+    with SingleTickerProviderStateMixin {
+  bool _isHomeLoading = true;
+  String? _homeError;
+  List<SliderSection> _homeSections = [];
+  final Map<String, List<Movie>> _homeSectionMovies = {};
+  List<FeaturedContent> _featuredContent = [];
+  int _homeLoadId = 0;
+
+  // Tabs: 0=Home, 1=Series, 2=Movies, 3=Explore, 4=Settings
+  int _selectedTab = 0;
+  final Set<int> _visitedIndices = {0};
+  late UserProfile _currentProfile;
+  double _scrollOffset = 0.0;
+  final Map<int, double> _tabScrollOffsets = {};
+
+  // "المزيد" dropdown overlay
+  AnimationController? _moreMenuController;
+  Animation<double>? _moreMenuAnim;
+  OverlayEntry? _moreOverlay;
+  bool _moreMenuOpen = false;
+  final GlobalKey _moreButtonKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    _currentProfile = widget.profile;
+    _initializeData();
+    _loadLocalResume();
+
+    _moreMenuController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    );
+    _moreMenuAnim = CurvedAnimation(
+      parent: _moreMenuController!,
+      curve: Curves.easeOutBack,
+      reverseCurve: Curves.easeInCubic,
+    );
+  }
+
+  @override
+  void dispose() {
+    _moreMenuController?.dispose();
+    _moreOverlay?.remove();
+    _moreOverlay = null;
+    super.dispose();
+  }
+
+  // ─── More Menu ────────────────────────────────────────────────────
+  void _openMoreMenu() {
+    if (_moreMenuOpen) {
+      _closeMoreMenu();
+      return;
+    }
+    setState(() {
+      _moreMenuOpen = true;
+    });
+    _moreMenuController?.forward(from: 0);
+
+    final renderBox = _moreButtonKey.currentContext?.findRenderObject() as RenderBox?;
+    if (renderBox == null) return;
+    final ancestor = context.findRenderObject() as RenderBox?;
+    final offset = renderBox.localToGlobal(Offset.zero, ancestor: ancestor);
+    final size = renderBox.size;
+
+    _moreOverlay = OverlayEntry(
+      builder: (_) => _MoreMenuOverlay(
+        anchorOffset: offset,
+        anchorSize: size,
+        animation: _moreMenuAnim!,
+        onDismiss: _closeMoreMenu,
+        items: [
+          _MoreMenuItem(
+            icon: CupertinoIcons.film_fill,
+            label: 'أنمي',
+            onTap: () {
+              _closeMoreMenu();
+              Navigator.push(
+                context,
+                CupertinoPageRoute(
+                  builder: (_) => AnimePage(
+                    service: widget.service,
+                    embedded: false,
+                    profile: _currentProfile,
+                  ),
+                ),
+              );
+            },
+          ),
+          _MoreMenuItem(
+            icon: CupertinoIcons.desktopcomputer,
+            label: 'عروض تلفزيونية',
+            onTap: () {
+              _closeMoreMenu();
+              Navigator.push(
+                context,
+                CupertinoPageRoute(
+                  builder: (_) => ShowsPage(
+                    service: widget.service,
+                    embedded: false,
+                    profile: _currentProfile,
+                  ),
+                ),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+    Overlay.of(context).insert(_moreOverlay!);
+  }
+
+  void _closeMoreMenu() {
+    if (!_moreMenuOpen) return;
+    setState(() {
+      _moreMenuOpen = false;
+    });
+    if (_moreMenuController != null) {
+      _moreMenuController!.reverse().then((_) {
+        _moreOverlay?.remove();
+        _moreOverlay = null;
+      });
+    } else {
+      _moreOverlay?.remove();
+      _moreOverlay = null;
+    }
+  }
+
+  // ─── Data Loading ─────────────────────────────────────────────────
+  Future<void> _initializeData() async {
+    final int id = ++_homeLoadId;
+    await Future.wait([
+      _loadFeaturedContent(id),
+      _loadHomeData(id),
+    ]);
+  }
+
+  Future<void> _loadFeaturedContent(int loadId) async {
+    try {
+      final featured = await widget.service.fetchHomeFeaturedContent();
+      if (mounted && loadId == _homeLoadId) {
+        setState(() {
+          _featuredContent = featured.take(3).toList();
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _loadHomeData(int loadId) async {
+    setState(() {
+      _isHomeLoading = true;
+      _homeError = null;
+    });
+    try {
+      final fetchedSections = await widget.service.fetchHomeData();
+      final sections = fetchedSections
+          .where((s) => !s.title.contains('قائمتي المفضلة'))
+          .toList();
+      if (mounted && loadId == _homeLoadId) {
+        setState(() {
+          _homeSections = sections;
+          _isHomeLoading = false;
+        });
+      }
+      for (int i = 0; i < sections.length; i++) {
+        if (!mounted || loadId != _homeLoadId) break;
+        final section = sections[i];
+        if (i < 2) {
+          await _loadSectionContent(section, loadId);
+        } else {
+          Future.microtask(() {
+            if (mounted && loadId == _homeLoadId) {
+              _loadSectionContent(section, loadId);
+            }
+          });
+        }
+      }
+    } catch (e) {
+      if (mounted && loadId == _homeLoadId) {
+        setState(() {
+          _isHomeLoading = false;
+          _homeError = 'حدث خطأ أثناء تحميل البيانات: $e';
+        });
+      }
+    }
+  }
+
+  Future<void> _loadSectionContent(SliderSection section, int loadId) async {
+    try {
+      final movies = await widget.service.fetchSectionContent(section.requestKey);
+      if (mounted && loadId == _homeLoadId) {
+        setState(() {
+          _homeSectionMovies[section.requestKey] = movies;
+        });
+      }
+    } catch (_) {}
+  }
+
+  void _onTabSelected(int index) {
+    if (_selectedTab == index) return;
+    if (_moreMenuOpen) _closeMoreMenu();
+    setState(() {
+      _selectedTab = index;
+      _visitedIndices.add(index);
+      _scrollOffset = _tabScrollOffsets[index] ?? 0.0;
+    });
+  }
+
+  // ─── Build Section ────────────────────────────────────────────────
+  Widget _buildSection(SliderSection section) {
+    final movies = _homeSectionMovies[section.requestKey];
+    if (movies != null && movies.isEmpty) return const SizedBox.shrink();
+
+    final isContinueWatching =
+        section.title.contains('متابعة المشاهدة') ||
+        section.title.contains('مشاهدة') ||
+        section.requestKey.contains('continue') ||
+        section.requestKey.contains('watching');
+
+    if (isContinueWatching) {
+      return _buildContinueWatchingSection(section, movies);
+    }
+
+    final width = AppSizes.rowPosterWidth(context);
+    final height = AppSizes.rowPosterHeight(context);
+    final sectionHeight = AppSizes.posterSectionHeight(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionHeader(title: section.title),
+        SizedBox(
+          height: sectionHeight,
+          child: movies == null
+              ? ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: EdgeInsetsDirectional.only(
+                      start: context.dp(16.0), end: context.dp(8.0)),
+                  itemCount: 4,
+                  itemBuilder: (context, index) => _buildSkeletonCard(width, height),
+                )
+              : ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  padding: EdgeInsetsDirectional.only(
+                      start: context.dp(16.0), end: context.dp(8.0)),
+                  itemCount: movies.length,
+                  itemBuilder: (context, index) {
+                    final showTitle =
+                        section.title.contains('حلقات') ||
+                        section.title.contains('الحلقات') ||
+                        section.requestKey.contains('episode');
+                    return Padding(
+                      padding: EdgeInsets.symmetric(
+                          horizontal: context.dp(context.isPhone ? 4.0 : 6.0)),
+                      child: SharedMovieCard(
+                        movie: movies[index],
+                        service: widget.service,
+                        profile: _currentProfile,
+                        showTitleOverlay: showTitle,
+                        forcePlayer: showTitle,
+                        customWidth: width,
+                        customHeight: height,
+                        ratio: AppSizes.rowPosterAspectRatio,
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  // ─── Continue Watching Section ────────────────────────────────────
+
+  /// Local resume entries, newest first. Local records win over the server
+  /// list, so pausing on this device always shows up here immediately.
+  List<ResumeEntry> _localResume = const [];
+
+  Future<void> _loadLocalResume() async {
+    final list = await ResumeStore.all();
+    if (!mounted) return;
+    setState(() => _localResume = list);
+  }
+
+  /// Merges local resume records with the server cards.
+  ///
+  /// A local record without a matching server card is still shown, using its
+  /// own title and poster, so a fresh position never disappears.
+  List<Movie> _mergedContinueWatching(List<Movie>? serverMovies) {
+    final rows = <Movie>[...?serverMovies];
+
+    for (final entry in _localResume) {
+      final titleKey = entry.title.trim().toLowerCase();
+      final exists = rows.any(
+        (m) => m.title.trim().toLowerCase() == titleKey,
+      );
+      if (exists) continue;
+      rows.insert(
+        0,
+        Movie(
+          title: entry.title,
+          imageUrl: entry.posterUrl ?? '',
+          contentUrl: '',
+          resumePercentage: entry.fraction,
+          dataType: 'series',
+        ),
+      );
+    }
+    return rows;
+  }
+
+  Widget _buildContinueWatchingSection(SliderSection section, List<Movie>? movies) {
+    // `loaded` drives the skeleton: the server list is null until it arrives.
+    final loaded = movies != null;
+    final rows = _mergedContinueWatching(movies);
+    if (rows.isEmpty && loaded) return const SizedBox.shrink();
+    final screenW = MediaQuery.sizeOf(context).width;
+    final cardWidth = screenW < 600
+        ? (screenW * 0.46).clamp(150.0, 200.0)
+        : screenW < 1024
+            ? 220.0
+            : screenW < 1440
+                ? 270.0
+                : 310.0;
+    final cardHeight = cardWidth / 16 * 9;
+    final sectionHeight = cardHeight + 7 + 16 + 4 + 14 + 6;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildContinueWatchingHeader(section.title),
+        SizedBox(
+          height: sectionHeight,
+          child: !loaded
+              ? ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: const EdgeInsets.only(left: 16, right: 8),
+                  itemCount: 3,
+                  itemBuilder: (context, index) => Padding(
+                    padding: const EdgeInsets.only(right: 10),
+                    child: ContinueWatchingCardSkeleton(width: cardWidth),
+                  ),
+                )
+              : Builder(
+                  builder: (_) {
+                    return ListView.builder(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.only(left: 16, right: 8),
+                      itemCount: rows.length,
+                      itemBuilder: (_, index) => Padding(
+                        padding: const EdgeInsets.only(right: 10),
+                        child: ContinueWatchingCard(
+                          movie: rows[index],
+                          service: widget.service,
+                          profile: _currentProfile,
+                          width: cardWidth,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildContinueWatchingHeader(String title) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          const Icon(CupertinoIcons.play_circle_fill, color: Colors.white, size: 16),
+          const SizedBox(width: 7),
+          Text(
+            title,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              height: 1.2,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSkeletonCard(double width, double height) {
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: context.dp(4.0)),
+      child: ShimmerLoader(width: width, height: height, borderRadius: AppRadius.md),
+    );
+  }
+
+  // ─── Home Content ─────────────────────────────────────────────────
+  Widget _buildHomeContent() {
+    // top padding = header height ~60 + safe area
+    final topPad = MediaQuery.paddingOf(context).top + 60.0;
+
+    if (_isHomeLoading) {
+      return Padding(
+        padding: EdgeInsets.only(top: topPad),
+        child: const Center(child: AppLoader()),
+      );
+    }
+    if (_homeError != null) {
+      return Padding(
+        padding: EdgeInsets.only(top: topPad),
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(Icons.error_outline, color: Colors.red, size: 48),
+              const SizedBox(height: 16),
+              Text(_homeError!, style: const TextStyle(color: Colors.white70)),
+              const SizedBox(height: 24),
+              ElevatedButton(
+                onPressed: _initializeData,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black,
+                ),
+                child: const Text('إعادة المحاولة'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_homeSections.isEmpty && _featuredContent.isEmpty) {
+      return Padding(
+        padding: EdgeInsets.only(top: topPad),
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(CupertinoIcons.exclamationmark_circle,
+                  size: 48, color: Colors.white38),
+              const SizedBox(height: 16),
+              const Text('لا يوجد محتوى', style: TextStyle(color: Colors.white60)),
+              const SizedBox(height: 24),
+              ElevatedButton(
+                onPressed: _initializeData,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black,
+                ),
+                child: const Text('إعادة المحاولة'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      color: Colors.white,
+      backgroundColor: Colors.black54,
+      onRefresh: _initializeData,
+      child: ListView.builder(
+        padding: const EdgeInsets.only(bottom: 100),
+        physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+        itemCount: _homeSections.length + 1,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            if (_featuredContent.isEmpty) {
+              return SizedBox(height: topPad);
+            }
+            return Column(
+              children: [
+                // Hero overlaps header → no extra top pad here
+                SeriesHeroSlider(
+                  featuredContent: _featuredContent,
+                  service: widget.service,
+                  profile: _currentProfile,
+                ),
+                const SizedBox(height: 4),
+              ],
+            );
+          }
+          return _buildSection(_homeSections[index - 1]);
+        },
+      ),
+    );
+  }
+
+  // ─── Tab children ─────────────────────────────────────────────────
+  List<Widget> _buildTabChildren() {
+    return [
+      // 0 — Home
+      _buildHomeContent(),
+
+      // 1 — مسلسلات
+      _visitedIndices.contains(1)
+          ? SeriesPage(
+              service: widget.service,
+              embedded: true,
+              profile: _currentProfile,
+            )
+          : const SizedBox(),
+
+      // 2 — أفلام
+      _visitedIndices.contains(2)
+          ? MoviesPage(
+              service: widget.service,
+              embedded: true,
+              profile: _currentProfile,
+            )
+          : const SizedBox(),
+
+      // 3 — تصفح (Explore)
+      _visitedIndices.contains(3)
+          ? ExplorePage(
+              service: widget.service,
+              embedded: true,
+              profile: _currentProfile,
+            )
+          : const SizedBox(),
+
+      // 4 — الإعدادات
+      _visitedIndices.contains(4)
+          ? SettingsPage(
+              service: widget.service,
+              profile: _currentProfile,
+              embedded: true,
+              onProfileChanged: (updatedProfile) {
+                setState(() {
+                  _currentProfile = updatedProfile;
+                });
+              },
+            )
+          : const SizedBox(),
+    ];
+  }
+
+  // ─── Bottom Navigation Bar ────────────────────────────────────────
+  Widget _buildBottomNav() {
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+
+    // Order: الرئيسية | مسلسلات | أفلام | تصفح | إعدادات
+    final items = [
+      _NavItem(icon: CupertinoIcons.house_fill,    label: 'الرئيسية',  index: 0),
+      _NavItem(icon: CupertinoIcons.tv,            label: 'مسلسلات',   index: 1),
+      _NavItem(icon: CupertinoIcons.film,          label: 'أفلام',     index: 2),
+      _NavItem(icon: CupertinoIcons.compass,       label: 'تصفح',      index: 3),
+      _NavItem(icon: CupertinoIcons.settings,      label: 'إعدادات',   index: 4),
+    ];
+
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: Container(
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.80),
+            border: Border(
+              top: BorderSide(color: Colors.white.withValues(alpha: 0.09), width: 0.5),
+            ),
+          ),
+          padding: EdgeInsets.only(
+            top: 10,
+            bottom: bottomPadding > 0 ? bottomPadding : 12,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
+            children: items.map((item) {
+              final isSelected = _selectedTab == item.index;
+              return GestureDetector(
+                onTap: () {
+                  if (_moreMenuOpen) _closeMoreMenu();
+                  _onTabSelected(item.index);
+                },
+                behavior: HitTestBehavior.opaque,
+                child: SizedBox(
+                  width: context.isPhone ? 60 : 84,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? Colors.white.withValues(alpha: 0.14)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          item.icon,
+                          size: context.isPhone ? 22 : 27,
+                          color: isSelected ? Colors.white : Colors.white38,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 200),
+                        style: TextStyle(
+                          fontSize: context.isPhone ? 10 : 12,
+                          fontWeight:
+                              isSelected ? FontWeight.w600 : FontWeight.w400,
+                          color: isSelected ? Colors.white : Colors.white38,
+                          fontFamily: 'ThmanyahSans',
+                        ),
+                        child: Text(item.label, textAlign: TextAlign.center),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ─── Top Floating Header (always visible) ─────────────────────────
+  Widget _buildTopHeader() {
+    final targetProgress = (_selectedTab == 4)
+        ? (_scrollOffset / 40.0).clamp(0.0, 1.0)
+        : (_scrollOffset / 80.0).clamp(0.0, 1.0);
+
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(begin: 0.0, end: targetProgress),
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeInOutCubic,
+        builder: (context, progress, child) {
+          if (_selectedTab == 4 && progress == 0.0) {
+            return const SizedBox.shrink();
+          }
+
+          final double blurSigma = progress * 12.0;
+          final Color backgroundColor = Colors.black.withValues(alpha: progress * 0.55);
+
+          return ClipRect(
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+              child: Container(
+                color: backgroundColor,
+                child: SafeArea(
+                  bottom: false,
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 400),
+                    switchInCurve: Curves.easeOutCubic,
+                    switchOutCurve: Curves.easeInCubic,
+                    transitionBuilder: (child, animation) {
+                      final slide = Tween<Offset>(
+                        begin: const Offset(0, -0.2),
+                        end: Offset.zero,
+                      ).animate(CurvedAnimation(
+                        parent: animation,
+                        curve: Curves.easeOutCubic,
+                      ));
+                      return FadeTransition(
+                        opacity: animation,
+                        child: SlideTransition(
+                          position: slide,
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: _selectedTab == 4
+                        ? Opacity(
+                            opacity: progress,
+                            child: Container(
+                              key: const ValueKey('settings_title_header'),
+                              height: 56,
+                              alignment: Alignment.center,
+                              child: const Text(
+                                'الإعدادات',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: 'ThmanyahSans',
+                                ),
+                              ),
+                            ),
+                          )
+                        : Padding(
+                            key: const ValueKey('welcome_header'),
+                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                            child: Row(
+                              children: [
+                                // ── Left: Avatar ──
+                                // Display only: tapping it no longer opens the
+                                // profile/name editor. Profile editing lives in
+                                // Settings → «البروفايل».
+                                Container(
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: Colors.white30, width: 1.5),
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black.withValues(alpha: 0.3),
+                                          blurRadius: 6,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
+                                    ),
+                                    child: _currentProfile.avatarUrl.isEmpty
+                                        ? const CircleAvatar(
+                                            radius: 17,
+                                            backgroundColor: AppColors.surface,
+                                            child: Icon(
+                                              CupertinoIcons.person,
+                                              size: 18,
+                                              color: Colors.white54,
+                                            ),
+                                          )
+                                        : ClipOval(
+                                            child: SizedBox(
+                                              width: 34,
+                                              height: 34,
+                                              child: AppCachedImage(
+                                                imageUrl:
+                                                    _currentProfile.avatarUrl,
+                                                fit: BoxFit.cover,
+                                              ),
+                                            ),
+                                          ),
+                                  ),
+                                const SizedBox(width: 10),
+
+                                // ── Title ──
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                                  textBaseline: TextBaseline.alphabetic,
+                                  children: [
+                                    const Text(
+                                      'أهلاً ',
+                                      style: TextStyle(
+                                        color: Colors.white70,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                        fontFamily: 'ThmanyahSans',
+                                      ),
+                                    ),
+                                    _AnimatedGradientText(
+                                      text: _currentProfile.name,
+                                      style: const TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.bold,
+                                        fontFamily: 'ThmanyahSans',
+                                      ),
+                                    ),
+                                  ],
+                                ),
+
+                                const Spacer(),
+
+                                // ── قائمتي ──
+                                _HeaderIconButton(
+                                  icon: CupertinoIcons.bookmark,
+                                  onTap: () {
+                                    if (_moreMenuOpen) _closeMoreMenu();
+                                    Navigator.push(
+                                      context,
+                                      CupertinoPageRoute(
+                                        builder: (_) => WatchlistPage(
+                                          service: widget.service,
+                                          profile: _currentProfile,
+                                        ),
+                                      ),
+                                    );
+                                  },
+                                ),
+                                const SizedBox(width: 8),
+
+                                // ── المزيد ──
+                                _HeaderIconButton(
+                                  key: _moreButtonKey,
+                                  icon: _moreMenuOpen
+                                      ? CupertinoIcons.xmark
+                                      : CupertinoIcons.ellipsis_circle,
+                                  active: _moreMenuOpen,
+                                  onTap: _openMoreMenu,
+                                ),
+                                const SizedBox(width: 8),
+
+                                _HeaderIconButton(
+                                  icon: CupertinoIcons.search,
+                                  onTap: () {
+                                    if (_moreMenuOpen) _closeMoreMenu();
+                                    Navigator.push(
+                                      context,
+                                      CupertinoPageRoute(
+                                        builder: (_) => SearchPage(service: widget.service),
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ],
+                            ),
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          );
+      },
+    ),
+  );
+}
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      body: Stack(
+        children: [
+          // ── Main content ──
+          NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              if (notification.depth != 0 ||
+                  notification.metrics.axis != Axis.vertical) {
+                return false;
+              }
+
+              final pixels = notification.metrics.pixels;
+              if (pixels == _scrollOffset) return false;
+
+              void apply() {
+                if (!mounted || pixels == _scrollOffset) return;
+                setState(() {
+                  _scrollOffset = pixels;
+                  _tabScrollOffsets[_selectedTab] = pixels;
+                });
+              }
+
+              runOutsideLayout(apply);
+              return false;
+            },
+            // Tablet and desktop get a centred content column; a phone keeps the
+            // full width. Before, only >= 1440 was constrained, so tablets ran
+            // the phone layout edge to edge.
+            child: context.isPhone
+                ? IndexedStack(
+                    index: _selectedTab,
+                    children: _buildTabChildren(),
+                  )
+                : Center(
+                    child: ConstrainedBox(
+                      constraints:
+                          BoxConstraints(maxWidth: context.maxContentWidth),
+                      child: IndexedStack(
+                        index: _selectedTab,
+                        children: _buildTabChildren(),
+                      ),
+                    ),
+                  ),
+          ),
+
+          // ── Top header (always visible on all tabs) ──
+          // Must stay a direct Stack child: `_buildTopHeader` returns a
+          // Positioned, and a Positioned may only be mounted straight inside a
+          // Stack. Wrapping it in Center/ConstrainedBox is a hard error.
+          _buildTopHeader(),
+
+          // ── Bottom nav ──
+          // Full width on every size: its backdrop blur has to cover the screen
+          // edges, so constraining it would leave unblurred strips at the sides.
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            child: _buildBottomNav(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─── Nav Item Model ───────────────────────────────────────────────────────────
+class _NavItem {
+  final IconData icon;
+  final String label;
+  final int index;
+  const _NavItem({required this.icon, required this.label, required this.index});
+}
+
+// ─── Header Icon Button ───────────────────────────────────────────────────────
+class _HeaderIconButton extends StatelessWidget {
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool active;
+
+  const _HeaderIconButton({
+    super.key,
+    required this.icon,
+    required this.onTap,
+    this.active = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        // Tablet chrome: a 36 px circle reads as a dot on an 834 px screen.
+        width: context.isPhone ? 36 : 46,
+        height: context.isPhone ? 36 : 46,
+        decoration: BoxDecoration(
+          color: active
+              ? Colors.white.withValues(alpha: 0.20)
+              : Colors.black.withValues(alpha: 0.35),
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: Colors.white.withValues(alpha: active ? 0.25 : 0.08),
+            width: 0.8,
+          ),
+        ),
+        child: Center(
+          child: Icon(
+            icon,
+            color: Colors.white,
+            size: context.isPhone ? 19 : 24,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─── More Menu Overlay ────────────────────────────────────────────────────────
+class _MoreMenuItem {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  const _MoreMenuItem({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+}
+
+class _MoreMenuOverlay extends StatelessWidget {
+  final Offset anchorOffset;
+  final Size anchorSize;
+  final Animation<double> animation;
+  final VoidCallback onDismiss;
+  final List<_MoreMenuItem> items;
+
+  const _MoreMenuOverlay({
+    required this.anchorOffset,
+    required this.anchorSize,
+    required this.animation,
+    required this.onDismiss,
+    required this.items,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scaleFactor = context.isPhone ? 0.95 : context.scale;
+    final screenWidth = MediaQuery.of(context).size.width;
+    final menuTop =
+        anchorOffset.dy + anchorSize.height + (8.0 * scaleFactor).clamp(6.0, 12.0);
+    final menuWidth = (185.0 * scaleFactor).clamp(185.0, 230.0);
+
+    final showOnLeft = anchorOffset.dx < screenWidth / 2;
+
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: Stack(
+        children: [
+        // Dismiss area
+        Positioned.fill(
+          child: GestureDetector(
+            onTap: onDismiss,
+            behavior: HitTestBehavior.translucent,
+            child: const SizedBox.expand(),
+          ),
+        ),
+
+        // Menu panel
+        Positioned(
+          top: menuTop,
+          left: showOnLeft ? anchorOffset.dx : null,
+          right: showOnLeft
+              ? null
+              : screenWidth - anchorOffset.dx - anchorSize.width,
+          child: Directionality(
+            textDirection: TextDirection.rtl,
+            child: AnimatedBuilder(
+              animation: animation,
+              builder: (_, child) => FadeTransition(
+                opacity: animation,
+                child: ScaleTransition(
+                  scale: Tween<double>(begin: 0.85, end: 1.0).animate(animation),
+                  alignment: showOnLeft ? Alignment.topLeft : Alignment.topRight,
+                  child: child,
+                ),
+              ),
+              child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+                child: Container(
+                  width: menuWidth,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.50),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.15),
+                      width: 0.8,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        blurRadius: 25,
+                        offset: const Offset(0, 10),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (int i = 0; i < items.length; i++) ...[
+                        _buildItem(context, items[i], scaleFactor),
+                        if (i < items.length - 1)
+                          Divider(
+                            height: 1,
+                            thickness: 0.5,
+                            color: Colors.white.withValues(alpha: 0.08),
+                            indent: 14,
+                            endIndent: 14,
+                          ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      ],
+    ),
+  );
+}
+
+  Widget _buildItem(
+      BuildContext context, _MoreMenuItem item, double scaleFactor) {
+    final itemHPad = (16.0 * scaleFactor).clamp(14.0, 20.0);
+    final itemVPad = (12.0 * scaleFactor).clamp(10.0, 16.0);
+    final iconBoxSize = (22.0 * scaleFactor).clamp(20.0, 26.0);
+    final iconImageSize = (18.0 * scaleFactor).clamp(16.0, 22.0);
+    final fontSize = (14.0 * scaleFactor).clamp(13.0, 17.0);
+    final spacing = (12.0 * scaleFactor).clamp(10.0, 16.0);
+
+    return GestureDetector(
+      onTap: item.onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: itemHPad, vertical: itemVPad),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            // Icon (In RTL, this renders on the right; in LTR, on the left)
+            SizedBox(
+              width: iconBoxSize,
+              height: iconBoxSize,
+              child: Center(
+                child: Icon(item.icon,
+                    color: Colors.white70, size: iconImageSize),
+              ),
+            ),
+            SizedBox(width: spacing),
+            // Text (In RTL, this renders on the left, aligned right; in LTR, on the right)
+            Expanded(
+              child: Text(
+                item.label,
+                textAlign: TextAlign.start,
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: fontSize,
+                  fontWeight: FontWeight.w500,
+                  fontFamily: 'ThmanyahSans',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─── Animated Gradient Text Widget ───────────────────────────────────────────
+class _AnimatedGradientText extends StatefulWidget {
+  final String text;
+  final TextStyle style;
+
+  const _AnimatedGradientText({
+    required this.text,
+    required this.style,
+  });
+
+  @override
+  State<_AnimatedGradientText> createState() => _AnimatedGradientTextState();
+}
+
+class _AnimatedGradientTextState extends State<_AnimatedGradientText>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 3),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, child) {
+        return ShaderMask(
+          shaderCallback: (bounds) {
+            return LinearGradient(
+              colors: const [
+                Color(0xFFFF4081),
+                Color(0xFF00B0FF),
+                Color(0xFFFF4081),
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              tileMode: TileMode.repeated,
+              transform: _SlidingGradientTransform(
+                slidePercent: _controller.value,
+              ),
+            ).createShader(bounds);
+          },
+          child: Text(
+            widget.text,
+            style: widget.style.copyWith(color: Colors.white),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _SlidingGradientTransform extends GradientTransform {
+  final double slidePercent;
+  const _SlidingGradientTransform({required this.slidePercent});
+
+  @override
+  Matrix4? transform(Rect bounds, {TextDirection? textDirection}) {
+    // Slide horizontally
+    return Matrix4.translationValues(bounds.width * slidePercent, 0.0, 0.0);
+  }
+}
+

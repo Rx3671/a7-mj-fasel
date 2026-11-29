@@ -1,0 +1,22 @@
+name: flutter_hawk
+description: >
+  A high-performance, multi-layer web extraction engine for Flutter/Dart.
+  Specialized for HTML parsing, DOM traversal, JS-aware scraping, and
+  JWPlayer fast-path extraction.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ^3.10.3
+
+dependencies:
+  dio: ^5.9.0
+  dio_cookie_manager: ^3.3.0
+  cookie_jar: ^4.0.8
+  html: ^0.15.6
+  path_provider: ^2.1.5
+  meta: ^1.16.0
+
+dev_dependencies:
+  test: ^1.25.0
+  lints: ^5.1.0

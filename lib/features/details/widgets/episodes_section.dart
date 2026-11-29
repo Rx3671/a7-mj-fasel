@@ -1,0 +1,1084 @@
+import 'dart:ui';
+import 'package:flutter/cupertino.dart';
+import 'package:fasel_plus/core/widgets/app_loader.dart';
+import 'package:flutter/material.dart';
+import 'package:fasel_plus/core/models/domain_models.dart';
+import 'package:fasel_plus/core/models/watch_data.dart';
+import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/services/mirror_stream_service.dart';
+import 'package:fasel_plus/core/utils/top_notification.dart';
+import 'package:fasel_plus/features/profile/downloads_page.dart';
+import 'package:fasel_plus/features/player/video_player_page.dart';
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:fasel_plus/core/constants/app_constants.dart';
+import 'package:fasel_plus/core/extensions/layout_extension.dart';
+
+class EpisodesSection extends StatefulWidget {
+  final ContentDetails details;
+  final FaselService service;
+  final Movie movie;
+  final String? initialSeasonId;
+  final String? highlightEpisodeUrl;
+
+  const EpisodesSection({
+    super.key,
+    required this.details,
+    required this.service,
+    required this.movie,
+    this.initialSeasonId,
+    this.highlightEpisodeUrl,
+  });
+
+  @override
+  State<EpisodesSection> createState() => _EpisodesSectionState();
+}
+
+class _EpisodesSectionState extends State<EpisodesSection> {
+  String? _selectedSeasonId;
+  List<Episode> _currentEpisodes = [];
+  bool _isLoadingEpisodes = false;
+  int _seasonLoadId = 0;
+  final Set<String> _loadingDownloads = {};
+  final ScrollController _scrollController = ScrollController();
+  String? _highlightEpisodeUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _highlightEpisodeUrl = widget.highlightEpisodeUrl;
+    _currentEpisodes = widget.details.episodes;
+
+    if (widget.details.seasons.isNotEmpty) {
+      // Check if we have an initial season to auto-select
+      if (widget.initialSeasonId != null &&
+          widget.details.seasons.any((s) => s.id == widget.initialSeasonId)) {
+        _selectedSeasonId = widget.initialSeasonId;
+        // Load episodes for this season if it differs from the default
+        if (_selectedSeasonId != widget.details.seasons.first.id) {
+          _loadInitialSeason();
+        } else {
+          _scheduleScrollToHighlight();
+        }
+      } else {
+        _selectedSeasonId = widget.details.seasons.first.id;
+        _scheduleScrollToHighlight();
+      }
+    } else {
+      // For items without seasons (like movies in a list or simple show layouts)
+      _scheduleScrollToHighlight();
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _prefetchTopEpisodes(_currentEpisodes);
+    });
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  /// Loads episodes for the auto-selected initial season
+  void _loadInitialSeason() async {
+    final currentLoadId = ++_seasonLoadId;
+    setState(() => _isLoadingEpisodes = true);
+
+    final titleId =
+        FaselService.extractIdFromUrl(widget.movie.contentUrl) ?? '';
+    final eps = await widget.service.fetchSeasonEpisodes(
+      titleId,
+      _selectedSeasonId!,
+    );
+
+    if (currentLoadId != _seasonLoadId || !mounted) return;
+    setState(() {
+      _currentEpisodes = eps;
+      _isLoadingEpisodes = false;
+    });
+    _prefetchTopEpisodes(eps);
+    _scheduleScrollToHighlight();
+  }
+
+  /// Checks if an episode's watchUrl matches the highlight target
+  bool _matchesHighlight(String watchUrl) {
+    if (_highlightEpisodeUrl == null) return false;
+
+    // 1. Precise ID match (best)
+    final epId = FaselService.extractIdFromUrl(watchUrl);
+    final hlId = FaselService.extractIdFromUrl(_highlightEpisodeUrl!);
+    if (epId != null && hlId != null && epId == hlId) return true;
+
+    // 2. Normalized URL match (fallback)
+    // 2. Normalized Path match (fallback)
+    String normalize(String u) {
+      if (u.isEmpty) return u;
+      String path = u;
+      try {
+        final uri = Uri.parse(u);
+        if (uri.path.isNotEmpty) {
+          path = uri.path;
+        }
+      } catch (_) {}
+      return path.replaceAll(RegExp(r'/+$'), ''); // Remove trailing slashes
+    }
+
+    try {
+      final normEp = normalize(watchUrl);
+      final normHl = normalize(_highlightEpisodeUrl!);
+      return normEp.isNotEmpty && normHl.isNotEmpty && normEp == normHl;
+    } catch (_) {
+      return watchUrl == _highlightEpisodeUrl;
+    }
+  }
+
+  /// Scrolls the episodes list to the highlighted episode after build
+  void _scheduleScrollToHighlight() {
+    if (_highlightEpisodeUrl == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // 1. Wait if still loading (up to 2 seconds)
+      int retryFetch = 0;
+      while (_isLoadingEpisodes && retryFetch < 20) {
+        await Future.delayed(const Duration(milliseconds: 100));
+        retryFetch++;
+      }
+
+      // 2. Extra delay for the ListView to layout its children correctly
+      await Future.delayed(const Duration(milliseconds: 200));
+
+      if (!mounted || !_scrollController.hasClients || _currentEpisodes.isEmpty) {
+        return;
+      }
+
+      final targetIndex = _currentEpisodes.indexWhere(
+        (ep) => _matchesHighlight(ep.watchUrl),
+      );
+
+      if (targetIndex >= 0) {
+        // ~86px per episode card
+        final offset = targetIndex * 86.0;
+        final maxScroll = _scrollController.position.maxScrollExtent;
+
+        _scrollController.animateTo(
+          offset.clamp(0.0, maxScroll),
+          duration: const Duration(milliseconds: 800),
+          curve: Curves.easeInOutCubic,
+        );
+      }
+    });
+  }
+
+  void _onSeasonChanged(String? newId) async {
+    if (newId == null || newId == _selectedSeasonId) return;
+    final currentLoadId = ++_seasonLoadId;
+
+    setState(() {
+      _selectedSeasonId = newId;
+      _isLoadingEpisodes = true;
+    });
+
+    // Use shared helper instead of manual URL splitting
+    final titleId =
+        FaselService.extractIdFromUrl(widget.movie.contentUrl) ?? '';
+
+    final eps = await widget.service.fetchSeasonEpisodes(titleId, newId);
+
+    // Only apply if this is still the latest season request
+    if (currentLoadId != _seasonLoadId || !mounted) return;
+    setState(() {
+      _currentEpisodes = eps;
+      _isLoadingEpisodes = false;
+    });
+    _prefetchTopEpisodes(eps);
+    _scheduleScrollToHighlight();
+  }
+
+  void _prefetchTopEpisodes(List<Episode> episodes) {
+    if (episodes.isEmpty) return;
+
+    final isSeries = widget.details.isSeries;
+    final title = widget.details.title;
+    final season = _seasonNumber ?? 1;
+
+    // Order matters: the WebView path is serialised through one queue, so
+    // warming several episodes at once would delay the episode the user is
+    // actually about to tap. Warm the most likely one immediately and give the
+    // rest a wide gap.
+    final highlighted = episodes.where(
+      (e) => e.watchUrl.isNotEmpty && e.watchUrl == _highlightEpisodeUrl,
+    );
+    final first = episodes.where((e) => e.watchUrl.isNotEmpty);
+    if (first.isEmpty) return;
+
+    final targets = <Episode>[...highlighted.take(1), first.first];
+    final seen = <String>{};
+    var delayMs = 0;
+
+    for (final ep in targets) {
+      if (!seen.add(ep.watchUrl)) continue;
+
+      Future.delayed(Duration(milliseconds: delayMs), () {
+        if (!mounted) return;
+        widget.service.prefetchStreamOnly(
+          ep.watchUrl,
+          seriesTitleHint: title,
+          subtitleHint: ep.title,
+          isSeriesHint: isSeries,
+          seasonHint: season,
+          episodeHint: _episodeNumberFrom(ep),
+        );
+      });
+
+      // First target now, the second only after the first has settled.
+      delayMs += 3500;
+    }
+  }
+
+  /// Episode number of [ep] from its label or URL slug.
+  int? _episodeNumberFrom(Episode ep) {
+    final markers = MirrorStreamService.parseEpisodeMarkers(
+      '${ep.title} ${Uri.decodeFull(ep.watchUrl).replaceAll(RegExp(r'[-–_]'), ' ')}',
+    );
+    return markers.episode;
+  }
+
+  /// Season number of the season currently selected in the list.
+  ///
+  /// Falls back to the option position when a label carries no digit, so a
+  /// single-season show always resolves to 1 instead of leaving the mirror to
+  /// guess and serve season 1 for every season.
+  int? get _seasonNumber {
+    final seasons = widget.details.seasons;
+    final id = _selectedSeasonId ?? (seasons.isEmpty ? null : seasons.first.id);
+    if (id == null) return null;
+
+    for (var i = 0; i < seasons.length; i++) {
+      if (seasons[i].id != id) continue;
+      return _seasonNumberFrom(seasons[i].name) ?? (i + 1);
+    }
+    return null;
+  }
+
+  static int? _seasonNumberFrom(String label) {
+    final western = label
+        .replaceAll('٠', '0').replaceAll('١', '1').replaceAll('٢', '2')
+        .replaceAll('٣', '3').replaceAll('٤', '4').replaceAll('٥', '5')
+        .replaceAll('٦', '6').replaceAll('٧', '7').replaceAll('٨', '8')
+        .replaceAll('٩', '9');
+    return int.tryParse(RegExp(r'\d+').firstMatch(western)?.group(0) ?? '');
+  }
+
+  void _openWatchLink(String url, {String? episodeTitle}) {
+    // The episode number comes from the episode label or the watch URL, and is
+    // handed to the player so the mirror is asked for this episode and the
+    // header can show «الموسم X • الحلقة Y».
+    // The selected season in the list is authoritative: an episode label or URL
+    // may omit the season, and trusting `الحلقة N` alone fetched episode N of
+    // season 1 for every season.
+    final markers = MirrorStreamService.parseEpisodeMarkers(
+      '$episodeTitle ${Uri.decodeFull(url).replaceAll(RegExp(r'[-–_]'), ' ')}',
+    );
+    final season = _seasonNumber ?? markers.season;
+
+    // Prefetch direct stream for faster player startup.
+    if (widget.service.getResolvedStreamUrl(url) == null) {
+      widget.service.prefetchStreamOnly(url);
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => VideoPlayerPage(
+          service: widget.service,
+          watchUrl: url,
+          title: widget.details.title,
+          subtitle: episodeTitle,
+          posterUrl: widget.details.imageUrl,
+          dataType: widget.details.isSeries ? 'series' : 'movie',
+          season: season,
+          episode: markers.episode,
+        ),
+      ),
+    );
+  }
+
+  void _startDownloadFlow(Episode ep) async {
+    if (_loadingDownloads.contains(ep.watchUrl)) return;
+
+    setState(() {
+      _loadingDownloads.add(ep.watchUrl);
+    });
+
+    try {
+      final data = await widget.service.fetchWatchPageData(ep.watchUrl);
+      if (!mounted) return;
+
+      final options = data?.downloadOptions;
+      if (options == null || options.isEmpty) {
+        if (!mounted) return;
+        TopNotification.show(
+          context,
+          message: 'عذراً، لا تتوفر روابط تحميل لهذه الحلقة',
+          type: NotificationType.warning,
+        );
+        return;
+      }
+
+      if (options.length == 1) {
+        _enqueueDownload(ep, options.first, data!);
+      } else {
+        _showDownloadSelector(ep, options, data!);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      TopNotification.show(
+        context,
+        message: 'حدث خطأ أثناء جلب روابط التحميل',
+        type: NotificationType.error,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _loadingDownloads.remove(ep.watchUrl);
+        });
+      }
+    }
+  }
+
+  void _enqueueDownload(Episode ep, DownloadOption opt, WatchPageData data) {
+    DownloadManager().startDownload(
+      id: ep.watchUrl,
+      title: widget.details.title,
+      subtitle: ep.title,
+      qualityLabel: opt.qualityLabel,
+      downloadUrl: opt.downloadUrl,
+      posterUrl: widget.details.imageUrl.isNotEmpty
+          ? widget.details.imageUrl
+          : (data.posterUrl ?? ''),
+      fileName: opt.fileName,
+    );
+    TopNotification.show(
+      context,
+      message: 'بدأ التحميل... يمكنك المتابعة في شاشة التحميلات',
+      type: NotificationType.success,
+      actionLabel: 'التحميلات',
+      onAction: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const DownloadsPage()),
+        );
+      },
+    );
+  }
+
+  void _showDownloadSelector(
+    Episode ep,
+    List<DownloadOption> options,
+    WatchPageData data,
+  ) {
+    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+
+    Navigator.push(
+      context,
+      PageRouteBuilder(
+        opaque: false,
+        pageBuilder: (context, animation, secondaryAnimation) => GestureDetector(
+          onTap: () => Navigator.pop(context),
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: SizedBox(
+              width: double.infinity,
+              height: double.infinity,
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
+                child: Center(
+                  child: GestureDetector(
+                    onTap: () {}, // Stop propagation to prevent closing card on inner taps
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 24),
+                      constraints: BoxConstraints(
+                        maxWidth: isLandscape ? 340.0 : (context.isPhone ? 340.0 : 460.0),
+                        maxHeight: MediaQuery.of(context).size.height * 0.75,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1C1C1E),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.1),
+                          width: 1.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.5),
+                            blurRadius: 20,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Stack(
+                          children: [
+                            // Content
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const SizedBox(height: 18),
+                                  Text(
+                                    'اختر جودة التحميل',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: isLandscape ? 16.0 : 18.0,
+                                      fontWeight: FontWeight.bold,
+                                      fontFamily: 'ThmanyahSans',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Flexible(
+                                    child: SingleChildScrollView(
+                                      physics: const BouncingScrollPhysics(),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          ...options.map((opt) {
+                                            return Container(
+                                              width: double.infinity,
+                                              margin: const EdgeInsets.symmetric(
+                                                vertical: 3.5,
+                                              ),
+                                              child: InkWell(
+                                                borderRadius: BorderRadius.circular(10),
+                                                onTap: () {
+                                                  Navigator.pop(context);
+                                                  _enqueueDownload(ep, opt, data);
+                                                },
+                                                child: Builder(builder: (context) {
+                                                  var displayLabel = opt.qualityLabel;
+                                                  String? displaySize = opt.fileSizeText;
+
+                                                  if (displaySize == null) {
+                                                    final sizeMatch = RegExp(
+                                                      r'''(?:KB|MB|GB|TB)\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:KB|MB|GB|TB)''',
+                                                      caseSensitive: false,
+                                                    ).firstMatch(displayLabel);
+                                                    
+                                                    if (sizeMatch != null) {
+                                                      displaySize = sizeMatch.group(0);
+                                                      displayLabel = displayLabel.replaceFirst(sizeMatch.group(0)!, '').trim();
+                                                      displayLabel = displayLabel.replaceAll(RegExp(r'\(\s*\)'), '').trim();
+                                                      displayLabel = displayLabel.replaceAll(RegExp(r'\[\s*\]'), '').trim();
+                                                      displayLabel = displayLabel.replaceAll(RegExp(r'\s*-\s*$'), '').trim();
+                                                    }
+                                                  }
+
+                                                  if (displaySize != null) {
+                                                    final trimmed = displaySize.trim();
+                                                    final numMatch = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(trimmed);
+                                                    final unitMatch = RegExp(r'(KB|MB|GB|TB)', caseSensitive: false).firstMatch(trimmed);
+                                                    
+                                                    if (numMatch != null && unitMatch != null) {
+                                                      final numVal = double.tryParse(numMatch.group(1)!);
+                                                      final unit = unitMatch.group(1)!.toUpperCase();
+                                                      if (numVal != null) {
+                                                        if (unit == 'GB' || unit == 'TB') {
+                                                          displaySize = '${numVal.toStringAsFixed(1)} $unit';
+                                                        } else {
+                                                          displaySize = '${numVal.round()} $unit';
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+
+                                                  return Container(
+                                                    padding: const EdgeInsets.symmetric(
+                                                      vertical: 7.5,
+                                                      horizontal: 12,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.white.withValues(alpha: 0.05),
+                                                      borderRadius: BorderRadius.circular(10),
+                                                      border: Border.all(
+                                                        color: Colors.white.withValues(alpha: 0.08),
+                                                      ),
+                                                    ),
+                                                    child: Row(
+                                                      crossAxisAlignment: CrossAxisAlignment.center,
+                                                      children: [
+                                                        const Icon(
+                                                          CupertinoIcons.cloud_download,
+                                                          color: Colors.white70,
+                                                          size: 16,
+                                                        ),
+                                                        const SizedBox(width: 8),
+                                                        Expanded(
+                                                          child: Text(
+                                                            displayLabel,
+                                                            textAlign: TextAlign.right,
+                                                            style: const TextStyle(
+                                                              color: Colors.white,
+                                                              fontSize: 14.5,
+                                                              fontWeight: FontWeight.w600,
+                                                              fontFamily: 'ThmanyahSans',
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        if (displaySize != null) ...[
+                                                          const SizedBox(width: 8),
+                                                          Container(
+                                                            padding: const EdgeInsets.symmetric(
+                                                              horizontal: 8,
+                                                              vertical: 3,
+                                                            ),
+                                                            decoration: BoxDecoration(
+                                                              color: Colors.white.withValues(alpha: 0.08),
+                                                              borderRadius: BorderRadius.circular(99),
+                                                              border: Border.all(
+                                                                color: Colors.white.withValues(alpha: 0.15),
+                                                                width: 1.0,
+                                                              ),
+                                                            ),
+                                                            child: Row(
+                                                              mainAxisSize: MainAxisSize.min,
+                                                              textDirection: TextDirection.ltr,
+                                                              children: [
+                                                                const Icon(
+                                                                  CupertinoIcons.arrow_down_to_line_alt,
+                                                                  color: Colors.white70,
+                                                                  size: 11,
+                                                                ),
+                                                                const SizedBox(width: 4),
+                                                                Text(
+                                                                  displaySize,
+                                                                  textDirection: TextDirection.ltr,
+                                                                  style: const TextStyle(
+                                                                    color: Colors.white70,
+                                                                    fontSize: 9.5,
+                                                                    fontWeight: FontWeight.bold,
+                                                                    fontFamily: 'ThmanyahSans',
+                                                                  ),
+                                                                ),
+                                                              ],
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      ],
+                                                    ),
+                                                  );
+                                                }),
+                                              ),
+                                            );
+                                          }),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 18),
+                                ],
+                              ),
+                            ),
+
+                            // Close button inside the card itself!
+                            Positioned(
+                              top: 6,
+                              right: 6,
+                              child: IconButton(
+                                onPressed: () => Navigator.pop(context),
+                                icon: Container(
+                                  padding: const EdgeInsets.all(5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.1),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    CupertinoIcons.xmark,
+                                    color: Colors.white,
+                                    size: 14,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) => FadeTransition(
+          opacity: animation,
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  String _getSelectedSeasonName() {
+    if (_selectedSeasonId == null) return 'اختر الموسم';
+    final season = widget.details.seasons.firstWhere(
+      (s) => s.id == _selectedSeasonId,
+      orElse: () => widget.details.seasons.first,
+    );
+    return season.name;
+  }
+
+  void _showSeasonPicker(BuildContext context) {
+    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+
+    Navigator.push(
+      context,
+      PageRouteBuilder(
+        opaque: false,
+        pageBuilder: (context, animation, secondaryAnimation) => GestureDetector(
+          onTap: () => Navigator.pop(context),
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: SizedBox(
+              width: double.infinity,
+              height: double.infinity,
+              child: BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
+                child: Center(
+                  child: GestureDetector(
+                    onTap: () {}, // Stop propagation
+                    child: Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 24),
+                      constraints: BoxConstraints(
+                        maxWidth: isLandscape ? 340.0 : (context.isPhone ? 340.0 : 460.0),
+                        maxHeight: MediaQuery.of(context).size.height * 0.75,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF1C1C1E),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.1),
+                          width: 1.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.5),
+                            blurRadius: 20,
+                            offset: const Offset(0, 10),
+                          ),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Stack(
+                          children: [
+                            // Content
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const SizedBox(height: 18),
+                                  Text(
+                                    'اختر الموسم',
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: isLandscape ? 16.0 : 18.0,
+                                      fontWeight: FontWeight.bold,
+                                      fontFamily: 'ThmanyahSans',
+                                    ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  Flexible(
+                                    child: SingleChildScrollView(
+                                      physics: const BouncingScrollPhysics(),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          ...widget.details.seasons.map((season) {
+                                            final isSelected = _selectedSeasonId == season.id;
+                                            return Container(
+                                              width: double.infinity,
+                                              margin: const EdgeInsets.symmetric(
+                                                vertical: 3.5,
+                                              ),
+                                              child: InkWell(
+                                                borderRadius: BorderRadius.circular(10),
+                                                onTap: () {
+                                                  Navigator.pop(context);
+                                                  _onSeasonChanged(season.id);
+                                                },
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(
+                                                    vertical: 12.0,
+                                                    horizontal: 14,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: isSelected
+                                                        ? Colors.white.withValues(alpha: 0.1)
+                                                        : Colors.white.withValues(alpha: 0.03),
+                                                    borderRadius: BorderRadius.circular(10),
+                                                    border: Border.all(
+                                                      color: isSelected
+                                                          ? Colors.white.withValues(alpha: 0.25)
+                                                          : Colors.white.withValues(alpha: 0.06),
+                                                    ),
+                                                  ),
+                                                  child: Row(
+                                                    children: [
+                                                      Expanded(
+                                                        child: Text(
+                                                          season.name,
+                                                          textAlign: TextAlign.right,
+                                                          style: TextStyle(
+                                                            color: isSelected ? Colors.white : Colors.white70,
+                                                            fontSize: 14.5,
+                                                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                                            fontFamily: 'ThmanyahSans',
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      if (isSelected) ...[
+                                                        const SizedBox(width: 8),
+                                                        const Icon(
+                                                          CupertinoIcons.checkmark_alt_circle_fill,
+                                                          color: Colors.white,
+                                                          size: 17,
+                                                        ),
+                                                      ],
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            );
+                                          }),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 18),
+                                ],
+                              ),
+                            ),
+
+                            // Close button inside the card itself!
+                            Positioned(
+                              top: 6,
+                              right: 6,
+                              child: IconButton(
+                                onPressed: () => Navigator.pop(context),
+                                icon: Container(
+                                  padding: const EdgeInsets.all(5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.1),
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(
+                                    CupertinoIcons.xmark,
+                                    color: Colors.white,
+                                    size: 14,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) => FadeTransition(
+          opacity: animation,
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        // Spacing above the whole episodes section
+        const SizedBox(height: 4),
+
+        // Seasons Selector - Apple TV Style (aligned right)
+        if (widget.details.seasons.isNotEmpty)
+          Builder(
+            builder: (context) {
+              final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+              return Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 2,
+                  ), // Vertical breathing room
+                  child: GestureDetector(
+                    onTap: () => _showSeasonPicker(context),
+                    child: Container(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: isLandscape ? 10.0 : 12.0,
+                        vertical: isLandscape ? 6.0 : 8.0,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2C2C2E),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _getSelectedSeasonName(),
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: isLandscape ? 11.5 : 12.0,
+                              fontWeight: FontWeight.bold,
+                              fontFamily: 'ThmanyahSans',
+                            ),
+                          ),
+                          SizedBox(width: isLandscape ? 6.0 : 8.0),
+                          Icon(
+                            CupertinoIcons.chevron_down,
+                            color: Colors.white,
+                            size: isLandscape ? 12.0 : 14.0,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }
+          )
+        else
+          // Fallback label when no seasons detected
+          Align(
+            alignment: Alignment.centerRight,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2C2C2E),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: const Text(
+                  'الحلقات',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+        // Spacing between season selector and episodes
+        const SizedBox(height: 12),
+        // Episodes List - Apple TV Style (in scrollable container)
+        if (_isLoadingEpisodes)
+          const SizedBox(height: 250, child: Center(child: AppLoader(size: AppLoader.medium)))
+        else if (_currentEpisodes.isEmpty)
+          const SizedBox(
+            height: 100,
+            child: Center(
+              child: Text(
+                'لا توجد حلقات',
+                style: TextStyle(
+                  color: CupertinoColors.systemGrey,
+                  fontSize: 15,
+                ),
+              ),
+            ),
+          )
+        else
+          Container(
+            height: AppSizes.responsiveValue(context, 550, 650, 700),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1C1C1E).withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+            ),
+            child: ListView.separated(
+              controller: _scrollController,
+              padding: const EdgeInsets.all(12),
+              itemCount: _currentEpisodes.length,
+              separatorBuilder: (c, i) =>
+                  const Divider(color: Colors.white10, height: 16),
+              itemBuilder: (context, index) {
+                final ep = _currentEpisodes[index];
+                return _buildEpisodeCard(ep);
+              },
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildEpisodeCard(Episode ep) {
+    final isHighlighted = _matchesHighlight(ep.watchUrl);
+
+    return Container(
+      decoration: isHighlighted
+          ? BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.08),
+              border: Border.all(
+                color: Colors.white.withValues(alpha: 0.8),
+                width: 1.5,
+              ),
+              borderRadius: BorderRadius.circular(10),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.white.withValues(alpha: 0.1),
+                  blurRadius: 10,
+                  spreadRadius: 1,
+                ),
+              ],
+            )
+          : null,
+      padding: isHighlighted
+          ? const EdgeInsets.all(6)
+          : const EdgeInsets.all(2),
+      child: Row(
+        children: [
+          Expanded(
+            child: CupertinoButton(
+              padding: EdgeInsets.zero,
+              onPressed: () =>
+                  _openWatchLink(ep.watchUrl, episodeTitle: ep.title),
+              child: Row(
+                children: [
+                  // Thumbnail
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Stack(
+                      children: [
+                        Container(
+                          height: AppSizes.responsiveValue(context, 70, 90, 100),
+                          width: AppSizes.responsiveValue(context, 120, 160, 180),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF1C1C1E),
+                            image:
+                                ep.imageUrl != null && ep.imageUrl!.isNotEmpty
+                                ? DecorationImage(
+                                    image: CachedNetworkImageProvider(
+                                      ep.imageUrl!,
+                                    ),
+                                    fit: BoxFit.cover,
+                                    alignment: Alignment.topCenter,
+                                  )
+                                : null,
+                          ),
+                        ),
+                        // Play icon overlay
+                        Positioned.fill(
+                          child: Center(
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.9),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                CupertinoIcons.play_fill,
+                                color: Colors.black,
+                                size: 14,
+                              ),
+                            ),
+                          ),
+                        ),
+                        // Duration badge
+                        if (ep.duration != null && ep.duration!.isNotEmpty)
+                          Positioned(
+                            bottom: 4,
+                            right: 4,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.7),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                ep.duration!,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  // Episode Title
+                  Expanded(
+                    child: Text(
+                      ep.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: CupertinoColors.white,
+                        fontSize: AppSizes.responsiveValue(context, 15, 17, 18),
+                        fontWeight: FontWeight.w500,
+                        height: 1.3,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          // Download Status / Button
+          AnimatedBuilder(
+            animation: DownloadManager(),
+            builder: (context, _) {
+              final task = DownloadManager().getTaskByUrl(ep.watchUrl);
+              final isDownloaded = task?.state == DownloadState.completed;
+              final isDownloading =
+                  task?.state == DownloadState.downloading ||
+                  task?.state == DownloadState.queued;
+              final isLoadingData = _loadingDownloads.contains(ep.watchUrl);
+
+              if (isDownloaded) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 14.0),
+                  child: Icon(
+                    CupertinoIcons.checkmark_alt_circle_fill,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                );
+              } else if (isDownloading || isLoadingData) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16.0),
+                  child: AppLoader(size: AppLoader.tiny, centered: false),
+                );
+              } else {
+                return CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 14.0),
+                  onPressed: () => _startDownloadFlow(ep),
+                  child: const Icon(
+                    CupertinoIcons.cloud_download,
+                    color: Colors.white,
+                    size: 24,
+                  ),
+                );
+              }
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}

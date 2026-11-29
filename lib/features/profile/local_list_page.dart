@@ -1,0 +1,353 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+
+import 'package:fasel_plus/core/theme/design_system.dart';
+import 'package:fasel_plus/core/widgets/app_cached_image.dart';
+import 'package:fasel_plus/services/services.dart';
+
+/// Local list screen for the watch lists.
+///
+/// [mode] decides what is listed: resume points, finished titles, or the
+/// watchlist. All three read the device stores, so the screen stays the same
+/// when the backing store is swapped for a private server later.
+enum LocalListMode { continueWatching, finished, watchlist, history }
+
+class LocalListPage extends StatefulWidget {
+  const LocalListPage({super.key, required this.mode});
+
+  final LocalListMode mode;
+
+  @override
+  State<LocalListPage> createState() => _LocalListPageState();
+}
+
+class _LocalListPageState extends State<LocalListPage> {
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    if (mounted) setState(() => _loading = true);
+    // Brief settle so the async stores are always read after a frame.
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    if (mounted) setState(() => _loading = false);
+  }
+
+  String get _title => switch (widget.mode) {
+    LocalListMode.continueWatching => 'متابعة المشاهدة',
+    LocalListMode.finished => 'تمت مشاهدتها',
+    LocalListMode.watchlist => 'المفضلة',
+    LocalListMode.history => 'سجل المشاهدة',
+  };
+
+  String get _emptyText => switch (widget.mode) {
+    LocalListMode.continueWatching => 'لا يوجد عنوان قيد المشاهدة',
+    LocalListMode.finished => 'لا يوجد عنوان مكتمل',
+    LocalListMode.watchlist => 'المفضلة فارغة',
+    LocalListMode.history => 'سجل المشاهدة فارغ',
+  };
+
+  /// Retention notice for the lists that expire, in the user's language.
+  String? get _retentionNotice {
+    final resumeDays = ResumeStore.resumeRetentionDays;
+    final finishedDays = ResumeStore.finishedRetentionDays;
+    return switch (widget.mode) {
+      LocalListMode.continueWatching =>
+        'يُحذف تلقائياً بعد $resumeDays يوماً من آخر مشاهدة',
+      LocalListMode.finished => 'يُحذف تلقائياً بعد $finishedDays يوماً',
+      LocalListMode.history =>
+        'المتابعة تُحذف بعد $resumeDays يوماً، والمكتمل بعد $finishedDays يوماً',
+      LocalListMode.watchlist => null,
+    };
+  }
+
+  Widget _noticeBar(String text) {
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            CupertinoIcons.time,
+            size: 14,
+            color: AppColors.textMuted,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: const TextStyle(
+                color: AppColors.textMuted,
+                fontSize: 11.5,
+                height: 1.35,
+                fontFamily: 'ThmanyahSans',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<List<_Row>> _rows() async {
+    switch (widget.mode) {
+      case LocalListMode.continueWatching:
+        final list = await ResumeStore.all();
+        return list
+            .map(
+              (e) => _Row(
+                key: e.key,
+                title: e.title,
+                poster: e.posterUrl,
+                subtitle: _resumeLabel(e),
+                progress: e.fraction,
+              ),
+            )
+            .toList();
+
+      case LocalListMode.finished:
+        final list = await ResumeStore.finished();
+        return list
+            .map(
+              (e) => _Row(
+                key: e.key,
+                title: e.title,
+                poster: e.posterUrl,
+                subtitle: _episodeLabel(e.season, e.episode),
+              ),
+            )
+            .toList();
+
+      case LocalListMode.watchlist:
+        final list = await WatchlistStore.all();
+        return list
+            .map(
+              (m) => _Row(
+                key: m.contentUrl,
+                title: m.title,
+                poster: m.imageUrl,
+                url: m.contentUrl,
+              ),
+            )
+            .toList();
+
+      case LocalListMode.history:
+        // Everything this device has played: unfinished first, then finished,
+        // each group newest first. Read locally only — the server history
+        // belongs to the transport account and stays hidden.
+        final resume = await ResumeStore.all();
+        final done = await ResumeStore.finished();
+        return [
+          ...resume.map(
+            (e) => _Row(
+              key: 'r:${e.key}',
+              title: e.title,
+              poster: e.posterUrl,
+              subtitle: _resumeLabel(e),
+              progress: e.fraction,
+            ),
+          ),
+          ...done.map(
+            (e) => _Row(
+              key: 'f:${e.key}',
+              title: e.title,
+              poster: e.posterUrl,
+              subtitle: [
+                if (_episodeLabel(e.season, e.episode).isNotEmpty)
+                  _episodeLabel(e.season, e.episode),
+                'مكتمل',
+              ].join(' • '),
+            ),
+          ),
+        ];
+    }
+  }
+
+  String _episodeLabel(int? season, int? episode) {
+    if (season == null && episode == null) return '';
+    final parts = <String>[];
+    if (season != null) parts.add('الموسم $season');
+    if (episode != null) parts.add('الحلقة $episode');
+    return parts.join(' • ');
+  }
+
+  String _resumeLabel(ResumeEntry e) {
+    final pos = Duration(milliseconds: e.positionMs);
+    final m = pos.inMinutes;
+    final clock = '${m.toString().padLeft(2, '0')}:'
+        '${(pos.inSeconds % 60).toString().padLeft(2, '0')}';
+    final ep = _episodeLabel(e.season, e.episode);
+    return ep.isEmpty ? 'توقّفت عند $clock' : '$ep • توقّفت عند $clock';
+  }
+
+  Future<void> _delete(_Row row) async {
+    switch (widget.mode) {
+      case LocalListMode.watchlist:
+        await WatchlistStore.remove(row.key);
+      case LocalListMode.continueWatching:
+        await ResumeStore.remove(row.key);
+      case LocalListMode.finished:
+        await ResumeStore.unmarkFinished(row.key);
+      case LocalListMode.history:
+        if (row.key.startsWith('r:')) {
+          await ResumeStore.remove(row.key.substring(2));
+        } else if (row.key.startsWith('f:')) {
+          await ResumeStore.unmarkFinished(row.key.substring(2));
+        }
+    }
+    await _load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
+        backgroundColor: AppColors.background,
+        appBar: AppBar(
+          backgroundColor: AppColors.background,
+          elevation: 0,
+          centerTitle: true,
+          title: Text(
+            _title,
+            style: const TextStyle(fontFamily: 'ThmanyahSans', fontSize: 18),
+          ),
+        ),
+        body: FutureBuilder<List<_Row>>(
+          future: _rows(),
+          builder: (context, snap) {
+            if (_loading && !snap.hasData) {
+              return const Center(
+                child: CupertinoActivityIndicator(radius: 14),
+              );
+            }
+            final rows = snap.data ?? const <_Row>[];
+            final notice = _retentionNotice;
+            if (rows.isEmpty) {
+              return Center(
+                child: Text(
+                  _emptyText,
+                  style: const TextStyle(color: Colors.white54),
+                ),
+              );
+            }
+            return Column(
+              children: [
+                if (notice != null) _noticeBar(notice),
+                Expanded(
+                  child: ListView.separated(
+                    padding: const EdgeInsets.all(16),
+                    itemCount: rows.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 12),
+                    itemBuilder: (context, i) => _tile(rows[i]),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _tile(_Row row) {
+    return Dismissible(
+      key: ValueKey(row.key),
+      direction: DismissDirection.endToStart,
+      onDismissed: (_) => _delete(row),
+      background: Container(
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.only(left: 20),
+        decoration: BoxDecoration(
+          color: Colors.redAccent.withValues(alpha: 0.8),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Icon(CupertinoIcons.delete, color: Colors.white),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 64,
+            height: 92,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: ColoredBox(
+                color: AppColors.surface,
+                child: AppCachedImage(
+                  imageUrl: row.poster ?? '',
+                  fit: BoxFit.contain,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  row.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: Colors.white, fontSize: 15),
+                ),
+                if (row.subtitle.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    row.subtitle,
+                    style: const TextStyle(
+                      color: Colors.white54,
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+                if (row.progress != null) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: row.progress,
+                      minHeight: 4,
+                      backgroundColor: Colors.white12,
+                      valueColor: const AlwaysStoppedAnimation(
+                        AppColors.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Row {
+  _Row({
+    required this.key,
+    required this.title,
+    required this.poster,
+    this.subtitle = '',
+    this.progress,
+    this.url,
+  });
+
+  final String key;
+  final String title;
+  final String? poster;
+  final String subtitle;
+  final double? progress;
+  final String? url;
+}
