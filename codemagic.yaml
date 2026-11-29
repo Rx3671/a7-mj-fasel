@@ -1,0 +1,123 @@
+# Codemagic CI/CD for A7 Fasel Plus (iOS only).
+#
+# Two workflows:
+#   ios-unsigned — builds and tests on every push; no signing material needed.
+#   ios-release  — signed App Store build; requires code signing set up in the
+#                  Codemagic UI (a distribution certificate + provisioning
+#                  profile for com.mjeed.faselplus, or an App Store Connect API
+#                  key under Integrations).
+#
+# Firebase is configured in Dart (lib/firebase_options.dart), so no
+# GoogleService-Info.plist has to be bundled for the app to initialise.
+
+workflows:
+  # ── Unsigned: runs with zero setup ────────────────────────────────────────
+  ios-unsigned:
+    name: iOS — analyze, test, unsigned build
+    max_build_duration: 90
+    environment:
+      flutter: 3.50.0
+      xcode: latest
+      cocoapods: default
+    triggering:
+      events:
+        - push
+        - pull_request
+      branch_patterns:
+        - pattern: main
+          include: true
+        - pattern: '*'
+          include: true
+    scripts:
+      - name: Flutter version
+        script: flutter --version
+
+      - name: Get packages
+        script: flutter pub get
+
+      - name: Static analysis
+        script: flutter analyze
+
+      - name: Unit and widget tests
+        script: flutter test
+
+      - name: Build iOS (unsigned)
+        script: |
+          set -e
+          flutter build ios --release --no-codesign
+
+      - name: Package unsigned .app for sideloading
+        script: |
+          set -e
+          APP_PATH=$(find build/ios/iphoneos -maxdepth 1 -name "*.app" -type d | head -1)
+          if [ -z "$APP_PATH" ]; then
+            echo "No .app produced"; exit 1
+          fi
+          mkdir -p build/unsigned/Payload
+          cp -R "$APP_PATH" build/unsigned/Payload/
+          (cd build/unsigned && zip -rq FaselPlus-unsigned.ipa Payload)
+          rm -rf build/unsigned/Payload
+          echo "Built build/unsigned/FaselPlus-unsigned.ipa"
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - build/unsigned/*.ipa
+      - build/ios/iphoneos/*.app
+      - /tmp/xcodebuild_logs/*.log
+    publishing:
+      email:
+        recipients:
+          - mjeed@a7pluses.com
+        notify:
+          success: false
+          failure: true
+
+  # ── Signed: needs signing configured in the Codemagic UI ──────────────────
+  ios-release:
+    name: iOS — signed App Store build
+    max_build_duration: 120
+    environment:
+      flutter: 3.50.0
+      xcode: latest
+      cocoapods: default
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.mjeed.faselplus
+    scripts:
+      - name: Get packages
+        script: flutter pub get
+
+      - name: Static analysis
+        script: flutter analyze
+
+      - name: Tests
+        script: flutter test
+
+      - name: Apply provisioning profiles to the Xcode project
+        script: |
+          set -e
+          xcode-project use-profiles
+
+      - name: Build signed IPA
+        script: |
+          set -e
+          # Build number derived from the clock so TestFlight always accepts the
+          # upload; the marketing version comes from pubspec.yaml.
+          flutter build ipa --release \
+            --build-number=$(($(date +%s) / 60)) \
+            --export-options-plist=$HOME/export_options.plist
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+    publishing:
+      email:
+        recipients:
+          - mjeed@a7pluses.com
+        notify:
+          success: true
+          failure: true
+      # Uncomment after adding an App Store Connect API key under
+      # Codemagic → Teams → Integrations, and naming it below.
+      # app_store_connect:
+      #   api_key: faselplus-asc
+      #   submit_to_testflight: true
