@@ -43,13 +43,39 @@ class FaselService extends BaseService {
       BoundedCache(maxSize: 30);
   static const _cacheTtl = Duration(minutes: 5);
 
-  // Fast resolved stream URL cache: watchUrl â†’ streamUrl
+  // Fast resolved stream URL cache: watchUrl → (streamUrl, resolvedAt).
   // Used for ultra-fast short-circuit when only the stream URL is needed.
-  final BoundedCache<String, String> _resolvedStreamUrls = BoundedCache(
-    maxSize: 50,
-  );
-  final BoundedCache<String, String> _resolvedStreamUrlsByPlaybackId =
-      BoundedCache(maxSize: 80);
+  // The mirror signs its m3u8 links, so entries expire with the same window
+  // as the watch-page cache instead of living forever and failing to open.
+  final BoundedCache<String, (String, DateTime)> _resolvedStreamUrls =
+      BoundedCache(maxSize: 50);
+  final BoundedCache<String, (String, DateTime)>
+  _resolvedStreamUrlsByPlaybackId = BoundedCache(maxSize: 80);
+
+  /// Fresh (non-expired) stream URL for [key], or null. Stale entries are
+  /// evicted on read so an expired signature can never reach a player.
+  String? _freshStreamUrl(
+    BoundedCache<String, (String, DateTime)> cache,
+    String key,
+  ) {
+    final entry = cache.get(key);
+    if (entry == null) return null;
+    if (DateTime.now().difference(entry.$2) >= _cacheTtl) {
+      cache.remove(key);
+      return null;
+    }
+    return entry.$1;
+  }
+
+  /// Stores a freshly resolved stream URL with its resolution time.
+  void _storeStreamUrl(
+    BoundedCache<String, (String, DateTime)> cache,
+    String key,
+    String url,
+  ) {
+    if (url.isEmpty) return;
+    cache.put(key, (url, DateTime.now()));
+  }
 
   // Request deduplication: prevent simultaneous fetches for same URL
   final Map<String, Completer<WatchPageData?>> _inFlightRequests = {};
@@ -368,10 +394,11 @@ class FaselService extends BaseService {
       }
     }
 
-    // 3. Stream Cache Short Circuit
-    if (_resolvedStreamUrls.containsKey(cacheKey)) {
+    // 3. Stream Cache Short Circuit (fresh entries only)
+    final cachedStream = _freshStreamUrl(_resolvedStreamUrls, cacheKey);
+    if (cachedStream != null) {
       AppLogger.debug('FaselService', 'Stream Cache hit for: $cacheKey (Short Circuiting)');
-      prewarmedStreamUrl = _resolvedStreamUrls.get(cacheKey)!;
+      prewarmedStreamUrl = cachedStream;
       AppLogger.debug(
         'FaselService',
         'Watch Timing: source=stream_cache total=${totalWatch.elapsedMilliseconds}ms url=$cacheKey',
@@ -379,18 +406,20 @@ class FaselService extends BaseService {
       if (onStreamReady != null) onStreamReady(prewarmedStreamUrl);
     }
 
-    if (playbackIdFromUrl != null &&
-        playbackIdFromUrl.isNotEmpty &&
-        _resolvedStreamUrlsByPlaybackId.containsKey(playbackIdFromUrl)) {
-      prewarmedStreamUrl =
-          prewarmedStreamUrl ??
-          _resolvedStreamUrlsByPlaybackId.get(playbackIdFromUrl)!;
-      _resolvedStreamUrls.put(cacheKey, prewarmedStreamUrl);
-      AppLogger.debug(
-        'FaselService',
-        'Watch Timing: source=playback_id_cache total=${totalWatch.elapsedMilliseconds}ms url=$cacheKey',
+    if (playbackIdFromUrl != null && playbackIdFromUrl.isNotEmpty) {
+      final cachedByPlayback = _freshStreamUrl(
+        _resolvedStreamUrlsByPlaybackId,
+        playbackIdFromUrl,
       );
-      if (onStreamReady != null) onStreamReady(prewarmedStreamUrl);
+      if (cachedByPlayback != null) {
+        prewarmedStreamUrl = prewarmedStreamUrl ?? cachedByPlayback;
+        _storeStreamUrl(_resolvedStreamUrls, cacheKey, cachedByPlayback);
+        AppLogger.debug(
+          'FaselService',
+          'Watch Timing: source=playback_id_cache total=${totalWatch.elapsedMilliseconds}ms url=$cacheKey',
+        );
+        if (onStreamReady != null) onStreamReady(prewarmedStreamUrl);
+      }
     }
 
     // 4. Request deduplication
@@ -400,8 +429,9 @@ class FaselService extends BaseService {
         'FaselService',
         'Watch Timing: source=in_flight_wait total=${totalWatch.elapsedMilliseconds}ms url=$cacheKey',
       );
-      if (onStreamReady != null && _resolvedStreamUrls.containsKey(cacheKey)) {
-        onStreamReady(_resolvedStreamUrls[cacheKey]!);
+      final cachedNow = _freshStreamUrl(_resolvedStreamUrls, cacheKey);
+      if (onStreamReady != null && cachedNow != null) {
+        onStreamReady(cachedNow);
       } else if (onStreamReady != null) {
         final sharedStream = _getInFlightStreamResolution(
           cacheKey,
@@ -502,9 +532,10 @@ class FaselService extends BaseService {
         final updatedResult = finalResult.copyWith(streamUrl: streamUrl);
         _watchPageCache.put(cacheKey, (updatedResult, DateTime.now()));
         if (streamUrl != null) {
-          _resolvedStreamUrls.put(cacheKey, streamUrl);
+          _storeStreamUrl(_resolvedStreamUrls, cacheKey, streamUrl);
           if (playbackIdFromUrl != null && playbackIdFromUrl.isNotEmpty) {
-            _resolvedStreamUrlsByPlaybackId.put(
+            _storeStreamUrl(
+              _resolvedStreamUrlsByPlaybackId,
               playbackIdFromUrl,
               streamUrl,
             );
@@ -693,9 +724,10 @@ class FaselService extends BaseService {
 
         _watchPageCache.put(cacheKey, (result, DateTime.now()));
         if (result.streamUrl != null) {
-          _resolvedStreamUrls.put(cacheKey, result.streamUrl!);
+          _storeStreamUrl(_resolvedStreamUrls, cacheKey, result.streamUrl!);
           if (result.playbackId != null) {
-            _resolvedStreamUrlsByPlaybackId.put(
+            _storeStreamUrl(
+              _resolvedStreamUrlsByPlaybackId,
               result.playbackId!,
               result.streamUrl!,
             );
@@ -757,16 +789,18 @@ class FaselService extends BaseService {
     final cacheKey = _cacheKeyForWatchUrl(absUrl);
     final playbackId = Uri.tryParse(absUrl)?.queryParameters['playback'];
 
-    final cachedByWatch = _resolvedStreamUrls.get(cacheKey);
-    if (cachedByWatch != null && cachedByWatch.isNotEmpty) {
-      // warmPlayer: MediaKit handles its own buffering, no pool needed
+    final cachedByWatch = _freshStreamUrl(_resolvedStreamUrls, cacheKey);
+    if (cachedByWatch != null) {
       return cachedByWatch;
     }
 
     if (playbackId != null && playbackId.isNotEmpty) {
-      final cachedByPlayback = _resolvedStreamUrlsByPlaybackId.get(playbackId);
-      if (cachedByPlayback != null && cachedByPlayback.isNotEmpty) {
-        _resolvedStreamUrls.put(cacheKey, cachedByPlayback);
+      final cachedByPlayback = _freshStreamUrl(
+        _resolvedStreamUrlsByPlaybackId,
+        playbackId,
+      );
+      if (cachedByPlayback != null) {
+        _storeStreamUrl(_resolvedStreamUrls, cacheKey, cachedByPlayback);
         return cachedByPlayback;
       }
     }
@@ -776,12 +810,9 @@ class FaselService extends BaseService {
     if (existing != null) {
       final shared = await existing;
       if (shared != null && shared.isNotEmpty) {
-        _resolvedStreamUrls.put(cacheKey, shared);
+        _storeStreamUrl(_resolvedStreamUrls, cacheKey, shared);
         if (playbackId != null && playbackId.isNotEmpty) {
-          _resolvedStreamUrlsByPlaybackId.put(playbackId, shared);
-        }
-        if (warmPlayer) {
-          /* MediaKit handles warm-up internally */
+          _storeStreamUrl(_resolvedStreamUrlsByPlaybackId, playbackId, shared);
         }
       }
       return shared;
@@ -795,11 +826,11 @@ class FaselService extends BaseService {
     final future = _trySpeculativePlaybackApi(requestId, absUrl)
         .then((url) {
           if (url != null && url.isNotEmpty) {
-            _resolvedStreamUrls.put(cacheKey, url);
+            _storeStreamUrl(_resolvedStreamUrls, cacheKey, url);
             if (playbackId != null && playbackId.isNotEmpty) {
-              _resolvedStreamUrlsByPlaybackId.put(playbackId, url);
+              _storeStreamUrl(_resolvedStreamUrlsByPlaybackId, playbackId, url);
             }
-            // warmPlayer: no-op — MediaKit warms internally
+            // No player warm-up needed: video_player fetches the playlist on open.
           }
           return url;
         })
@@ -941,14 +972,14 @@ class FaselService extends BaseService {
   }) {
     final absUrl = _toAbsoluteWatchUrl(watchUrl);
     final cacheKey = _cacheKeyForWatchUrl(absUrl);
-    if (_resolvedStreamUrls.containsKey(cacheKey)) return;
+    if (_freshStreamUrl(_resolvedStreamUrls, cacheKey) != null) return;
 
     final playbackId = Uri.tryParse(absUrl)?.queryParameters['playback'];
 
     if (playbackId != null && playbackId.isNotEmpty) {
-      final cached = _resolvedStreamUrlsByPlaybackId.get(playbackId);
+      final cached = _freshStreamUrl(_resolvedStreamUrlsByPlaybackId, playbackId);
       if (cached != null) {
-        _resolvedStreamUrls.put(cacheKey, cached);
+        _storeStreamUrl(_resolvedStreamUrls, cacheKey, cached);
         return;
       }
     }
@@ -973,7 +1004,7 @@ class FaselService extends BaseService {
   }
 
   String? getResolvedStreamUrl(String watchUrl) {
-    return _resolvedStreamUrls.get(_cacheKeyForWatchUrl(watchUrl));
+    return _freshStreamUrl(_resolvedStreamUrls, _cacheKeyForWatchUrl(watchUrl));
   }
 
   /// Invalidate cached watch data for a specific URL.
