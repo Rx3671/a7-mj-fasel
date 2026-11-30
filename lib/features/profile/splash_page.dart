@@ -6,6 +6,7 @@ import 'package:fasel_plus/features/profile/welcome_page.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
+import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/services.dart';
 
 class SplashPage extends StatefulWidget {
@@ -86,6 +87,15 @@ class _SplashPageState extends State<SplashPage>
       Future.delayed(const Duration(seconds: 4)),
     ]);
     if (!mounted) return;
+
+    // Keep the admin page's device list current on every launch. It used to run
+    // only at sign-in, so an account created inside the app never appeared and an
+    // already signed-in device never re-registered.
+    unawaited(
+      CloudAccount.instance
+          .publishDevice(email: account.email, name: account.name)
+          .then((_) => CloudAccount.instance.refreshRemoteUnlock()),
+    );
 
     final service = FaselService();
     final profile = UserProfile(

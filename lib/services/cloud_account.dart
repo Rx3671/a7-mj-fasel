@@ -90,6 +90,11 @@ class CloudAccount {
         'passwordHash': _hash(password),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+      // Register the device as part of account creation too: only the sign-in
+      // path published it before, so a freshly created account never showed up on
+      // the admin page.
+      await publishDevice(email: email, name: name);
+      await refreshRemoteUnlock();
       debugPrint('[Cloud] registered $email');
     } catch (e) {
       debugPrint('[Cloud] register mirror failed: $e');
