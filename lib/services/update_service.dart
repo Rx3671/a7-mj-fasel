@@ -10,7 +10,6 @@ class AppUpdateInfo {
     required this.version,
     required this.build,
     this.notes,
-    this.updateUrl,
   });
 
   /// Human-facing version label, e.g. `1.0.2`.
@@ -21,9 +20,6 @@ class AppUpdateInfo {
 
   /// Optional release notes shown in the update dialog.
   final String? notes;
-
-  /// Where the new build can be obtained. Falls back to the manifest host.
-  final String? updateUrl;
 }
 
 /// In-app update check against the manifest published on the Firebase web
@@ -44,6 +40,9 @@ class UpdateService {
   /// Manifest served by the admin web page. Firebase Hosting serves the real
   /// file before applying the SPA rewrite, so this URL returns the JSON.
   static const String manifestUrl = 'https://mj-a7-fasel.web.app/version.json';
+
+  /// The admin web page the update notification links to.
+  static const String siteUrl = 'https://mj-a7-fasel.web.app/';
 
   /// Network budget for one manifest fetch.
   static const Duration requestTimeout = Duration(seconds: 8);
@@ -97,7 +96,6 @@ class UpdateService {
         version: version,
         build: build,
         notes: decoded['notes']?.toString(),
-        updateUrl: decoded['updateUrl']?.toString(),
       );
     } catch (_) {
       return null;

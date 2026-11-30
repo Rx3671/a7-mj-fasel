@@ -80,9 +80,7 @@ Future<void> showAppUpdateDialog(
                     ),
                   ),
                   onPressed: () async {
-                    final uri = Uri.parse(
-                      update.updateUrl ?? UpdateService.manifestUrl,
-                    );
+                    final uri = Uri.parse(UpdateService.siteUrl);
                     try {
                       await launchUrl(
                         uri,
