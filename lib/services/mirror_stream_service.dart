@@ -262,6 +262,53 @@ class MirrorStreamService {
     }
   }
 
+  /// Solves the Cloudflare challenge in the hidden WebView and adopts its
+  /// cookies.
+  ///
+  /// The bridge could already do both halves of this ([HiddenWebViewBridge
+  /// .grabHtml] to clear the challenge, [HiddenWebViewBridge.cookieHeader] to read
+  /// the result) but nothing wired them together, so a single challenge disabled
+  /// the HTTP path for ten minutes and the WebView fallback ran every time.
+  Future<bool> _recoverFromChallenge() async {
+    final bridge = HiddenWebViewBridge.instance;
+    if (!HiddenWebViewBridge.isSupported) {
+      _fail('webview:unsupported');
+      return false;
+    }
+    final stopwatch = Stopwatch()..start();
+    try {
+      // Loading the host is what lets Cloudflare issue cf_clearance.
+      await bridge.grabHtml('$_base/', referer: '$_base/');
+      final cookie = await bridge.cookieHeader('$_base/');
+      if (cookie.isEmpty) {
+        _fail('webview:no-cookie');
+        return false;
+      }
+      useBrowserSession(cookie: cookie);
+      await _persistClearance(cookie);
+      AppLogger.warning(
+        'Mirror',
+        'Clearance recovered through WebView in '
+        '${stopwatch.elapsedMilliseconds}ms, HTTP path re-enabled',
+      );
+      return true;
+    } catch (error) {
+      _fail('webview:recover-failed');
+      AppLogger.warning('Mirror', 'Clearance recovery failed: $error');
+      return false;
+    }
+  }
+
+  /// Stores the harvested cookie so the next launch starts already clear.
+  Future<void> _persistClearance(String cookie) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('mirror_cookie', cookie);
+    } catch (e) {
+      AppLogger.warning('Mirror', 'Could not persist clearance: $e');
+    }
+  }
+
   /// Receives a browser session obtained by the hidden WebView after it solved
   /// the Cloudflare challenge, so the fast HTTP path can keep working.
   ///
@@ -500,7 +547,16 @@ class MirrorStreamService {
     int? episodeNumber,
   }) async {
     _lastFailure = '';
-    if (_isCoolingDown) _fail('cooldown');
+    if (_isCoolingDown) {
+      _fail('cooldown');
+      // A challenge is exactly why we are cooling down, and the hidden WebView is
+      // the one client that can clear it. Harvest its clearance cookie and hand
+      // it to the HTTP path — otherwise the cooldown can never end and every play
+      // fails with "no stream links" for the rest of the session.
+      if (await _recoverFromChallenge()) {
+        _lastFailure = '';
+      }
+    }
 
     // Fast path: plain HTTP + the static deobfuscator.
     if (!_isCoolingDown) {
@@ -684,7 +740,10 @@ class MirrorStreamService {
           '$_base/?s=${Uri.encodeQueryComponent(query)}',
           referer: '$_base/',
         );
-        if (searchHtml == null) return null;
+        if (searchHtml == null) {
+          _fail('webview:search-null');
+          return null;
+        }
         final results = _parseSearchResults(searchHtml);
         if (results.isNotEmpty) _searchCache.put(query, results);
         final pageUrl = _bestMatch(
@@ -704,7 +763,10 @@ class MirrorStreamService {
         targetPageUrl = pageUrl;
         if (isSeries) {
           final seriesHtml = await bridge.grabHtml(pageUrl, referer: '$_base/');
-          if (seriesHtml == null) return null;
+          if (seriesHtml == null) {
+            _fail('webview:series-null');
+            return null;
+          }
           final seasons = _parseSeasonLinks(seriesHtml);
           var episodes = seasons.length > 1
               ? const <MirrorEpisodeLink>[]
@@ -743,14 +805,20 @@ class MirrorStreamService {
         targetPageUrl,
         referer: '$_base/',
       );
-      if (pageHtml == null) return null;
+      if (pageHtml == null) {
+        _fail('webview:page-null');
+        return null;
+      }
       final tokens = _extractPlayerTokens(pageHtml);
       if (tokens.isEmpty) return null;
       _playerTokenCache.put(targetPageUrl, tokens);
 
       for (final token in tokens.take(_maxPlayerServers)) {
         final qualities = await bridge.grabQualityButtons(token);
-        if (qualities == null || qualities.isEmpty) continue;
+        if (qualities == null || qualities.isEmpty) {
+          _fail('webview:no-buttons');
+          continue;
+        }
         AppLogger.info(
           'Mirror',
           'WebView resolved ${qualities.length} qualities for "$query" '
