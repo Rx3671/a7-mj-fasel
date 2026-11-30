@@ -555,12 +555,21 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         final namePtr = name.toNativeUtf8();
         final valuePtr = value.toNativeUtf8();
         try {
-          mpvSetPropertyString(
+          final code = mpvSetPropertyString(
             Pointer<Void>.fromAddress(handleAddress),
             namePtr,
             valuePtr,
           );
-          VideoLogger.log(PlayerOp.playback, 'Set MPV property: $name = $value');
+          // mpv reports a rejected value here (wrong unit, out of range) instead
+          // of throwing, and the error surfaces later as a failed open. Say which
+          // property was refused so it never reads as a broken stream.
+          if (code != 0) {
+            VideoLogger.error(
+              'MPV rejected property $name=$value (code $code)',
+            );
+          } else {
+            VideoLogger.log(PlayerOp.playback, 'Set MPV property: $name = $value');
+          }
         } finally {
           calloc.free(namePtr);
           calloc.free(valuePtr);
@@ -638,7 +647,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       //                  default = 5s   →  0.5s   (avoids long initial stall)
       // These must be set BEFORE open() to take effect on the first load.
       await _setMpvProperty('demuxer-lavf-probesize', '262144');     // 256KB
-      await _setMpvProperty('demuxer-lavf-analyzeduration', '500000'); // 0.5s
+      await _setMpvProperty('demuxer-lavf-analyzeduration', '0.5'); // seconds (mpv range 0-3600)
 
       await _player.open(
         Media(resolvedUrl),

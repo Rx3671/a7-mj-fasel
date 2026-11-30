@@ -2253,7 +2253,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
 
       // 2. Fast-start flags for the incoming stream.
       await _setMpvProperty('demuxer-lavf-probesize', '262144'); // 256KB
-      await _setMpvProperty('demuxer-lavf-analyzeduration', '500000'); // 0.5s
+      await _setMpvProperty('demuxer-lavf-analyzeduration', '0.5'); // seconds (mpv range 0-3600)
 
       // 3. Open the new stream, paused when the old one was paused.
       await _player.open(Media(targetUrl), play: isPlaying);
