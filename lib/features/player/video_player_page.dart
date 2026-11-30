@@ -458,7 +458,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     }
   }
 
-  /// Retries the load silently when the first attempt ends without a stream.
+  /// Retries the load silently when the first attempt ends without a stream or
+  /// when the resolved stream fails to open.
   ///
   /// The mirror resolution is normally warm by the second attempt, and
   /// faselplus' first request is the piece that fails transiently — that is why
@@ -469,7 +470,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _autoRetryCount++;
     VideoLogger.log(
       PlayerOp.network,
-      'Auto-retry $_autoRetryCount/$_maxAutoRetries after empty stream',
+      'Auto-retry $_autoRetryCount/$_maxAutoRetries after failed load',
     );
     Future.delayed(const Duration(milliseconds: 700), () {
       if (!mounted || loadId != _loadId) return;
@@ -609,6 +610,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       }
     }
 
+    // Then a bounded silent reload (invalidate mirror cache + refetch) — the
+    // exact steps of the "إعادة المحاولة" button that make the second attempt
+    // succeed when the first open was refused by a cold mirror.
+    if (_scheduleAutoRetry(_loadId)) {
+      _errorHandled = true;
+      return;
+    }
+
     _errorHandled = true;
     _stallTimer?.cancel();
     setState(() {
@@ -623,6 +632,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// Handles a stream that failed to open at all ([VideoPlayerController.initialize]
   /// throwing), which is the common "cannot play" path on iOS.
   void _handleOpenFailure(Object error) {
+    // The same failure reaches the controller listener first (value.hasError),
+    // which already handled it. Avoid reacting twice to one failed open.
+    if (_errorHandled || _hasError) return;
+
     _lastPlayerError = error.toString();
     VideoLogger.error('Player open failed', error);
 
@@ -641,6 +654,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         return;
       }
     }
+
+    // Then a bounded silent reload — the mirror is warm by the second attempt,
+    // which is why the retry button succeeds when the first open did not.
+    if (_scheduleAutoRetry(_loadId)) return;
 
     _stallTimer?.cancel();
     setState(() {
@@ -676,7 +693,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   }
   Future<void> _initializePlayer(String streamUrl, int loadIdRef) async {
     _currentResolvedStreamUrl = streamUrl;
-    _autoRetryCount = 0;
 
     // ── Fast-start optimization ──────────────────────────────────────────────
     // If the URL is a master.m3u8 (ABR playlist) AND we already have specific
@@ -724,6 +740,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       if (loadIdRef != _loadId || currentInitId != _playerInitId || !mounted) {
         return;
       }
+
+      // The stream opened: reset the bounded silent-retry budget so the next
+      // item starts fresh.
+      _autoRetryCount = 0;
 
       // Apply initial state (resume, speed, etc.)
       if (_isChangingQuality ||
