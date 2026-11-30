@@ -1,13 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' hide TextStyle, Gradient;
 import 'dart:math' as math;
-import 'dart:ffi' hide Size;
-import 'package:ffi/ffi.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:media_kit/media_kit.dart';
-import 'package:media_kit_video/media_kit_video.dart';
+import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/core/models/watch_data.dart';
@@ -68,9 +66,8 @@ class VideoPlayerPage extends StatefulWidget {
 
 class _VideoPlayerPageState extends State<VideoPlayerPage>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  // MediaKit core
-  late final Player _player;
-  late final VideoController _videoController;
+  // Native player core (video_player → AVPlayer on iOS).
+  VideoPlayerController? _controller;
   WatchPageData? _watchData;
   Future<WatchPageData?>? _fullWatchDataFuture;
 
@@ -89,7 +86,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   final ValueNotifier<bool> _playingNotifier = ValueNotifier(false);
   final ValueNotifier<bool> _endedNotifier = ValueNotifier(false);
 
-  /// media_kit forwards every mpv `time-pos` event (24–60/s). The chrome only
+  /// `video_player` polls AVPlayer's position every 100 ms. The chrome only
   /// needs ~10 ticks/s, and each push rebuilds the time row and seek bar.
   DateTime _lastPositionPush = DateTime.fromMillisecondsSinceEpoch(0);
   static const Duration _positionPushInterval = Duration(milliseconds: 100);
@@ -179,9 +176,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   String? _currentResolvedStreamUrl;
   final Set<String> _loadingEpisodeDownloads = {};
 
-  // Stream subscription management — prevent leaks after dispose
-  final List<StreamSubscription<dynamic>> _playerSubscriptions = [];
-
   @override
   void initState() {
     super.initState();
@@ -214,74 +208,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       duration: const Duration(milliseconds: 400),
     );
 
-    // Initialize MediaKit Player - 4MB initial buffer for fast first-frame
-    // The player will dynamically buffer more as needed during playback
-    _player = Player(
-      configuration: const PlayerConfiguration(
-        bufferSize: 4 * 1024 * 1024, // 4MB: 8x faster first-frame vs 32MB
-      ),
-    );
-    _videoController = VideoController(_player);
-
     // Enable wakelock so screen doesn't sleep during playback
     WakelockPlus.enable();
-
-    // Listeners for MediaKit — stored for proper cancellation in dispose()
-    _playerSubscriptions.addAll([
-      _player.stream.position.listen((pos) {
-        if (!mounted) return;
-        final now = DateTime.now();
-        if (now.difference(_lastPositionPush) < _positionPushInterval) return;
-        _lastPositionPush = now;
-        _positionNotifier.value = pos;
-        _onVideoUpdate();
-      }),
-      _player.stream.duration.listen((dur) => _durationNotifier.value = dur),
-      _player.stream.buffering.listen((buf) => _bufferingNotifier.value = buf),
-      _player.stream.playing.listen((playing) => _playingNotifier.value = playing),
-      _player.stream.completed.listen((completed) {
-        if (completed) _onVideoEnded();
-      }),
-      // mpv reports open/codec/TLS failures here. Nothing listened before, so a
-      // stream that could not be opened on iOS left the screen on its loading
-      // state forever with no error and no way out.
-      _player.stream.error.listen((message) {
-        _lastPlayerError = message;
-        VideoLogger.error('Player stream error: $message');
-        if (!mounted) return;
-        if (_player.state.position > Duration.zero) return; // already playing
-        // A quality switch deliberately opens a new stream; its failure is handled
-        // in _changeQuality (revert to auto), not as a fatal player error.
-        if (_isChangingQuality) return;
-
-        // One bounded retry on the master/auto playlist before reporting. A
-        // specific quality or a direct movie URL can fail while master plays.
-        if (!_masterFallbackTried) {
-          final master =
-              _watchData?.streamUrl ?? _watchData?.qualities?['تلقائي'];
-          if (master != null &&
-              master.isNotEmpty &&
-              master != _currentResolvedStreamUrl) {
-            _masterFallbackTried = true;
-            VideoLogger.log(
-              PlayerOp.network,
-              'Stream failed, retrying master/auto: $master',
-            );
-            unawaited(_initializePlayer(master, _loadId));
-            return;
-          }
-        }
-
-        _stallTimer?.cancel();
-        setState(() {
-          _isLoading = false;
-          _hasError = true;
-          _errorMessage = message.trim().isEmpty
-              ? 'تعذّر تشغيل الفيديو على هذا الجهاز'
-              : 'تعذّر تشغيل الفيديو\n$message';
-        });
-      }),
-    ]);
 
     _localSaveTimer = Timer.periodic(
       const Duration(seconds: 30),
@@ -305,7 +233,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   final Stopwatch _loadStopwatch = Stopwatch();
   bool _firstFrameLogged = false;
 
-  /// Last error text mpv reported, shown to the user when playback cannot start.
+  /// Last error text the engine reported, shown when playback cannot start.
   String? _lastPlayerError;
 
   /// Fails the load when no frame arrives, instead of spinning forever.
@@ -317,6 +245,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// exact split the user saw: episodes on auto worked, movies resolved to a
   /// variant that did not). One bounded retry on the master URL fixes that.
   bool _masterFallbackTried = false;
+
+  /// Guards the one-shot "ended" reaction so a completed stream only fires once.
+  bool _completedHandled = false;
+
+  /// Guards the one-shot runtime-error reaction so a persistent `hasError` state
+  /// only surfaces a single error (and at most one master retry).
+  bool _errorHandled = false;
+
   bool _resumeApplied = false;
 
   /// Identity of the item playing, used to keep or drop cached quality links.
@@ -347,8 +283,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _autoplayTimer = null;
     _seekAnimTimer?.cancel();
 
-    // Stop previous playback in MediaKit (fire-and-forget on first load)
-    unawaited(_player.stop());
+    // Stop previous playback (fire-and-forget on first load)
+    unawaited(_controller?.pause());
 
     // Reset ALL transient playback state so nothing leaks from previous episode
     _watchData = null;
@@ -442,15 +378,20 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
             if (fastUrlReceived &&
                 data.resumePercentage != null) {
               final double p = data.resumePercentage!;
-              if (p > 0.02 && p < 0.95 && _seekPosition == 0.0) {
-                _seekPosition = p;
-                _player.seek(
-                  Duration(
-                    milliseconds:
-                        (p * _player.state.duration.inMilliseconds)
-                            .toInt(),
-                  ),
-                );
+              final controller = _controller;
+              if (p > 0.02 &&
+                  p < 0.95 &&
+                  _seekPosition == 0.0 &&
+                  controller != null) {
+                final duration = controller.value.duration;
+                if (duration > Duration.zero) {
+                  _seekPosition = p;
+                  controller.seekTo(
+                    Duration(
+                      milliseconds: (p * duration.inMilliseconds).toInt(),
+                    ),
+                  );
+                }
               }
             }
 
@@ -572,58 +513,157 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     return future;
   }
 
-  Future<void> _setMpvProperty(String name, String value) async {
-    try {
-      final handleAddress = await _player.handle;
-      if (handleAddress > 0) {
-        final dylib = DynamicLibrary.process();
-        final mpvSetPropertyString = dylib.lookupFunction<
-            Int32 Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>),
-            int Function(Pointer<Void>, Pointer<Utf8>, Pointer<Utf8>)
-        >('mpv_set_property_string');
-
-        final namePtr = name.toNativeUtf8();
-        final valuePtr = value.toNativeUtf8();
-        try {
-          final code = mpvSetPropertyString(
-            Pointer<Void>.fromAddress(handleAddress),
-            namePtr,
-            valuePtr,
-          );
-          // mpv reports a rejected value here (wrong unit, out of range) instead
-          // of throwing, and the error surfaces later as a failed open. Say which
-          // property was refused so it never reads as a broken stream.
-          if (code != 0) {
-            VideoLogger.error(
-              'MPV rejected property $name=$value (code $code)',
-            );
-          } else {
-            VideoLogger.log(PlayerOp.playback, 'Set MPV property: $name = $value');
-          }
-        } finally {
-          calloc.free(namePtr);
-          calloc.free(valuePtr);
-        }
+  /// Releases the current controller. Disposal is deferred to a microtask so it
+  /// never runs inside the controller's own notification callback.
+  void _disposeController() {
+    final controller = _controller;
+    if (controller == null) return;
+    _controller = null;
+    controller.removeListener(_onControllerChanged);
+    Future.microtask(() {
+      try {
+        controller.dispose();
+      } catch (_) {
+        // Already disposed or mid-teardown.
       }
-    } catch (e) {
-      VideoLogger.error('Failed to set MPV property $name', e);
+    });
+  }
+
+  /// Builds the right controller for a resolved URL: local downloads use
+  /// [VideoPlayerController.file], everything else uses a network controller.
+  VideoPlayerController _createController(String resolvedUrl) {
+    if (resolvedUrl.startsWith('file://')) {
+      return VideoPlayerController.file(
+        File(Uri.parse(resolvedUrl).toFilePath()),
+      );
     }
+    return VideoPlayerController.networkUrl(
+      Uri.parse(resolvedUrl),
+      formatHint: resolvedUrl.contains('m3u8') ? VideoFormat.hls : null,
+    );
+  }
+
+  /// Single listener for the current controller. Mirrors engine state into the
+  /// granular notifiers the chrome already reads, so the control UI and its
+  /// animations stay identical to the previous engine.
+  void _onControllerChanged() {
+    final controller = _controller;
+    if (controller == null || !mounted) return;
+    final value = controller.value;
+
+    // Position (throttled to ~10 ticks/s; AVPlayer polls at 100 ms).
+    final now = DateTime.now();
+    if (now.difference(_lastPositionPush) >= _positionPushInterval) {
+      _lastPositionPush = now;
+      _positionNotifier.value = value.position;
+      _onVideoUpdate();
+    }
+
+    _durationNotifier.value = value.duration;
+    _bufferingNotifier.value = value.isBuffering;
+    _playingNotifier.value = value.isPlaying;
+
+    // Completion (fires once per end, then resets when playback moves off it).
+    if (value.isCompleted) {
+      if (!_completedHandled) {
+        _completedHandled = true;
+        _onVideoEnded();
+      }
+    } else if (_completedHandled) {
+      _completedHandled = false;
+      _endedNotifier.value = false;
+    }
+
+    // Runtime error after a successful open (mid-stream failure).
+    if (value.hasError) {
+      _handlePlaybackError(value.errorDescription);
+    }
+  }
+
+  /// Handles a runtime error reported after the stream had already opened.
+  void _handlePlaybackError(String? message) {
+    if (_errorHandled) return;
+    _lastPlayerError = message;
+    VideoLogger.error('Player error: $message');
+    if (!mounted) return;
+    // Ignore transient mid-play errors once frames are already advancing.
+    if ((_controller?.value.position ?? Duration.zero) > Duration.zero) return;
+    // A quality switch deliberately opens a new stream; its failure is handled
+    // in _changeQuality (revert to auto), not as a fatal player error.
+    if (_isChangingQuality) return;
+
+    // One bounded retry on the master/auto playlist before reporting.
+    if (!_masterFallbackTried) {
+      final master = _watchData?.streamUrl ?? _watchData?.qualities?['تلقائي'];
+      if (master != null &&
+          master.isNotEmpty &&
+          master != _currentResolvedStreamUrl) {
+        _masterFallbackTried = true;
+        _errorHandled = true;
+        VideoLogger.log(
+          PlayerOp.network,
+          'Stream failed, retrying master/auto: $master',
+        );
+        unawaited(_initializePlayer(master, _loadId));
+        return;
+      }
+    }
+
+    _errorHandled = true;
+    _stallTimer?.cancel();
+    setState(() {
+      _isLoading = false;
+      _hasError = true;
+      _errorMessage = message == null || message.trim().isEmpty
+          ? 'تعذّر تشغيل الفيديو على هذا الجهاز'
+          : 'تعذّر تشغيل الفيديو\n$message';
+    });
+  }
+
+  /// Handles a stream that failed to open at all ([VideoPlayerController.initialize]
+  /// throwing), which is the common "cannot play" path on iOS.
+  void _handleOpenFailure(Object error) {
+    _lastPlayerError = error.toString();
+    VideoLogger.error('Player open failed', error);
+
+    // One bounded retry on the master/auto playlist before reporting.
+    if (!_masterFallbackTried) {
+      final master = _watchData?.streamUrl ?? _watchData?.qualities?['تلقائي'];
+      if (master != null &&
+          master.isNotEmpty &&
+          master != _currentResolvedStreamUrl) {
+        _masterFallbackTried = true;
+        VideoLogger.log(
+          PlayerOp.network,
+          'Stream failed to open, retrying master/auto: $master',
+        );
+        unawaited(_initializePlayer(master, _loadId));
+        return;
+      }
+    }
+
+    _stallTimer?.cancel();
+    setState(() {
+      _isLoading = false;
+      _hasError = true;
+      _errorMessage = 'تعذّر تشغيل الفيديو على هذا الجهاز';
+    });
   }
 
   /// Fails a load that produced no frames.
   ///
-  /// media_kit can report a successful open() and then never deliver a frame
-  /// (unsupported codec, blocked segment host, stalled decrypt). Without this the
-  /// player sat on its loading screen indefinitely.
+  /// A controller can report a successful initialize() and then never deliver a
+  /// frame (unsupported codec, blocked segment host, stalled decrypt). Without
+  /// this the player sat on its loading screen indefinitely.
   void _startStallWatchdog(int initId) {
     _stallTimer?.cancel();
     _stallTimer = Timer(const Duration(seconds: 20), () {
       if (!mounted || initId != _playerInitId) return;
-      if (_player.state.position > Duration.zero) return;
+      if ((_controller?.value.position ?? Duration.zero) > Duration.zero) return;
       if (_hasError) return;
       final detail = _lastPlayerError;
       VideoLogger.error(
-        'No frame after 20s; last mpv error: ${detail ?? 'none'}',
+        'No frame after 20s; last engine error: ${detail ?? 'none'}',
       );
       setState(() {
         _isLoading = false;
@@ -641,8 +681,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // ── Fast-start optimization ──────────────────────────────────────────────
     // If the URL is a master.m3u8 (ABR playlist) AND we already have specific
     // quality URLs from the HTML scraper, use the specific quality URL directly.
-    // This skips mpv's ABR probing: no downloading 5 quality playlists + 10
-    // test segments before playback starts. Massive speedup (saves 2-4 seconds).
+    // This skips AVPlayer's ABR probing: no downloading 5 quality playlists +
+    // 10 test segments before playback starts.
     String resolvedUrl = streamUrl;
     if (streamUrl.contains('master') &&
         _watchData?.qualities != null &&
@@ -665,24 +705,25 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     final currentInitId = ++_playerInitId;
     _firstFrameLogged = false;
     _resumeApplied = false;
+    _completedHandled = false;
+    _errorHandled = false;
     // A fresh load may belong to another title, so allow one new recovery.
     _seriesMetadataTried = false;
     _finishedMarked = false;
 
     try {
-      // ── mpv fast-start properties ────────────────────────────────────────
-      // probesize:       how much data to analyze before reporting stream info
-      //                  default = 5MB  →  256KB  (saves 2-3 seconds on HLS)
-      // analyzeduration: how long to spend analyzing
-      //                  default = 5s   →  0.5s   (avoids long initial stall)
-      // These must be set BEFORE open() to take effect on the first load.
-      await _setMpvProperty('demuxer-lavf-probesize', '262144');     // 256KB
-      await _setMpvProperty('demuxer-lavf-analyzeduration', '0.5'); // seconds (mpv range 0-3600)
+      // Release the previous controller (if any) before creating the new one.
+      _disposeController();
 
-      await _player.open(
-        Media(resolvedUrl),
-        play: true,
-      );
+      final controller = _createController(resolvedUrl);
+      _controller = controller;
+      controller.addListener(_onControllerChanged);
+
+      await controller.initialize();
+
+      if (loadIdRef != _loadId || currentInitId != _playerInitId || !mounted) {
+        return;
+      }
 
       // Apply initial state (resume, speed, etc.)
       if (_isChangingQuality ||
@@ -692,27 +733,27 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                 ? _seekPosition
                 : (_watchData?.resumePercentage ?? 0.0);
         if (p > 0.02 && p < 0.95) {
-          // Skip Duration.zero emits to avoid seeking to the wrong position
-          _player.stream.duration
-              .where((d) => d > Duration.zero)
-              .first
-              .then((duration) {
-            _player.seek(
+          final duration = controller.value.duration;
+          if (duration > Duration.zero) {
+            await controller.seekTo(
               Duration(milliseconds: (p * duration.inMilliseconds).toInt()),
             );
             VideoLogger.log(
               PlayerOp.playback,
               'Auto-resumed to ${(p * 100).toStringAsFixed(1)}%',
             );
-          });
+          }
         }
         _isChangingQuality = false;
       }
       
       // Sync speed
       if (_playbackSpeed != 1.0) {
-        _player.setRate(_playbackSpeed);
+        await controller.setPlaybackSpeed(_playbackSpeed);
       }
+
+      // Start playback.
+      await controller.play();
 
       VideoLogger.log(
         PlayerOp.playback,
@@ -729,12 +770,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       if (loadIdRef != _loadId || currentInitId != _playerInitId || !mounted) {
         return;
       }
-
-      setState(() {
-        _isLoading = false;
-        _hasError = true;
-        _errorMessage = 'فشل في تشغيل الفيديو';
-      });
+      _handleOpenFailure(e);
     }
   }
 
@@ -802,7 +838,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (!mounted || saved == null) return;
 
     VideoLogger.log(PlayerOp.playback, 'Resume at ${saved.inSeconds}s');
-    await _player.seek(saved);
+    await _controller?.seekTo(saved);
   }
 
   // ==============================================================
@@ -812,11 +848,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   void _onVideoUpdate() {
     if (!mounted) return;
 
-    final posSeconds = _player.state.position.inMilliseconds / 1000.0;
+    final controller = _controller;
+    if (controller == null) return;
+    final posSeconds = controller.value.position.inMilliseconds / 1000.0;
     bool needsRebuild = false;
 
     // First frame logging
-    if (!_firstFrameLogged && _player.state.position > Duration.zero) {
+    if (!_firstFrameLogged && controller.value.position > Duration.zero) {
       _firstFrameLogged = true;
       VideoLogger.log(PlayerOp.playback, 'First frame rendered');
       _applyResume();
@@ -909,10 +947,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   void _saveAndSyncProgress({bool localOnly = false, bool forced = false}) {
     if (_isDisposed || _watchData == null || _watchData?.playbackId == null) return;
 
-    final durationSeconds = _player.state.duration.inMilliseconds / 1000.0;
+    final controller = _controller;
+    if (controller == null) return;
+
+    final durationSeconds = controller.value.duration.inMilliseconds / 1000.0;
     if (durationSeconds <= 0) return;
 
-    final positionSeconds = _player.state.position.inMilliseconds / 1000.0;
+    final positionSeconds = controller.value.position.inMilliseconds / 1000.0;
     final percent = ((positionSeconds / durationSeconds) * 100).floor().clamp(
       0,
       100,
@@ -963,8 +1004,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           season: _resumeSeasonNumber(),
           episode: _resumeEpisodeNumber(),
           posterUrl: widget.posterUrl ?? _watchData?.posterUrl,
-          position: _player.state.position,
-          duration: _player.state.duration,
+          position: controller.value.position,
+          duration: controller.value.duration,
         ),
       );
     }
@@ -978,8 +1019,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         resumeTitle != null &&
         resumeTitle.isNotEmpty &&
         ResumeStore.isFinishedPosition(
-          _player.state.position,
-          _player.state.duration,
+          controller.value.position,
+          controller.value.duration,
         )) {
       _finishedMarked = true;
       unawaited(
@@ -1035,7 +1076,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   void _startHideControlsTimer() {
     _hideControlsTimer?.cancel();
     _hideControlsTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && _player.state.playing && !_isSeeking) {
+      if (mounted && (_controller?.value.isPlaying ?? false) && !_isSeeking) {
         _setControlsVisible(false);
       }
     });
@@ -1079,21 +1120,22 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       return;
     }
 
-    final isPlaying = _player.state.playing;
-    final isEnded =
-        _player.state.position >= _player.state.duration && _player.state.duration > Duration.zero;
+    final controller = _controller;
+    if (controller == null) return;
+    final isPlaying = controller.value.isPlaying;
+    final isEnded = controller.value.isCompleted;
 
     if (isEnded) {
-      _player.seek(Duration.zero);
-      _player.play();
+      // play() restarts from the beginning when the position is at the end.
+      controller.play();
       _startHideControlsTimer();
     } else if (isPlaying) {
       _saveAndSyncProgress(forced: true);
-      _player.pause();
+      controller.pause();
       _setControlsVisible(true);
       _hideControlsTimer?.cancel();
     } else {
-      _player.play();
+      controller.play();
       _startHideControlsTimer();
     }
   }
@@ -1110,12 +1152,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       return;
     }
 
-    final current = _player.state.position;
-    final duration = _player.state.duration;
+    final controller = _controller;
+    if (controller == null) return;
+    final current = controller.value.position;
+    final duration = controller.value.duration;
     var target = current + Duration(seconds: seconds);
     if (target < Duration.zero) target = Duration.zero;
     if (target > duration) target = duration;
-    _player.seek(target);
+    controller.seekTo(target);
   }
 
   void _onDoubleTapLeft() {
@@ -1138,7 +1182,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   void _skipIntro() {
     if (_watchData?.skipIntroEnd != null) {
-      _player.seek(
+      _controller?.seekTo(
         Duration(milliseconds: (_watchData!.skipIntroEnd! * 1000).toInt()),
       );
       setState(() => _showSkipIntro = false);
@@ -1148,7 +1192,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   void _playNextEpisode() {
     _cancelAutoplayTimer();
     _saveAndSyncProgress(forced: true);
-    _player.pause();
+    _controller?.pause();
 
     if (_watchData?.nextEpisodeUrl != null) {
       setState(() => _isTransitioningToNext = true);
@@ -1191,7 +1235,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   void _toggleVolume() {
     setState(() {
       _currentVolume = _currentVolume > 0 ? 0 : 1.0;
-      _player.setVolume(_currentVolume * 100); // MediaKit uses 0-100
+      _controller?.setVolume(_currentVolume); // 0.0–1.0
     });
   }
 
@@ -1217,21 +1261,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (_isExiting) return; // Guard against double-tap
     _isExiting = true;
 
-    // 1. Pause immediately for instant UX feedback
-    _player.pause();
-
-    // 2. Fully stop mpv and wait for the native thread to flush
+    // Pause immediately for instant UX feedback.
     try {
-      await _player.stop();
+      await _controller?.pause();
     } catch (_) {}
 
-    // 3. Give the GPU/ANGLE thread 80ms to finish its in-flight frame
-    //    This is the key fix: navigator.pop() destroys the Video widget
-    //    (= D3D texture) synchronously. Without this delay the GPU thread
-    //    still holds a reference to the freed texture → SIGABRT.
-    await Future.delayed(const Duration(milliseconds: 80));
-
-    // 4. Now it's safe to pop — Video widget will be removed from tree
+    // No GPU-thread flush is needed with AVPlayer (that was a libmpv/D3D
+    // teardown concern); it is safe to pop right away.
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -1251,19 +1287,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _hideControlsTimer?.cancel();
     _autoplayTimer?.cancel();
 
-    // Cancel all stream subscriptions before disposing the player
-    for (final sub in _playerSubscriptions) {
-      sub.cancel();
-    }
-
-    // Safe disposal: use Future.delayed(150ms) so the mpv GPU thread has
-    // time to finish its current in-flight frame before the native handle
-    // is freed. postFrameCallback fires too early (same frame as dispose)
-    // and doesn't give enough time for the Windows ANGLE thread to flush.
-    final playerToDispose = _player;
-    Future.delayed(const Duration(milliseconds: 150), () {
-      playerToDispose.dispose();
-    });
+    // Release the active controller (deferred so teardown never races the
+    // VideoPlayer widget).
+    _disposeController();
 
     _controlsAnimController.dispose();
     _skipIntroAnimController.dispose();
@@ -1334,7 +1360,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       return;
     }
 
-    _player.pause();
+    _controller?.pause();
     
     showDialog(
       context: context,
@@ -1354,7 +1380,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
     if (success) {
       _playingNotifier.value = true;
-      final localPos = _player.state.position;
+      final localPos = _controller?.value.position ?? Duration.zero;
       if (localPos > Duration.zero) {
         CastService().seek(localPos);
       }
@@ -1371,7 +1397,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         message: 'فشل الاتصال بالشاشة الذكية',
         type: NotificationType.error,
       );
-      _player.play();
+      _controller?.play();
     }
   }
 
@@ -1432,14 +1458,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           body: Stack(
             children: [
               // === Video Layer ===
-              if (!_isLoading && !_hasError)
+              if (!_isLoading && !_hasError && _controller != null)
                 Center(
                   child: CastService().isCasting
                       ? _buildCastingScreen()
-                      : Video(
-                          controller: _videoController,
-                          controls: null,
-                        ),
+                      : VideoPlayer(_controller!),
                 ),
                 
               // === Gesture Zones ===

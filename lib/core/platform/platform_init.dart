@@ -1,6 +1,5 @@
 // Platform initialization for non-web platforms
 import 'dart:io';
-import 'package:media_kit/media_kit.dart';
 
 class MyHttpOverrides extends HttpOverrides {
   @override
@@ -13,13 +12,9 @@ class MyHttpOverrides extends HttpOverrides {
 
 void initPlatform() {
   HttpOverrides.global = MyHttpOverrides();
-  
-  // Initialize MediaKit for the main player only.
-  MediaKit.ensureInitialized();
 
-  // `video_player` (the trailer) now uses its native platform implementation
-  // everywhere: AVPlayer on iOS, ExoPlayer on Android, etc. The media_kit shim is
-  // deliberately not registered because libmpv was the source of the stream-open
-  // failures, and native playback is the stable, low-complexity choice.
+  // Every video surface (trailer and main player) now uses `video_player`,
+  // which maps to AVPlayer on iOS. libmpv (media_kit) is no longer initialized
+  // or registered anywhere, so the iOS build stops linking it entirely.
 }
 

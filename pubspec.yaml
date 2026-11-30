@@ -63,10 +63,6 @@ dependencies:
   flutter_hawk:
     path: packages/flutter_hawk
 
-  media_kit: ^1.2.6
-  media_kit_video: ^2.0.1
-  media_kit_libs_video: ^1.0.7
-  video_player_media_kit: ^2.0.0
   wakelock_plus: ^1.4.0
 
   # Firebase: the local account mirrors its profile to Firestore. The app stays

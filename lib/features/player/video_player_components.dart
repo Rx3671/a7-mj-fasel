@@ -61,7 +61,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               : 16,
           child: AppBackButton(
             onPressed: () {
-              _player.stop();
+              _controller?.pause();
               Navigator.pop(context);
             },
           ),
@@ -677,7 +677,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 CastService().seek(targetDuration);
                 _positionNotifier.value = targetDuration;
               } else {
-                _player.seek(targetDuration);
+                _controller?.seekTo(targetDuration);
               }
             }
             _isSeeking = false;
@@ -696,7 +696,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 CastService().seek(targetDuration);
                 _positionNotifier.value = targetDuration;
               } else {
-                _player.seek(targetDuration);
+                _controller?.seekTo(targetDuration);
               }
             }
           },
@@ -759,9 +759,15 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   }
 
   double _getBufferedProgress() {
-    final duration = _player.state.duration.inMilliseconds;
+    final controller = _controller;
+    if (controller == null) return 0;
+    final duration = controller.value.duration.inMilliseconds;
     if (duration <= 0) return 0;
-    final buffered = _player.state.buffer.inMilliseconds;
+    final buffered = controller.value.buffered.isEmpty
+        ? 0
+        : controller.value.buffered
+              .map((range) => range.end.inMilliseconds)
+              .reduce(math.max);
     return (buffered / duration).clamp(0.0, 1.0);
   }
 
@@ -831,7 +837,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                               PlayerOp.playback,
                               'Setting speed to $speed',
                             );
-                            _player.setRate(speed);
+                            _controller?.setPlaybackSpeed(speed);
                             setState(() => _playbackSpeed = speed);
                             Navigator.pop(ctx);
                           },
@@ -1616,7 +1622,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                                       isSelected: s == _playbackSpeed,
                                       icon: CupertinoIcons.speedometer,
                                       onTap: () {
-                                        _player.setRate(s);
+                                        _controller?.setPlaybackSpeed(s);
                                         _playbackSpeed = s;
                                         setState(() => _playbackSpeed = s);
                                         setModalState(() {});
@@ -2234,8 +2240,13 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       'Changing quality to: $newLabel (${cachedUrl == null ? 'resolved' : 'cached'})',
     );
 
-    final currentPos = _player.state.position;
-    final isPlaying = _player.state.playing;
+    final oldController = _controller;
+    if (oldController == null) {
+      _isChangingQuality = false;
+      return;
+    }
+    final currentPos = oldController.value.position;
+    final isPlaying = oldController.value.isPlaying;
 
     if (qualityLoadId != _loadId || !mounted) {
       _isChangingQuality = false;
@@ -2247,26 +2258,30 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     });
 
     try {
-      // 1. Stop cleanly first, so the decoder is free for the new stream.
-      await _player.pause();
-      await _player.stop();
+      // 1. Pause cleanly, then release the decoder for the new stream.
+      await oldController.pause();
+      _disposeController();
 
-      // 2. Fast-start flags for the incoming stream.
-      await _setMpvProperty('demuxer-lavf-probesize', '262144'); // 256KB
-      await _setMpvProperty('demuxer-lavf-analyzeduration', '0.5'); // seconds (mpv range 0-3600)
+      // 2. Open the new stream, paused when the old one was paused.
+      final controller = _createController(targetUrl);
+      _controller = controller;
+      controller.addListener(_onControllerChanged);
 
-      // 3. Open the new stream, paused when the old one was paused.
-      await _player.open(Media(targetUrl), play: isPlaying);
+      await controller.initialize();
+      if (!mounted || qualityLoadId != _loadId) return;
 
-      // 4. Resume at the captured second once the new duration is known.
-      if (currentPos > Duration.zero) {
-        await _player.stream.duration
-            .where((d) => d > Duration.zero)
-            .first
-            .timeout(const Duration(seconds: 4), onTimeout: () => Duration.zero);
-        await _player.seek(currentPos);
-        if (isPlaying) await _player.play();
+      if (_playbackSpeed != 1.0) {
+        await controller.setPlaybackSpeed(_playbackSpeed);
       }
+
+      // 3. Resume at the captured second once the new duration is known.
+      if (currentPos > Duration.zero) {
+        final duration = controller.value.duration;
+        if (duration > Duration.zero) {
+          await controller.seekTo(currentPos);
+        }
+      }
+      if (isPlaying) await controller.play();
 
       if (mounted && qualityLoadId == _loadId) {
         setState(() => _isChangingQuality = false);
@@ -2278,8 +2293,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
 
       // A specific-quality playlist can fail while the master (auto) playlist is
       // fine — exactly what happens on iOS, where the premium edge only serves the
-      // master and the quality variant lives on a host mpv cannot open. Revert to
-      // auto instead of leaving the player on an error screen.
+      // master and the quality variant lives on a host the player cannot open.
+      // Revert to auto instead of leaving the player on an error screen.
       final auto = _watchData?.qualities?['تلقائي'] ?? _currentResolvedStreamUrl;
       var reverted = false;
       if (auto != null &&
@@ -2287,11 +2302,21 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           auto != targetUrl &&
           qualityLoadId == _loadId) {
         try {
-          await _player.open(Media(auto), play: isPlaying);
-          if (currentPos > Duration.zero) {
-            await _player.seek(currentPos);
+          _disposeController();
+          final controller = _createController(auto);
+          _controller = controller;
+          controller.addListener(_onControllerChanged);
+
+          await controller.initialize();
+          if (!mounted || qualityLoadId != _loadId) return;
+          if (_playbackSpeed != 1.0) {
+            await controller.setPlaybackSpeed(_playbackSpeed);
           }
-          if (isPlaying) await _player.play();
+          if (currentPos > Duration.zero &&
+              controller.value.duration > Duration.zero) {
+            await controller.seekTo(currentPos);
+          }
+          if (isPlaying) await controller.play();
           reverted = true;
         } catch (_) {
           reverted = false;
