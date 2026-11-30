@@ -164,6 +164,10 @@
           <input type="checkbox" id="upEnabled" />
           <label for="upEnabled">تفعيل الرسالة (إظهارها للمستخدمين)</label>
         </div>
+        <div class="check">
+          <input type="checkbox" id="upForced" />
+          <label for="upForced">إجباري — لا يمكن للمستخدم تخطي الرسالة</label>
+        </div>
         <div class="row">
           <button class="primary" id="saveUpdateBtn">حفظ الرسالة</button>
           <span class="muted" id="upStatus"></span>
@@ -374,6 +378,7 @@ async function loadUpdateForm() {
     $('upBuild').value = d.build ?? '';
     $('upNotes').value = d.notes || '';
     $('upEnabled').checked = d.enabled !== false;
+    $('upForced').checked = d.forced === true;
     $('upStatus').textContent = '';
   } catch (error) {
     $('upStatus').textContent = 'تعذّرت القراءة: ' + (error.code || error.message);
@@ -394,6 +399,7 @@ $('saveUpdateBtn').onclick = async () => {
       build,
       notes: $('upNotes').value.trim(),
       enabled: $('upEnabled').checked,
+      forced: $('upForced').checked,
       updatedAt: serverTimestamp(),
     }, { merge: true });
     toast('تم حفظ رسالة التحديث.');

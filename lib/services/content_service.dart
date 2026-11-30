@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:html/parser.dart' as parser;
+import 'package:fasel_plus/core/utils/api_cache.dart';
 import 'package:fasel_plus/core/utils/app_logger.dart';
 import 'package:fasel_plus/core/utils/html_parser.dart';
 import 'package:fasel_plus/services/base_service.dart';
@@ -7,18 +8,30 @@ import 'package:fasel_plus/core/models/domain_models.dart';
 
 /// Handles content details, episodes, seasons, and trailers.
 class ContentService extends BaseService {
+  /// Catalogue pages change rarely; a short TTL keeps re-opens instant while
+  /// a new episode or poster cannot stay stale for long.
+  static const Duration _detailsTtl = Duration(minutes: 10);
+  static const Duration _episodesTtl = Duration(minutes: 10);
+
   /// Fetch content details using High-Performance Client.
   Future<ContentDetails?> fetchDetails(String url) async {
     String absUrl = url.startsWith('http') ? url : '${BaseService.baseUrl}${url.startsWith('/') ? '' : '/'}$url';
+
+    final cached = ApiCache.instance.get<ContentDetails>(absUrl);
+    if (cached != null) return cached;
 
     final response = await fastNet.get(
       absUrl,
       cookieJar: cookieJar,
       isFullUrl: true,
     );
-    
+
     if (response.isSuccess) {
-      return _parseDetails(response.data, absUrl);
+      final details = _parseDetails(response.data, absUrl);
+      if (details != null) {
+        ApiCache.instance.put(absUrl, details, _detailsTtl);
+      }
+      return details;
     }
     return null;
   }
@@ -306,6 +319,10 @@ class ContentService extends BaseService {
       return [];
     }
 
+    final cacheKey = 'episodes|$numericTitleId|$numericSeasonId';
+    final cached = ApiCache.instance.get<List<Episode>>(cacheKey);
+    if (cached != null) return cached;
+
     final response = await fastNet.get(
       '/api/episodes?page=title'
       '&title_id=$numericTitleId&season_id=$numericSeasonId',
@@ -327,13 +344,21 @@ class ContentService extends BaseService {
 
     try {
       final Map<String, dynamic> data = jsonDecode(response.data);
-      if (data['response'] is List) {
-        final combinedHtml = (data['response'] as List)
-            .map((item) => item.toString())
-            .join('\n');
-        return HtmlParser.extractEpisodes(parser.parse(combinedHtml));
+      final episodes = data['response'] is List
+          ? HtmlParser.extractEpisodes(
+              parser.parse(
+                (data['response'] as List)
+                    .map((item) => item.toString())
+                    .join('\n'),
+              ),
+            )
+          : HtmlParser.extractEpisodes(parser.parse(response.data));
+      // Empty seasons are not cached: a later fill would be masked by the
+      // empty snapshot until the TTL passed.
+      if (episodes.isNotEmpty) {
+        ApiCache.instance.put(cacheKey, episodes, _episodesTtl);
       }
-      return HtmlParser.extractEpisodes(parser.parse(response.data));
+      return episodes;
     } catch (_) {
       return HtmlParser.extractEpisodes(parser.parse(response.data));
     }
