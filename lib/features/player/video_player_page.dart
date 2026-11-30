@@ -10,6 +10,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/core/models/watch_data.dart';
 import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/utils/video_logger.dart';
@@ -878,22 +879,83 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   /// Seeks back to the stored position once, on the first frame.
   ///
-  /// Runs after the first frame so the seek lands on a live playlist.
-  Future<void> _applyResume() async {    if (_resumeApplied) return;
+  /// A position near the end asks first: continue from the saved point, or
+  /// replay the episode/movie from zero (which also zeroes the synced time
+  /// and re-syncs as playback advances).
+  Future<void> _applyResume() async {
+    if (_resumeApplied) return;
     _resumeApplied = true;
 
     final title = _resumeTitle();
     if (title == null || title.isEmpty) return;
+    final season = _resumeSeasonNumber();
+    final episode = _resumeEpisodeNumber();
+
+    final controller = _controller;
+    if (controller == null || !mounted) return;
+
+    final entry = await ResumeStore.entryFor(
+      title: title,
+      season: season,
+      episode: episode,
+    );
+    if (entry != null && ResumeStore.isNearEnd(entry)) {
+      // Hold the first frame while the viewer decides.
+      await controller.pause();
+      if (!mounted) return;
+      final savedAt = Duration(milliseconds: entry.positionMs);
+      final replay = await _askReplayOrResume(savedAt);
+      if (!mounted) return;
+
+      if (replay) {
+        VideoLogger.log(
+          PlayerOp.playback,
+          'Replay chosen: zeroing the synced time',
+        );
+        await ResumeStore.remove(entry.key);
+        await CloudAccount.instance.flushNow();
+        await _resetServerProgress();
+        await controller.seekTo(Duration.zero);
+        await controller.play();
+        return;
+      }
+      // Continue from the saved point (also when the dialog was dismissed).
+      await controller.seekTo(savedAt);
+      await controller.play();
+      return;
+    }
 
     final saved = await ResumeStore.resumeFor(
       title: title,
-      season: _resumeSeasonNumber(),
-      episode: _resumeEpisodeNumber(),
+      season: season,
+      episode: episode,
     );
     if (!mounted || saved == null) return;
 
     VideoLogger.log(PlayerOp.playback, 'Resume at ${saved.inSeconds}s');
-    await _controller?.seekTo(saved);
+    await controller.seekTo(saved);
+  }
+
+  /// Tells the server the viewer restarted this title from zero, so a replay
+  /// decision is not undone by a stale server-side resume percentage on the
+  /// next open.
+  Future<void> _resetServerProgress() async {
+    final uniqueKey = _watchData?.playbackId ?? '';
+    if (uniqueKey.isEmpty) return;
+    await WatchProgressManager().sendToServer(
+      WatchProgressSnapshot(
+        key: uniqueKey,
+        playbackId: uniqueKey,
+        titleId: _watchData?.watchHistoryTitle ?? '',
+        type: _watchData?.watchHistoryType ?? '',
+        section: _watchData?.watchHistorySection ?? '',
+        season: _watchData?.watchHistorySeason,
+        episode: _watchData?.watchHistoryEpisode ?? '',
+        position: 0,
+        percent: 0,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      ),
+    );
   }
 
   // ==============================================================
@@ -1057,39 +1119,55 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // Local continue-watching record: full title + season + episode + time.
     final resumeTitle = _resumeTitle();
     if (resumeTitle != null && resumeTitle.isNotEmpty) {
-      unawaited(
-        ResumeStore.save(
-          title: resumeTitle,
-          season: _resumeSeasonNumber(),
-          episode: _resumeEpisodeNumber(),
-          posterUrl: widget.posterUrl ?? _watchData?.posterUrl,
-          position: controller.value.position,
-          duration: controller.value.duration,
-        ),
-      );
-    }
+      final season = _resumeSeasonNumber();
+      final episode = _resumeEpisodeNumber();
+      final posterUrl = widget.posterUrl ?? _watchData?.posterUrl;
+      final position = controller.value.position;
+      final duration = controller.value.duration;
 
-    // Near the end the title belongs in «تمت مشاهدتها», not in
-    // «متابعة المشاهدة». The rule lives in the store so it can be tested:
-    // 13 minutes or less remaining, and the viewer past the midpoint.
-    // Without this nothing ever reached that list: the store had markFinished,
-    // but the player never called it.
-    if (!_finishedMarked &&
-        resumeTitle != null &&
-        resumeTitle.isNotEmpty &&
-        ResumeStore.isFinishedPosition(
-          controller.value.position,
-          controller.value.duration,
-        )) {
-      _finishedMarked = true;
-      unawaited(
-        ResumeStore.markFinished(
-          title: resumeTitle,
-          season: _resumeSeasonNumber(),
-          episode: _resumeEpisodeNumber(),
-          posterUrl: widget.posterUrl ?? _watchData?.posterUrl,
-        ),
+      final saveFuture = ResumeStore.save(
+        title: resumeTitle,
+        season: season,
+        episode: episode,
+        posterUrl: posterUrl,
+        position: position,
+        duration: duration,
       );
+
+      // Near the end the title belongs in «تمت مشاهدتها», not in
+      // «متابعة المشاهدة». The rule lives in the store so it can be tested:
+      // 13 minutes or less remaining, and the viewer past the midpoint.
+      final shouldFinish =
+          !_finishedMarked && ResumeStore.isFinishedPosition(position, duration);
+      if (shouldFinish) _finishedMarked = true;
+
+      if (shouldFinish) {
+        final finishFuture = ResumeStore.markFinished(
+          title: resumeTitle,
+          season: season,
+          episode: episode,
+          posterUrl: posterUrl,
+        );
+        if (forced) {
+          // Exit/pause must reach the cloud before the app suspends: write
+          // immediately instead of waiting for the debounce or the gap.
+          unawaited(() async {
+            await saveFuture;
+            await finishFuture;
+            await CloudAccount.instance.flushNow();
+          }());
+        } else {
+          unawaited(saveFuture);
+          unawaited(finishFuture);
+        }
+      } else if (forced) {
+        unawaited(() async {
+          await saveFuture;
+          await CloudAccount.instance.flushNow();
+        }());
+      } else {
+        unawaited(saveFuture);
+      }
     }
 
     if (percent >= 90 && !_smartDownloadTriggered) {

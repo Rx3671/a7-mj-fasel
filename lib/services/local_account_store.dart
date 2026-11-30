@@ -214,17 +214,77 @@ class LocalAccountStore {
   }
 
   /// Replaces the stored password. The session stays open.
-  static Future<String?> changePassword(String newPassword) async {
+  ///
+  /// Verifies the current password locally — no cloud round-trip is spent on a
+  /// check Firebase will repeat anyway.
+  static Future<String?> changePassword({
+    required String newPassword,
+    required String currentPassword,
+  }) async {
     if (newPassword.length < _minPassword) {
       return 'كلمة المرور يجب ألا تقل عن $_minPassword أحرف';
     }
     if (newPassword.length > _maxPassword) {
       return 'كلمة المرور طويلة جداً';
     }
+    final stored = await _password();
+    if (stored == null || stored != currentPassword) {
+      return 'كلمة المرور الحالية غير صحيحة';
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kPassword, base64Encode(utf8.encode(newPassword)));
     unawaited(CloudAccount.instance.changePassword(newPassword));
     return null;
+  }
+
+  /// Replaces the stored email, keeping the account and its lists.
+  ///
+  /// Same account, new address: the lists stay with it (the data-owner key is
+  /// moved, not cleared). The cloud changes first — it re-verifies the
+  /// password and rejects taken addresses — and the local store follows only
+  /// on success, so the two can never disagree.
+  static Future<String?> changeEmail({
+    required String newEmail,
+    required String password,
+  }) async {
+    final account = await current();
+    if (account == null) return 'لا يوجد حساب';
+    final mail = newEmail.trim().toLowerCase();
+    if (!_emailOk(mail)) return 'البريد الإلكتروني غير صحيح';
+    if (account.email.toLowerCase() == mail) return 'هذا هو بريدك الحالي';
+
+    final stored = await _password();
+    if (stored == null || stored != password) {
+      return 'كلمة المرور الحالية غير صحيحة';
+    }
+
+    final error = await CloudAccount.instance.changeEmail(
+      newEmail: mail,
+      password: password,
+    );
+    if (error != null) return error;
+
+    final prefs = await SharedPreferences.getInstance();
+    final updated = LocalAccount(
+      email: mail,
+      name: account.name,
+      createdAt: account.createdAt,
+      avatarUrl: account.avatarUrl,
+    );
+    await prefs.setString(_kAccount, jsonEncode(updated.toJson()));
+    await prefs.setString(_kDataOwner, mail);
+    // Keep the admin device row showing the new address.
+    unawaited(
+      CloudAccount.instance.publishDevice(email: mail, name: account.name),
+    );
+    debugPrint('[LocalAccount] email changed to $mail');
+    return null;
+  }
+
+  /// Checks the stored password without any cloud traffic.
+  static Future<bool> verifyPassword(String password) async {
+    final stored = await _password();
+    return stored != null && stored == password;
   }
 
   /// Ends the session but keeps the account.

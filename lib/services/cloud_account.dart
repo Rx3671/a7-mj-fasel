@@ -41,6 +41,13 @@ class CloudAccount {
   /// seek) into one cloud write at most this often.
   static const Duration _debounce = Duration(seconds: 4);
 
+  /// Non-forced cloud syncs are spaced at least this far apart. Position
+  /// updates fire constantly while watching, and the free Firestore tier is
+  /// tight on writes; pause/exit/lifecycle flushes ignore this gap.
+  static const Duration _minCloudSyncGap = Duration(seconds: 60);
+
+  DateTime? _lastCloudSyncAt;
+
   FirebaseAuth get auth => FirebaseAuth.instance;
   FirebaseFirestore get firestore => FirebaseFirestore.instance;
 
@@ -196,6 +203,62 @@ class CloudAccount {
       }, SetOptions(merge: true));
     } catch (e) {
       debugPrint('[Cloud] password mirror failed: $e');
+    }
+  }
+
+  /// Changes the account email in Firebase Auth and mirrors it to Firestore.
+  ///
+  /// Returns an error message, or null on success. Requires the current
+  /// password: Firebase demands a recent sign-in before it accepts an email
+  /// update, and re-authentication is the proof.
+  Future<String?> changeEmail({
+    required String newEmail,
+    required String password,
+  }) async {
+    if (!await init()) return 'السحابة غير متاحة حالياً، حاول لاحقاً';
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) return 'لا توجد جلسة دخول';
+    final oldEmail = user.email;
+    if (oldEmail == null || oldEmail.isEmpty) return 'تعذّر تحديد البريد الحالي';
+
+    // Google accounts carry their identity from Google; changing it here would
+    // break the sign-in provider.
+    final isGoogle = user.providerData.any((p) => p.providerId == 'google.com');
+    if (isGoogle) return 'تغيير البريد غير متاح لحسابات Google';
+
+    final mail = newEmail.trim().toLowerCase();
+    try {
+      final credential = EmailAuthProvider.credential(
+        email: oldEmail,
+        password: password,
+      );
+      await user.reauthenticateWithCredential(credential);
+
+      // A clear message instead of the raw Firebase code for a taken address.
+      final methods = await FirebaseAuth.instance.fetchSignInMethodsForEmail(
+        mail,
+      );
+      if (methods.isNotEmpty) return 'هذا البريد مستخدم في حساب آخر';
+
+      await user.updateEmail(mail);
+      await _doc(user.uid).set({
+        'email': mail,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      debugPrint('[Cloud] email changed to $mail');
+      return null;
+    } on FirebaseAuthException catch (e) {
+      debugPrint('[Cloud] email change failed (${e.code})');
+      return switch (e.code) {
+        'wrong-password' => 'كلمة المرور الحالية غير صحيحة',
+        'email-already-in-use' => 'هذا البريد مستخدم في حساب آخر',
+        'invalid-email' => 'البريد الإلكتروني غير صحيح',
+        'requires-recent-login' => 'أعد تسجيل الدخول ثم حاول مجدداً',
+        _ => 'تعذّر تغيير البريد الإلكتروني',
+      };
+    } catch (e) {
+      debugPrint('[Cloud] email change failed: $e');
+      return 'تعذّر تغيير البريد الإلكتروني';
     }
   }
 
@@ -371,11 +434,35 @@ class CloudAccount {
     });
   }
 
+  /// Writes immediately, bypassing the debounce and the minimum gap.
+  ///
+  /// Called on pause/exit/lifecycle changes so the final position reaches the
+  /// cloud even when the app is suspended before the debounce fires.
+  Future<void> flushNow() {
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    return syncNow(force: true);
+  }
+
   /// Reads the local stores and writes them into `users/{uid}` in one shot.
-  Future<void> syncNow() async {
+  Future<void> syncNow({bool force = false}) async {
     if (!await init()) return;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
+
+    // While watching, keep at least the minimum gap between writes. A forced
+    // flush (pause/exit) skips the gap.
+    if (!force && _lastCloudSyncAt != null) {
+      final remaining = _minCloudSyncGap -
+          DateTime.now().difference(_lastCloudSyncAt!);
+      if (remaining > Duration.zero) {
+        _syncTimer?.cancel();
+        _syncTimer = Timer(remaining, () => unawaited(syncNow()));
+        return;
+      }
+    }
+    _lastCloudSyncAt = DateTime.now();
+
     try {
       final resume = await ResumeStore.all();
       final finished = await ResumeStore.finished();

@@ -2384,6 +2384,100 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     }
   }
 
+  /// Asks whether to continue from the saved point or replay from zero.
+  ///
+  /// Shown when the viewer returns to a title they almost finished. Returns
+  /// true for replay, false for continue (also when dismissed).
+  Future<bool> _askReplayOrResume(Duration savedAt) async {
+    final kind = _isSeriesContent ? 'الحلقة' : 'الفيلم';
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: Dialog(
+          backgroundColor: const Color(0xFF1C1C1E),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(28),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(26, 28, 26, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Icon(
+                  CupertinoIcons.arrow_counterclockwise_circle_fill,
+                  color: AppColors.primary,
+                  size: 42,
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  'وصلت للنهاية تقريباً',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.bold,
+                    fontFamily: 'ThmanyahSans',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'حاب تكمل من النقطة اللي وقفت فيها '
+                  '(${_formatDuration(savedAt)}) ولا تعيد '
+                  '$kind من جديد؟',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 14,
+                    height: 1.6,
+                    fontFamily: 'ThmanyahSans',
+                  ),
+                ),
+                const SizedBox(height: 22),
+                SizedBox(
+                  height: 46,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: Colors.white,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: const Text(
+                      'تكملة من حيث وقفت',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        fontFamily: 'ThmanyahSans',
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(true),
+                  child: Text(
+                    'إعادة $kind من البداية',
+                    style: const TextStyle(
+                      color: Colors.white60,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      fontFamily: 'ThmanyahSans',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    return result ?? false;
+  }
+
   // ==============================================================
   // OVERLAY BUTTONS (Skip Intro, Next Ep, Autoplay)
   // ==============================================================

@@ -50,13 +50,30 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
   }
 
   Future<bool> _verify(String password) async {
-    final account = _account;
-    if (account == null) return false;
-    final error = await LocalAccountStore.signIn(
-      email: account.email,
-      password: password,
+    // Local-only check: the cloud is not asked just to confirm a local action.
+    return LocalAccountStore.verifyPassword(password);
+  }
+
+  Future<void> _changeEmail() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final error = await LocalAccountStore.changeEmail(
+      newEmail: _email.text,
+      password: _oldPassword.text,
     );
-    return error == null;
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (error == null) {
+      _oldPassword.clear();
+      final account = await LocalAccountStore.current();
+      if (mounted && account != null) {
+        setState(() {
+          _account = account;
+          _email.text = account.email;
+        });
+      }
+    }
+    _toast(error ?? 'تم تغيير البريد الإلكتروني', error == null);
   }
 
   Future<void> _changePassword() async {
@@ -66,13 +83,10 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       return;
     }
     setState(() => _busy = true);
-    if (!await _verify(_oldPassword.text)) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      _toast('كلمة المرور الحالية غير صحيحة', false);
-      return;
-    }
-    final error = await LocalAccountStore.changePassword(_newPassword.text);
+    final error = await LocalAccountStore.changePassword(
+      newPassword: _newPassword.text,
+      currentPassword: _oldPassword.text,
+    );
     if (!mounted) return;
     setState(() => _busy = false);
     if (error == null) {
@@ -168,19 +182,25 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                   _label('البريد الإلكتروني'),
                   TVTextField(
                     controller: _email,
-                    placeholder: 'البريد الإلكتروني (ثابت)',
+                    placeholder: 'البريد الإلكتروني',
                     icon: CupertinoIcons.mail,
                     keyboardType: TextInputType.emailAddress,
                   ),
-                  const SizedBox(height: 32),
-                  _label('تغيير كلمة المرور'),
+                  const SizedBox(height: 12),
+                  _label(
+                    'كلمة المرور الحالية — مطلوبة لتغيير البريد أو كلمة المرور '
+                    'أو حذف الحساب',
+                  ),
                   TVTextField(
                     controller: _oldPassword,
                     placeholder: 'كلمة المرور الحالية',
                     icon: CupertinoIcons.lock,
                     obscureText: true,
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 20),
+                  _primary('تغيير البريد الإلكتروني', _changeEmail),
+                  const SizedBox(height: 32),
+                  _label('تغيير كلمة المرور'),
                   TVTextField(
                     controller: _newPassword,
                     placeholder: 'كلمة المرور الجديدة (8+)',

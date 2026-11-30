@@ -92,6 +92,10 @@ class ResumeStore {
   /// Above this the title counts as finished and restarts from zero.
   static const double maxFraction = 0.95;
 
+  /// Above this fraction the stored position is "on the edge of finishing":
+  /// the player asks whether to continue or restart instead of deciding alone.
+  static const double nearEndFraction = 0.90;
+
   /// A title counts as finished once this much or less remains.
   ///
   /// Thirteen minutes covers the credits and outro of a film or episode, so the
@@ -110,6 +114,13 @@ class ResumeStore {
     if (position * 2 < duration) return false;
     final remaining = duration - position;
     return remaining <= finishedRemaining;
+  }
+
+  /// Whether [entry] is close enough to the end that restarting matters.
+  static bool isNearEnd(ResumeEntry entry) {
+    if (entry.positionMs < minMs) return false;
+    if (entry.durationMs <= 0) return false;
+    return entry.fraction >= nearEndFraction;
   }
 
   static const int maxEntries = 60;
