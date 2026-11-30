@@ -1,15 +1,14 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/services/update_service.dart';
 
-/// Shows the "new version available" dialog used by both the automatic
+/// Shows the "new version available" message used by both the automatic
 /// launch/resume check and the manual settings button.
 ///
-/// «تحديث الآن» opens [AppUpdateInfo.updateUrl] externally (falling back to
-/// the manifest host when the manifest carries no URL). «لاحقاً» dismisses.
+/// Message only: no button opens a website or a link, per the product rule.
+/// The single action is a neutral dismiss.
 Future<void> showAppUpdateDialog(
   BuildContext context,
   AppUpdateInfo update,
@@ -79,38 +78,14 @@ Future<void> showAppUpdateDialog(
                       borderRadius: BorderRadius.circular(14),
                     ),
                   ),
-                  onPressed: () async {
-                    final uri = Uri.parse(UpdateService.siteUrl);
-                    try {
-                      await launchUrl(
-                        uri,
-                        mode: LaunchMode.externalApplication,
-                      );
-                    } catch (_) {
-                      // Unsupported URL on this device; close either way.
-                    }
-                    Navigator.of(context).pop();
-                  },
+                  onPressed: () => Navigator.of(context).pop(),
                   child: const Text(
-                    'تحديث الآن',
+                    'حسناً',
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.bold,
                       fontFamily: 'ThmanyahSans',
                     ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: const Text(
-                  'لاحقاً',
-                  style: TextStyle(
-                    color: Colors.white60,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: 'ThmanyahSans',
                   ),
                 ),
               ),

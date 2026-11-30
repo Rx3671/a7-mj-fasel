@@ -47,6 +47,16 @@
   .ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
   .unlock { background: rgba(52,199,89,.14); color: var(--ok); border: 1px solid rgba(52,199,89,.4); }
   .unlock:disabled { color: var(--muted); border-color: var(--border); background: transparent; }
+  .danger { background: rgba(255,107,107,.14); color: var(--danger); border: 1px solid rgba(255,107,107,.4); }
+
+  .tabs { display: flex; gap: 8px; margin-bottom: 20px; }
+  .tab {
+    background: transparent; color: var(--muted);
+    border: 1px solid var(--border); border-radius: 999px;
+    padding: 9px 20px;
+  }
+  .tab.active { background: var(--surface-2); color: var(--text); border-color: var(--gold); }
+
   #devices { display: grid; gap: 12px; margin-top: 20px; }
   .device {
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
@@ -59,6 +69,7 @@
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .device .sub { font-size: 12px; color: var(--muted); direction: ltr; text-align: right; }
+  .device .actions { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
   .pill {
     font-size: 11px; padding: 3px 10px; border-radius: 999px;
     border: 1px solid var(--border); color: var(--muted);
@@ -66,6 +77,17 @@
   .pill.on { color: var(--ok); border-color: rgba(52,199,89,.5); }
   .empty { text-align: center; padding: 48px 0; color: var(--muted); }
   .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+  .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px; }
+  .field label { font-size: 13px; color: var(--muted); }
+  .field input, .field textarea {
+    background: var(--surface-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px;
+    padding: 11px 13px; font: inherit; font-size: 14px;
+  }
+  .field textarea { min-height: 80px; resize: vertical; }
+  .check { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; font-size: 14px; }
+
   #toast {
     position: fixed; inset-inline: 0; bottom: 24px; margin: auto;
     width: max-content; max-width: 90vw; padding: 12px 20px;
@@ -86,8 +108,8 @@
 <main>
   <div id="login" class="card">
     <p class="muted">
-      سجّل الدخول بحساب Google الخاص بالإدارة لعرض الأجهزة المسجّلة والسماح
-      بإنشاء حساب جديد على أي جهاز.
+      سجّل الدخول بحساب Google الخاص بالإدارة لإدارة الأجهزة والحسابات ورسالة
+      التحديث داخل التطبيق.
     </p>
     <div class="row" style="margin-top:16px">
       <button class="primary" id="signInBtn">الدخول عبر Google</button>
@@ -95,17 +117,63 @@
   </div>
 
   <div id="panel" style="display:none">
-    <div class="card">
-      <div class="row" style="justify-content:space-between">
-        <div>
-          <strong>الأجهزة المسجّلة</strong>
-          <div class="muted" id="count"></div>
+    <div class="tabs">
+      <button class="tab active" id="tabDevices" onclick="showTab('devices')">الأجهزة والحسابات</button>
+      <button class="tab" id="tabApp" onclick="showTab('app')">إدارة التطبيق</button>
+    </div>
+
+    <!-- Devices / database tab -->
+    <div id="devicesView">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div>
+            <strong>الأجهزة المسجّلة</strong>
+            <div class="muted" id="count"></div>
+          </div>
+          <button class="ghost" id="refreshBtn">تحديث</button>
         </div>
-        <button class="ghost" id="refreshBtn">تحديث</button>
+        <div id="devices"></div>
+        <div class="empty" id="empty" style="display:none">
+          لا توجد أجهزة مسجّلة بعد. يظهر الجهاز هنا بعد تشغيل التطبيق المحدّث<br/>والدخول إلى الحساب مرة واحدة.
+        </div>
       </div>
-      <div id="devices"></div>
-      <div class="empty" id="empty" style="display:none">
-        لا توجد أجهزة مسجّلة بعد. يظهر الجهاز هنا بعد تشغيل التطبيق المحدّث<br/>والدخول إلى الحساب مرة واحدة.
+    </div>
+
+    <!-- App management tab -->
+    <div id="appView" style="display:none">
+      <div class="card">
+        <strong>رسالة التحديث داخل التطبيق</strong>
+        <p class="muted">
+          هذه الرسالة تظهر للمستخدمين عند فتح التطبيق إذا كان رقم البناء هنا أكبر
+          من بناء النسخة المثبّتة لديهم — رسالة فقط، بلا أي زر أو رابط.
+        </p>
+
+        <div class="field">
+          <label>الإصدار (اسم ظاهر، مثل 1.0.2)</label>
+          <input id="upVersion" placeholder="1.0.0" />
+        </div>
+        <div class="field">
+          <label>رقم البناء (من pubspec.yaml بعد +)</label>
+          <input id="upBuild" type="number" placeholder="1" />
+        </div>
+        <div class="field">
+          <label>ملاحظات الإصدار</label>
+          <textarea id="upNotes" placeholder="ما الجديد في هذا التحديث"></textarea>
+        </div>
+        <div class="check">
+          <input type="checkbox" id="upEnabled" />
+          <label for="upEnabled">تفعيل الرسالة (إظهارها للمستخدمين)</label>
+        </div>
+        <div class="row">
+          <button class="primary" id="saveUpdateBtn">حفظ الرسالة</button>
+          <span class="muted" id="upStatus"></span>
+        </div>
+        <hr style="border-color: var(--border); margin: 24px 0;" />
+        <p class="muted">
+          لحذف حساب مستخدم بالكامل (بياناته في Firestore) استخدم زر
+          «حذف الحساب والبيانات» في تبويب الأجهزة. حذف بيانات الدخول نفسها
+          (حساب Firebase Auth) يتم من لوحة Firebase Console → Authentication.
+        </p>
       </div>
     </div>
   </div>
@@ -120,7 +188,8 @@ import {
   getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
-  getFirestore, collection, onSnapshot, doc, updateDoc, serverTimestamp,
+  getFirestore, collection, onSnapshot, doc, updateDoc, deleteDoc,
+  getDoc, setDoc, serverTimestamp,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
 
 const firebaseConfig = window.FIREBASE_CONFIG;
@@ -139,6 +208,14 @@ const db = getFirestore(app);
 const $ = (id) => document.getElementById(id);
 let unsubscribe = null;
 
+window.showTab = (name) => {
+  const devices = name === 'devices';
+  $('devicesView').style.display = devices ? '' : 'none';
+  $('appView').style.display = devices ? 'none' : '';
+  $('tabDevices').classList.toggle('active', devices);
+  $('tabApp').classList.toggle('active', !devices);
+};
+
 function toast(message) {
   const el = $('toast');
   el.textContent = message;
@@ -151,6 +228,12 @@ function fmtDate(value) {
   if (!value) return '—';
   const date = value.toDate ? value.toDate() : new Date(value);
   return date.toLocaleString('ar-SA');
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
 }
 
 $('signInBtn').onclick = async () => {
@@ -189,7 +272,6 @@ onAuthStateChanged(auth, (user) => {
       const rows = [];
       snapshot.forEach((d) => rows.push({ id: d.id, ...d.data() }));
       rows.sort((a, b) => String(a.email || '').localeCompare(String(b.email || '')));
-
       $('count').textContent = `${rows.length} جهاز`;
       $('empty').style.display = rows.length ? 'none' : '';
       render(rows);
@@ -199,6 +281,8 @@ onAuthStateChanged(auth, (user) => {
         `<div class="empty">تعذّر قراءة القائمة: ${error.code || error.message}</div>`;
     },
   );
+
+  loadUpdateForm();
 });
 
 function render(rows) {
@@ -220,20 +304,20 @@ function render(rows) {
       <span class="sub">آخر ظهور: ${fmtDate(row.lastSeen)}</span>
     `;
 
-    const side = document.createElement('div');
-    side.className = 'row';
+    const actions = document.createElement('div');
+    actions.className = 'actions';
 
     const pill = document.createElement('span');
     pill.className = 'pill' + (allowed ? ' on' : '');
     pill.textContent = allowed ? 'مسموح بإنشاء حساب' : 'مقفل';
-    side.appendChild(pill);
+    actions.appendChild(pill);
 
-    const btn = document.createElement('button');
-    btn.className = 'unlock';
-    btn.disabled = allowed;
-    btn.textContent = allowed ? 'تم السماح' : 'السماح بحساب جديد';
-    btn.onclick = async () => {
-      btn.disabled = true;
+    const unlockBtn = document.createElement('button');
+    unlockBtn.className = 'unlock';
+    unlockBtn.disabled = allowed;
+    unlockBtn.textContent = allowed ? 'تم السماح' : 'السماح بحساب جديد';
+    unlockBtn.onclick = async () => {
+      unlockBtn.disabled = true;
       try {
         await updateDoc(doc(db, 'devices', row.id), {
           allowNewAccount: true,
@@ -241,23 +325,84 @@ function render(rows) {
         });
         toast('تم السماح بإنشاء حساب جديد لهذا الجهاز.');
       } catch (error) {
-        btn.disabled = false;
+        unlockBtn.disabled = false;
         toast('تعذّر التحديث: ' + (error.code || error.message));
       }
     };
-    side.appendChild(btn);
+    actions.appendChild(unlockBtn);
+
+    const delBtn = document.createElement('button');
+    delBtn.className = 'danger';
+    delBtn.textContent = 'حذف الحساب والبيانات';
+    delBtn.onclick = async () => {
+      const sure = confirm(
+        `حذف حساب «${row.email || row.id}» وكل بياناته من السحابة؟\n` +
+        'هذا لا يمسح بيانات الدخول (Firebase Auth) — راجع الملاحظة أسفل التبويب.'
+      );
+      if (!sure) return;
+      delBtn.disabled = true;
+      try {
+        if (row.ownerUid) {
+          await deleteDoc(doc(db, 'users', row.ownerUid)).catch(() => {});
+        }
+        await deleteDoc(doc(db, 'devices', row.id));
+        toast('تم حذف الحساب وبياناته من السحابة.');
+      } catch (error) {
+        delBtn.disabled = false;
+        toast('تعذّر الحذف: ' + (error.code || error.message));
+      }
+    };
+    actions.appendChild(delBtn);
 
     el.appendChild(meta);
-    el.appendChild(side);
+    el.appendChild(actions);
     host.appendChild(el);
   }
 }
 
-function escapeHtml(value) {
-  return String(value).replace(/[&<>"']/g, (c) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  }[c]));
+// ── Update message form ────────────────────────────────────────────────────
+
+async function loadUpdateForm() {
+  try {
+    const snap = await getDoc(doc(db, 'app', 'update'));
+    if (!snap.exists()) {
+      $('upStatus').textContent = 'لا توجد رسالة محفوظة بعد.';
+      return;
+    }
+    const d = snap.data();
+    $('upVersion').value = d.version || '';
+    $('upBuild').value = d.build ?? '';
+    $('upNotes').value = d.notes || '';
+    $('upEnabled').checked = d.enabled !== false;
+    $('upStatus').textContent = '';
+  } catch (error) {
+    $('upStatus').textContent = 'تعذّرت القراءة: ' + (error.code || error.message);
+  }
 }
+
+$('saveUpdateBtn').onclick = async () => {
+  const version = $('upVersion').value.trim();
+  const build = parseInt($('upBuild').value, 10);
+  if (!version || !Number.isFinite(build)) {
+    toast('أدخل اسم إصدار ورقم بناء صالحين.');
+    return;
+  }
+  $('saveUpdateBtn').disabled = true;
+  try {
+    await setDoc(doc(db, 'app', 'update'), {
+      version,
+      build,
+      notes: $('upNotes').value.trim(),
+      enabled: $('upEnabled').checked,
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+    toast('تم حفظ رسالة التحديث.');
+  } catch (error) {
+    toast('تعذّر الحفظ: ' + (error.code || error.message));
+  } finally {
+    $('saveUpdateBtn').disabled = false;
+  }
+};
 </script>
 </body>
 </html>

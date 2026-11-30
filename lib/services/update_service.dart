@@ -1,10 +1,10 @@
-import 'dart:convert';
-
-import 'package:http/http.dart' as http;
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// A version manifest entry published by the admin web page.
+import 'package:fasel_plus/services/cloud_account.dart';
+
+/// A version manifest entry published from the admin web page (Firestore).
 class AppUpdateInfo {
   const AppUpdateInfo({
     required this.version,
@@ -22,11 +22,12 @@ class AppUpdateInfo {
   final String? notes;
 }
 
-/// In-app update check against the manifest published on the Firebase web
-/// (the admin page host).
+/// In-app update check against the message published from the admin web page.
 ///
-/// The local version is read from the bundle itself (`package_info_plus`),
-/// so the comparison is build-number based and cannot drift from pubspec.
+/// The message lives in Firestore (`app/update`), written by the admin page, so
+/// it can be changed without redeploying. The local version is read from the
+/// bundle itself (`package_info_plus`), so the comparison is build-number based
+/// and cannot drift from pubspec.
 ///
 /// Auto checks (app launch / resume) are throttled to one request per
 /// [autoCheckInterval] and alert at most once per published build, so a
@@ -36,16 +37,6 @@ class UpdateService {
   UpdateService._();
 
   static final UpdateService instance = UpdateService._();
-
-  /// Manifest served by the admin web page. Firebase Hosting serves the real
-  /// file before applying the SPA rewrite, so this URL returns the JSON.
-  static const String manifestUrl = 'https://mj-a7-fasel.web.app/version.json';
-
-  /// The admin web page the update notification links to.
-  static const String siteUrl = 'https://mj-a7-fasel.web.app/';
-
-  /// Network budget for one manifest fetch.
-  static const Duration requestTimeout = Duration(seconds: 8);
 
   /// Minimum gap between automatic checks.
   static const Duration autoCheckInterval = Duration(hours: 6);
@@ -77,25 +68,31 @@ class UpdateService {
     }
   }
 
-  /// Fetches and decodes the remote manifest.
+  /// Reads the update message from Firestore (`app/update`).
   ///
-  /// Returns null when the site is unreachable, the response is not valid
-  /// JSON, or it carries no usable build number — never throws.
+  /// Returns null when Firebase is unavailable, the document is missing or
+  /// disabled, or it carries no usable build number — never throws.
   Future<AppUpdateInfo?> fetchManifest() async {
     try {
-      final response = await http.get(Uri.parse(manifestUrl)).timeout(
-        requestTimeout,
-      );
-      if (response.statusCode != 200) return null;
-      final decoded = jsonDecode(response.body);
-      if (decoded is! Map) return null;
-      final build = (decoded['build'] as num?)?.toInt();
-      final version = decoded['version']?.toString() ?? '';
+      await CloudAccount.instance.init();
+      if (!CloudAccount.instance.enabled) return null;
+      final snap = await FirebaseFirestore.instance
+          .collection('app')
+          .doc('update')
+          .get();
+      if (!snap.exists) return null;
+      final data = snap.data();
+      if (data == null) return null;
+      // The admin can turn the message off without deleting it.
+      if ((data['enabled'] as bool?) == false) return null;
+
+      final build = (data['build'] as num?)?.toInt();
+      final version = data['version']?.toString() ?? '';
       if (build == null || build <= 0 || version.isEmpty) return null;
       return AppUpdateInfo(
         version: version,
         build: build,
-        notes: decoded['notes']?.toString(),
+        notes: data['notes']?.toString(),
       );
     } catch (_) {
       return null;
@@ -123,7 +120,7 @@ class UpdateService {
   }
 
   /// Manual check from the settings page. Never throttled: always performs
-  /// the request and returns the published manifest (which may be the same
+  /// the read and returns the published manifest (which may be the same
   /// version the app already runs).
   Future<AppUpdateInfo?> checkNow() async {
     final manifest = await fetchManifest();

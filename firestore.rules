@@ -3,26 +3,32 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // The operator's Google account. Only this email may delete another
+    // user's data or edit the app-wide update message. Change the address if
+    // the admin signs in with a different Google account.
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email == 'u7i3p0@gmail.com';
+    }
+
     // One document per user: profile plus the watchlist, resume and finished
-    // lists. One read and one write per sync — the cheapest shape on the free
-    // tier. Owner-only: the document id must be the caller's own auth uid.
+    // lists. Owner-only, except the admin may delete the whole document.
     match /users/{uid} {
       allow read, create, update, delete:
         if request.auth != null && request.auth.uid == uid;
+      allow delete: if isAdmin();
     }
 
     // One document per device, keyed by a locally generated device id.
     //
     // Written by the app right after sign-in and listed by the admin page. The
-    // only field the admin page sets is `allowNewAccount`, which the app reads to
-    // release its one-account-per-device lock after an account was deleted.
+    // only field the admin page sets is `allowNewAccount`, which the app reads
+    // to release its one-account-per-device lock after an account was deleted.
     match /devices/{deviceId} {
       allow read: if request.auth != null;
       allow create: if request.auth != null
         && request.resource.data.deviceId == deviceId;
       allow update: if request.auth != null
-        // A device may refresh its own metadata, but may not clear the admin's
-        // unlock decision by rewriting the whole document.
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly([
                'email', 'name', 'platform', 'appVersion', 'lastSeen',
@@ -30,6 +36,13 @@ service cloud.firestore {
                'model', 'osVersion',
              ]);
       allow delete: if request.auth != null;
+    }
+
+    // App-wide update message, editable only from the admin page and readable
+    // by anyone (the app reads it without requiring a signed-in session).
+    match /app/update {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
     }
 
     match /{document=**} {
