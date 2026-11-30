@@ -39,6 +39,7 @@ class DownloadOption {
 class WatchPageData {
   /// The direct stream URL (m3u8/mp4) for the video.
   final String? streamUrl;
+  final String? streamReferer;
 
   /// Whether the user has reached the maximum allowed devices.
   final bool isDeviceLimitReached;
@@ -105,6 +106,7 @@ class WatchPageData {
 
   WatchPageData({
     this.streamUrl,
+    this.streamReferer,
     this.isDeviceLimitReached = false,
     this.playbackId,
     this.title = '',
@@ -133,6 +135,7 @@ class WatchPageData {
 
   WatchPageData copyWith({
     String? streamUrl,
+    String? streamReferer,
     bool? isDeviceLimitReached,
     String? playbackId,
     String? title,
@@ -160,6 +163,7 @@ class WatchPageData {
   }) {
     return WatchPageData(
       streamUrl: streamUrl ?? this.streamUrl,
+      streamReferer: streamReferer ?? this.streamReferer,
       isDeviceLimitReached:
           isDeviceLimitReached ?? this.isDeviceLimitReached,
       playbackId: playbackId ?? this.playbackId,

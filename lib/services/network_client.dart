@@ -136,7 +136,18 @@ class NetworkClient {
         if (response.statusCode >= 300 && response.statusCode < 400) {
           final location = response.headers.value(HttpHeaders.locationHeader);
           if (location != null) {
-            currentUrl = Uri.parse(currentUrl).resolve(location).toString();
+            final target = uri.resolve(location);
+            if (!const {'http', 'https'}.contains(target.scheme)) {
+              await response.drain<void>();
+              throw const FormatException('Unsupported redirect scheme');
+            }
+            if (target.origin != uri.origin && headers != null) {
+              headers = Map<String, String>.of(headers)
+                ..removeWhere((name, _) => const {'cookie', 'authorization', 'proxy-authorization'}
+                    .contains(name.toLowerCase()));
+            }
+            await response.drain<void>();
+            currentUrl = target.toString();
             redirectCount++;
             // Subsequent requests in redirect chain are GET
             method = 'GET';

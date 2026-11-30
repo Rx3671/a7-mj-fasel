@@ -34,7 +34,7 @@ class CloudAccount {
   static CloudAccount instance = CloudAccount._();
 
   bool _enabled = false;
-  bool _initStarted = false;
+  Future<bool>? _initialization;
   Timer? _syncTimer;
 
   /// Coalesces the frequent progress writes (a position update fires on every
@@ -56,9 +56,9 @@ class CloudAccount {
 
   /// Initialises Firebase. Safe to call repeatedly; false when the platform
   /// cannot run Firebase (Windows desktop preview).
-  Future<bool> init() async {
-    if (_initStarted) return _enabled;
-    _initStarted = true;
+  Future<bool> init() => _initialization ??= _initialize();
+
+  Future<bool> _initialize() async {
     try {
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
@@ -421,7 +421,7 @@ class CloudAccount {
   /// Schedules a cloud write that folds the three local stores into the one
   /// user document. Rapid changes (progress ticks) collapse into one write.
   void scheduleDataSync() {
-    if (!_enabled && !_initStarted) {
+    if (!_enabled && _initialization == null) {
       unawaited(init().then((ok) {
         if (ok) scheduleDataSync();
       }));

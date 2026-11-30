@@ -289,14 +289,10 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     final seasons = _watchData?.seasons ?? const <Season>[];
     if (number == null || seasons.isEmpty) return null;
 
-    for (final s in seasons) {
-      final label = s.name
-          .replaceAll('٠', '0').replaceAll('١', '1').replaceAll('٢', '2')
-          .replaceAll('٣', '3').replaceAll('٤', '4').replaceAll('٥', '5')
-          .replaceAll('٦', '6').replaceAll('٧', '7').replaceAll('٨', '8')
-          .replaceAll('٩', '9');
-      final found = int.tryParse(RegExp(r'\d+').firstMatch(label)?.group(0) ?? '');
-      if (found == number) return s.id;
+    for (var i = 0; i < seasons.length; i++) {
+      if (MirrorStreamService.seasonNumberForLabel(seasons[i].name, i) == number) {
+        return seasons[i].id;
+      }
     }
     if (number >= 1 && number <= seasons.length) {
       return seasons[number - 1].id;
@@ -947,11 +943,14 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
 
       var episodes = details.episodes;
       final seasons = details.seasons;
-      if (episodes.isEmpty && seasons.isNotEmpty) {
+      if (seasons.isNotEmpty && (episodes.isEmpty || widget.season != null)) {
         final titleId = HtmlParser.extractIdFromUrl(titleUrl) ?? titleUrl;
         episodes = await widget.service.fetchSeasonEpisodes(
           titleId,
-          seasons.first.id,
+          seasons.asMap().entries.firstWhere(
+            (entry) => MirrorStreamService.seasonNumberForLabel(entry.value.name, entry.key) == widget.season,
+            orElse: () => seasons.asMap().entries.first,
+          ).value.id,
         );
       }
       if (!mounted) return;
@@ -1039,6 +1038,13 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     String? selectedSeasonId = _seasonIdFor(widget.season) ??
         _watchData?.watchHistorySeason ??
         (seasons.isNotEmpty ? seasons.first.id : null);
+    int? selectedSeasonNumber = widget.season;
+    final selectedIndex = seasons.indexWhere((s) => s.id == selectedSeasonId);
+    if (selectedIndex >= 0) {
+      selectedSeasonNumber = MirrorStreamService.seasonNumberForLabel(
+        seasons[selectedIndex].name, selectedIndex,
+      );
+    }
     bool isLoadingEpisodes = false;
     final Set<String> attemptedSeasons = {};
 
@@ -1051,20 +1057,21 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         builder: (ctx, setModalState) {
           // جلب الحلقات بشكل تلقائي إذا كانت القائمة فارغة عند الفتح الأول
           if (currentEpisodes.isEmpty && selectedSeasonId != null && !isLoadingEpisodes && !attemptedSeasons.contains(selectedSeasonId)) {
-            attemptedSeasons.add(selectedSeasonId!);
+            final requestedId = selectedSeasonId!;
+            attemptedSeasons.add(requestedId);
             isLoadingEpisodes = true;
             Future.microtask(() {
               widget.service
-                  .fetchSeasonEpisodes(titleId, selectedSeasonId!)
+                  .fetchSeasonEpisodes(titleId, requestedId)
                   .then((eps) {
-                if (ctx.mounted) {
+                if (ctx.mounted && selectedSeasonId == requestedId) {
                   setModalState(() {
                     currentEpisodes = eps;
                     isLoadingEpisodes = false;
                   });
                 }
               }).catchError((_) {
-                if (ctx.mounted) {
+                if (ctx.mounted && selectedSeasonId == requestedId) {
                   setModalState(() {
                     isLoadingEpisodes = false;
                   });
@@ -1146,12 +1153,13 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                                   itemBuilder: (context, index) {
                                     final ep = currentEpisodes[index];
                                     final isCurrent =
-                                        ep.title == widget.subtitle;
+                                        ep.watchUrl == widget.watchUrl;
                                     return _buildEpisodeSplitItem(
                                       ep,
                                       isCurrent,
                                       ctx,
                                       setModalState,
+                                      selectedSeasonNumber,
                                     );
                                   },
                                 ),
@@ -1191,11 +1199,13 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                                   }
                                   setModalState(() {
                                     selectedSeasonId = season.id;
+                                    selectedSeasonNumber = MirrorStreamService.seasonNumberForLabel(season.name, index);
+                                    currentEpisodes = [];
                                     isLoadingEpisodes = true;
                                   });
                                   final newEpisodes = await widget.service
                                       .fetchSeasonEpisodes(titleId, season.id);
-                                  if (ctx.mounted) {
+                                  if (ctx.mounted && selectedSeasonId == season.id) {
                                     setModalState(() {
                                       // Always replace, so an empty season shows
                                       // its empty state instead of stale episodes.
@@ -1290,6 +1300,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     bool isCurrent,
     BuildContext ctx,
     StateSetter setModalState,
+    int? selectedSeasonNumber,
   ) {
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 4),
@@ -1299,7 +1310,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           borderRadius: BorderRadius.circular(12),
           onTap: () {
             Navigator.pop(ctx);
-            _playSelectedEpisode(ep);
+            _playSelectedEpisode(ep, selectedSeasonNumber);
           },
           child: Container(
             padding: const EdgeInsets.all(8),
@@ -1464,12 +1475,11 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     return markers.episode;
   }
 
-  void _playSelectedEpisode(Episode ep) {
+  void _playSelectedEpisode(Episode ep, int? selectedSeasonNumber) {
     if (ep.watchUrl.isEmpty) return;
     VideoLogger.log(PlayerOp.playback, 'Switching to episode: ${ep.title}');
     setState(() => _isTransitioningToNext = true);
 
-    widget.service.prefetchStreamOnly(ep.watchUrl);
     Navigator.pushReplacement(
       context,
       PageRouteBuilder(
@@ -1482,7 +1492,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           dataType: widget.dataType ?? 'series',
           // Keep the identity: without these the next episode lost its season
           // and the mirror resolved episode 1 again.
-          season: widget.season,
+          season: selectedSeasonNumber,
           episode: _episodeNumberFrom(ep),
         ),
         transitionsBuilder: (context, anim, secondaryAnim, child) {
@@ -1503,9 +1513,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     final Map<String, String> qualities = {};
     // Cached links for this item win: they are the set resolved for exactly
     // this season/episode, so a re-open or a switch never waits on the mirror.
-    final cachedLinks = QualityLinkCache.instance.forKey(_qualityKey);
     final websiteQualities =
-        cachedLinks ?? _watchData?.qualities ?? <String, String>{};
+        _watchData?.qualities ?? <String, String>{};
     final speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
     // 1. Find Auto URL
@@ -2228,16 +2237,14 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   void _changeQuality(String newUrl, String newLabel) async {
     if (!mounted || _isChangingQuality) return;
 
-    final qualityKey = _qualityKey;
-    final cachedUrl = QualityLinkCache.instance.urlFor(qualityKey, newLabel);
-    final targetUrl = cachedUrl ?? newUrl;
 
     _isChangingQuality = true;
     final qualityLoadId = _loadId;
+    final previousLabel = _currentQualityLabel;
 
     VideoLogger.log(
       PlayerOp.playback,
-      'Changing quality to: $newLabel (${cachedUrl == null ? 'resolved' : 'cached'})',
+      'Changing quality to: $newLabel',
     );
 
     final oldController = _controller;
@@ -2265,7 +2272,12 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       oldController.removeListener(_onControllerChanged);
 
       // 2. Open the new stream, paused when the old one was paused.
-      final controller = _createController(targetUrl);
+      final headers = await _headersForPlayback();
+      if (!mounted || qualityLoadId != _loadId) {
+        _disposeController(oldController);
+        return;
+      }
+      final controller = _createController(newUrl, headers);
       _controller = controller;
       controller.addListener(_onControllerChanged);
 
@@ -2290,6 +2302,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       if (isPlaying) await controller.play();
 
       if (mounted && qualityLoadId == _loadId) {
+        _currentResolvedStreamUrl = newUrl;
         setState(() => _isChangingQuality = false);
         _showQualityToast(newLabel, switched: true);
         VideoLogger.log(PlayerOp.playback, 'Quality changed to $newLabel');
@@ -2318,14 +2331,20 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       // fine — exactly what happens on iOS, where the premium edge only serves the
       // master and the quality variant lives on a host the player cannot open.
       // Revert to auto instead of leaving the player on an error screen.
-      final auto = _watchData?.qualities?['تلقائي'] ?? _currentResolvedStreamUrl;
+      final auto = _watchData?.qualities?['تلقائي'] ??
+          _watchData?.qualities?['auto'] ?? _watchData?.streamUrl;
       var reverted = false;
       if (auto != null &&
           auto.isNotEmpty &&
-          auto != targetUrl &&
+          auto != newUrl &&
           qualityLoadId == _loadId) {
         try {
-          final controller = _createController(auto);
+          final headers = await _headersForPlayback();
+          if (!mounted || qualityLoadId != _loadId) {
+            _disposeController(oldController);
+            return;
+          }
+          final controller = _createController(auto, headers);
           _controller = controller;
           controller.addListener(_onControllerChanged);
 
@@ -2361,6 +2380,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       }
 
       if (reverted) {
+        _currentResolvedStreamUrl = auto;
         setState(() => _currentQualityLabel = 'تلقائي');
         _showQualityToast('تلقائي (auto)', switched: true);
         VideoLogger.log(PlayerOp.playback, 'Quality fallback to auto after failure');
@@ -2369,6 +2389,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       } else {
         // Total failure: the previous quality was working, so restore it and
         // resume instead of leaving a dead screen.
+        setState(() => _currentQualityLabel = previousLabel);
         oldController.addListener(_onControllerChanged);
         if (isPlaying) {
           try {

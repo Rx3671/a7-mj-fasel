@@ -55,10 +55,21 @@ class WatchScraper {
       
       request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
       request.headers.set(HttpHeaders.acceptHeader, 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8');
-      request.headers.set(HttpHeaders.acceptLanguageHeader, 'ar,en;q=0.9,en-US;q=0.8');
+      request.headers.set(HttpHeaders.acceptLanguageHeader, 'ar;q=0.8');
       request.headers.set(HttpHeaders.refererHeader, referer ?? url);
       request.headers.set(HttpHeaders.connectionHeader, 'keep-alive');
+      request.headers.set('cache-control', 'no-cache');
+      request.headers.set('pragma', 'no-cache');
+      request.headers.set('priority', 'u=0, i');
       request.headers.set('Upgrade-Insecure-Requests', '1');
+      // Client hints: `HttpClient` emits none, so a browser User-Agent would
+      // otherwise arrive without the hint set that belongs to it.
+      request.headers.set('sec-fetch-dest', 'document');
+      request.headers.set('sec-fetch-mode', 'navigate');
+      request.headers.set('sec-fetch-site', 'same-origin');
+      request.headers.set('sec-ch-ua', '"Chromium";v="158", "Not.A/Brand";v="24", "Brave";v="158"');
+      request.headers.set('sec-ch-ua-platform', '"Windows"');
+      request.headers.set('sec-gpc', '1');
       // NOTE: No Accept-Encoding header — faselplus returns non-standard deflate
       // (raw RFC-1951 without zlib wrapper) which causes 'Filter error, bad data'.
       // Keep-Alive TCP reuse already provides the main performance benefit.

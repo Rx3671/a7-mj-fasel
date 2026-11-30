@@ -120,6 +120,7 @@
     <div class="tabs">
       <button class="tab active" id="tabDevices" onclick="showTab('devices')">الأجهزة والحسابات</button>
       <button class="tab" id="tabApp" onclick="showTab('app')">إدارة التطبيق</button>
+      <button class="tab" id="tabMirror" onclick="showTab('mirror')">رابط فاصل HD</button>
     </div>
 
     <!-- Devices / database tab -->
@@ -135,6 +136,22 @@
         <div id="devices"></div>
         <div class="empty" id="empty" style="display:none">
           لا توجد أجهزة مسجّلة بعد. يظهر الجهاز هنا بعد تشغيل التطبيق المحدّث<br/>والدخول إلى الحساب مرة واحدة.
+        </div>
+      </div>
+    </div>
+
+    <div id="mirrorView" style="display:none">
+      <div class="card">
+        <div class="row" style="flex-direction: column; align-items: stretch; gap: 8px;">
+          <label for="mirrorUrl">رابط موقع فاصل الحالي</label>
+          <input id="mirrorUrl" dir="ltr" placeholder="https://…" />
+          <p class="muted" style="margin: 0;">
+            أدخل رابط الوجهة النهائية لاستخدامه مباشرة. إذا تركته فارغًا، يتبع التطبيق التحويل من www.faselhd.cc ويجرّب fasel-hd.co إذا تعذّر الوصول إلى الوجهة.
+          </p>
+          <div class="row">
+            <button class="primary" id="saveMirrorBtn">حفظ الرابط</button>
+            <span class="muted" id="mirrorStatus"></span>
+          </div>
         </div>
       </div>
     </div>
@@ -213,11 +230,10 @@ const $ = (id) => document.getElementById(id);
 let unsubscribe = null;
 
 window.showTab = (name) => {
-  const devices = name === 'devices';
-  $('devicesView').style.display = devices ? '' : 'none';
-  $('appView').style.display = devices ? 'none' : '';
-  $('tabDevices').classList.toggle('active', devices);
-  $('tabApp').classList.toggle('active', !devices);
+  for (const [view, tab] of [['devices', 'tabDevices'], ['app', 'tabApp'], ['mirror', 'tabMirror']]) {
+    $(view + 'View').style.display = name === view ? '' : 'none';
+    $(tab).classList.toggle('active', name === view);
+  }
 };
 
 function toast(message) {
@@ -379,6 +395,7 @@ async function loadUpdateForm() {
     $('upNotes').value = d.notes || '';
     $('upEnabled').checked = d.enabled !== false;
     $('upForced').checked = d.forced === true;
+    $('mirrorUrl').value = d.mirrorUrl || '';
     $('upStatus').textContent = '';
   } catch (error) {
     $('upStatus').textContent = 'تعذّرت القراءة: ' + (error.code || error.message);
@@ -407,6 +424,39 @@ $('saveUpdateBtn').onclick = async () => {
     toast('تعذّر الحفظ: ' + (error.code || error.message));
   } finally {
     $('saveUpdateBtn').disabled = false;
+  }
+};
+
+$('saveMirrorBtn').onclick = async () => {
+  const raw = $('mirrorUrl').value.trim();
+  let mirrorUrl = '';
+  if (raw) {
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'https:' || u.username || u.password || u.search || u.hash) throw new Error('https');
+      mirrorUrl = u.origin + (u.pathname === '/' ? '' : u.pathname);
+    } catch (_) {
+      toast('الرابط يجب أن يبدأ بـ https:// ويكون صالحاً.');
+      return;
+    }
+  }
+  $('saveMirrorBtn').disabled = true;
+  try {
+    // `version`/`build` are required by the update reader, so a document holding
+    // only the link must not wipe them.
+    await setDoc(doc(db, 'app', 'update'), {
+      mirrorUrl,
+      updatedAt: serverTimestamp(),
+    }, { merge: true });
+    $('mirrorUrl').value = mirrorUrl;
+    $('mirrorStatus').textContent = mirrorUrl
+      ? 'يستخدم التطبيق الرابط المحفوظ.'
+      : 'فارغ: يُستخدم النطاق المركزي.';
+    toast(mirrorUrl ? 'تم حفظ رابط الموقع.' : 'تم إرجاع النطاق المركزي.');
+  } catch (error) {
+    toast('تعذّر الحفظ: ' + (error.code || error.message));
+  } finally {
+    $('saveMirrorBtn').disabled = false;
   }
 };
 </script>

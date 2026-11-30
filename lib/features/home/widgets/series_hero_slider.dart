@@ -72,9 +72,6 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
       final normalizedUrl = url.startsWith('http')
           ? url
           : '${BaseService.baseUrl}$url';
-      if (widget.service.getResolvedStreamUrl(normalizedUrl) == null) {
-        widget.service.prefetchStreamOnly(normalizedUrl);
-      }
       Navigator.push(
         context,
         CupertinoPageRoute(

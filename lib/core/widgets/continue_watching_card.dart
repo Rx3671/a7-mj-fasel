@@ -77,9 +77,6 @@ class ContinueWatchingCard extends StatelessWidget {
     final shouldPlay = (isWatchUrl && hasPlayback) || (isWatchUrl && hasEpisodeId);
 
     if (shouldPlay) {
-      if (service.getResolvedStreamUrl(url) == null) {
-        service.prefetchStreamOnly(url);
-      }
       Navigator.push(
         context,
         CupertinoPageRoute(

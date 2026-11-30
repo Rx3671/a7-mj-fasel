@@ -184,9 +184,6 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
             (isWatchUrl && hasEpisodeId);
 
         if (shouldPlayDirectly) {
-          if (widget.service.getResolvedStreamUrl(url) == null) {
-            widget.service.prefetchStreamOnly(url);
-          }
           Navigator.push(
             context,
             CupertinoPageRoute(

@@ -69,7 +69,6 @@ class _EpisodesSectionState extends State<EpisodesSection> {
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _prefetchTopEpisodes(_currentEpisodes);
     });
   }
 
@@ -96,7 +95,6 @@ class _EpisodesSectionState extends State<EpisodesSection> {
       _currentEpisodes = eps;
       _isLoadingEpisodes = false;
     });
-    _prefetchTopEpisodes(eps);
     _scheduleScrollToHighlight();
   }
 
@@ -189,58 +187,9 @@ class _EpisodesSectionState extends State<EpisodesSection> {
       _currentEpisodes = eps;
       _isLoadingEpisodes = false;
     });
-    _prefetchTopEpisodes(eps);
     _scheduleScrollToHighlight();
   }
 
-  void _prefetchTopEpisodes(List<Episode> episodes) {
-    if (episodes.isEmpty) return;
-
-    final isSeries = widget.details.isSeries;
-    final title = widget.details.title;
-    final season = _seasonNumber ?? 1;
-
-    // Order matters: the WebView path is serialised through one queue, so
-    // warming several episodes at once would delay the episode the user is
-    // actually about to tap. Warm the most likely one immediately and give the
-    // rest a wide gap.
-    final highlighted = episodes.where(
-      (e) => e.watchUrl.isNotEmpty && e.watchUrl == _highlightEpisodeUrl,
-    );
-    final first = episodes.where((e) => e.watchUrl.isNotEmpty);
-    if (first.isEmpty) return;
-
-    final targets = <Episode>[...highlighted.take(1), first.first];
-    final seen = <String>{};
-    var delayMs = 0;
-
-    for (final ep in targets) {
-      if (!seen.add(ep.watchUrl)) continue;
-
-      Future.delayed(Duration(milliseconds: delayMs), () {
-        if (!mounted) return;
-        widget.service.prefetchStreamOnly(
-          ep.watchUrl,
-          seriesTitleHint: title,
-          subtitleHint: ep.title,
-          isSeriesHint: isSeries,
-          seasonHint: season,
-          episodeHint: _episodeNumberFrom(ep),
-        );
-      });
-
-      // First target now, the second only after the first has settled.
-      delayMs += 3500;
-    }
-  }
-
-  /// Episode number of [ep] from its label or URL slug.
-  int? _episodeNumberFrom(Episode ep) {
-    final markers = MirrorStreamService.parseEpisodeMarkers(
-      '${ep.title} ${Uri.decodeFull(ep.watchUrl).replaceAll(RegExp(r'[-–_]'), ' ')}',
-    );
-    return markers.episode;
-  }
 
   /// Season number of the season currently selected in the list.
   ///
@@ -254,18 +203,9 @@ class _EpisodesSectionState extends State<EpisodesSection> {
 
     for (var i = 0; i < seasons.length; i++) {
       if (seasons[i].id != id) continue;
-      return _seasonNumberFrom(seasons[i].name) ?? (i + 1);
+      return MirrorStreamService.seasonNumberForLabel(seasons[i].name, i);
     }
     return null;
-  }
-
-  static int? _seasonNumberFrom(String label) {
-    final western = label
-        .replaceAll('٠', '0').replaceAll('١', '1').replaceAll('٢', '2')
-        .replaceAll('٣', '3').replaceAll('٤', '4').replaceAll('٥', '5')
-        .replaceAll('٦', '6').replaceAll('٧', '7').replaceAll('٨', '8')
-        .replaceAll('٩', '9');
-    return int.tryParse(RegExp(r'\d+').firstMatch(western)?.group(0) ?? '');
   }
 
   void _openWatchLink(String url, {String? episodeTitle}) {
@@ -280,10 +220,6 @@ class _EpisodesSectionState extends State<EpisodesSection> {
     );
     final season = _seasonNumber ?? markers.season;
 
-    // Prefetch direct stream for faster player startup.
-    if (widget.service.getResolvedStreamUrl(url) == null) {
-      widget.service.prefetchStreamOnly(url);
-    }
     Navigator.push(
       context,
       MaterialPageRoute(

@@ -2,14 +2,18 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/core/models/watch_data.dart';
+import 'package:fasel_plus/core/utils/html_parser.dart';
 import 'package:fasel_plus/core/utils/app_logger.dart';
 import 'package:fasel_plus/core/utils/bounded_cache.dart';
 import 'package:fasel_plus/services/hidden_webview/hidden_webview_bridge.dart';
+import 'package:fasel_plus/services/base_service.dart';
+import 'package:fasel_plus/services/fasel_http.dart';
 import 'package:fasel_plus/services/mirror_quality_extractor.dart';
 import 'package:fasel_plus/services/network_client.dart';
 import 'package:fasel_plus/services/mirror_index_cache.dart';
-import 'package:fasel_plus/services/playback_cache.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -52,6 +56,8 @@ class MirrorSeasonLink {
   });
 }
 
+typedef _MirrorPlayback = ({Map<String, String> qualities, String playerPage});
+
 /// Resolves playable HLS streams from the FaselHD-style mirror host while
 /// `faselplus.ac` remains the metadata source (posters, titles, history).
 ///
@@ -67,8 +73,7 @@ class MirrorSeasonLink {
 ///   → MirrorQualityExtractor.parse(html)    → {label: m3u8}
 /// ```
 ///
-/// Every hop is cached and de-duplicated because the player may start several
-/// resolutions for the same title (prefetch + play + next-episode).
+/// Concurrent requests share the active resolution. Completed playlists expire with the playback.
 class MirrorStreamService {
   static final MirrorStreamService _instance = MirrorStreamService._internal();
   factory MirrorStreamService() => _instance;
@@ -82,41 +87,38 @@ class MirrorStreamService {
   String _lastFailure = '';
   String get lastFailureReason => _lastFailure;
   void _fail(String reason) {
-    _lastFailure = _lastFailure.isEmpty ? reason : ' ';
+    _lastFailure = _lastFailure.isEmpty ? reason : '$_lastFailure $reason';
   }
 
 
-  /// Content host currently serving the library.
-  ///
-  /// The FaselHD family rotates its hosts and retired ones answer `403`. The
-  /// central domain `fasel-hd.co` `301`s to the current host, so it is the seed;
-  /// two mechanisms keep [_base] correct:
-  ///  * [_discoverBase] follows that redirect, and
-  ///  * [_fetchHtml] adopts the host of any redirect it follows.
-  ///
-  /// Override the starting host with
-  /// `--dart-define=MIRROR_URL=https://webNNNNNx.faselhdx.one`.
-  ///
-  /// The central domain answers `301` to the current content host, which is the
-  /// only reliable way to learn that host: the `webNNNx` names rotate and the
-  /// retired ones answer `403`.
-  static const String _centralDomain = 'https://fasel-hd.co';
-  static const String _defaultBase = 'https://www.faselhd.cc';
-  static const String _defaultSeed = _centralDomain;
-  static const String _configuredBase = String.fromEnvironment(
-    'MIRROR_URL',
-    defaultValue: '',
-  );
-  static const String _seedUrl = String.fromEnvironment(
+  static const String _primarySeed = String.fromEnvironment(
     'MIRROR_SEED',
-    defaultValue: _defaultSeed,
+    defaultValue: 'https://www.faselhd.cc',
   );
-
-  String _base = _configuredBase.isNotEmpty ? _configuredBase : _defaultBase;
+  static const String _secondarySeed = 'https://fasel-hd.co';
+  String _base = _primarySeed;
   bool _discoveryDone = false;
+  Future<bool>? _discovery;
+  late final Future<void> _legacyCleanup = _removeLegacyLinks();
+
+  Future<void> _removeLegacyLinks() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('playback_quality_cache');
+    } catch (error) {
+      AppLogger.debug('Mirror', 'Could not remove old playback links: $error');
+    }
+  }
+
+  late final Future<String?> _remoteBase = _loadRemoteBase();
 
   /// Base URL of the mirror renderer (exposed for diagnostics/tests).
   String get baseUrl => _base;
+
+  /// Hosts that belong to the gateway, not to the content library.
+  static bool _isGatewayHost(String url) =>
+      isFaselGateway(Uri.tryParse(url)?.host ?? '');
+
 
   /// Optional browser session for hosts behind a Cloudflare challenge.
   ///
@@ -150,8 +152,6 @@ class MirrorStreamService {
       BoundedCache(maxSize: 60);
   final BoundedCache<String, List<String>> _playerTokenCache =
       BoundedCache(maxSize: 120);
-  final BoundedCache<String, Map<String, String>?> _qualitiesCache =
-      BoundedCache(maxSize: 200);
 
   /// How long to stop calling the mirror after a bot-check challenge.
   static const Duration _challengeCooldown = Duration(minutes: 10);
@@ -168,24 +168,12 @@ class MirrorStreamService {
     // Cooldown over: the host has probably rotated meanwhile, so pick the
     // current one again before the next attempt.
     _challengeUntil = null;
-    unawaited(_discoverBase(force: true));
+    _discoveryDone = false;
     return false;
   }
 
-  final Map<String, Future<Map<String, String>?>> _inFlight = {};
+  final Map<String, Future<_MirrorPlayback?>> _inFlight = {};
 
-  /// How many resolutions a real caller is waiting on.
-  ///
-  /// Prefetch consults this and stands down while it is non-zero, so the hidden
-  /// WebView queue serves the user first.
-  int _interactiveInFlight = 0;
-  bool _prefetchInFlight = false;
-
-  /// When the mirror was last resolved through the rendered WebView.
-  ///
-  /// That path runs one page at a time and costs 4–12 s per item, so warming
-  /// something up while it is in use only delays the episode the user opened.
-  DateTime? _lastWebViewUse;
 
   // ── Public API ──────────────────────────────────────────────────────────────
 
@@ -223,7 +211,7 @@ class MirrorStreamService {
         return data;
       }
 
-      final qualities = await resolveQualities(
+      final playback = await _resolvePlayback(
         title: context.seriesTitle,
         isSeries: context.isSeries,
         seasonNumber: context.seasonNumber,
@@ -234,7 +222,7 @@ class MirrorStreamService {
         'Key "${context.seriesTitle}" s=${context.seasonNumber} '
         'e=${context.episodeNumber} from=${watchUrlHint ?? "-"}',
       );
-      if (qualities == null || qualities.isEmpty) {
+      if (playback == null) {
         AppLogger.info(
           'Mirror',
           'No mirror stream for "${context.seriesTitle}" '
@@ -244,18 +232,15 @@ class MirrorStreamService {
         return data;
       }
 
-      // Route the master playlist through the premium edge.
-      final premiumQualities = qualities.map(
-        (label, url) => MapEntry(label, withPremiumHost(url)),
-      );
-      final preferred = _preferredStreamUrl(premiumQualities);
+      final qualities = playback.qualities;
+      final preferred = _preferredStreamUrl(qualities);
       AppLogger.info(
         'Mirror',
         'Resolved ${qualities.length} qualities for "${context.seriesTitle}" '
         'in ${stopwatch.elapsedMilliseconds}ms → ${preferred?.split('/').last}',
       );
 
-      return data.copyWith(streamUrl: preferred, qualities: premiumQualities);
+      return data.copyWith(streamUrl: preferred, qualities: qualities, streamReferer: playback.playerPage);
     } catch (e, stack) {
       AppLogger.error('Mirror', 'Mirror resolution failed', e, stack);
       return data;
@@ -333,27 +318,55 @@ class MirrorStreamService {
     _challengeUntil = null;
     _searchCache.clear();
     _playerTokenCache.clear();
-    _qualitiesCache.clear();
+    // A clearance only means "this client": persisting it without the matching
+    // User-Agent made every later launch fail the check again.
+    if (normalizedAgent != null &&
+        normalizedAgent.isNotEmpty &&
+        normalizedAgent != _userAgentOverride) {
+      unawaited(_persistSession(agent: normalizedAgent));
+    }
     AppLogger.info('Mirror', 'Browser session accepted, HTTP path re-enabled');
   }
+
+  Future<void> _persistSession({required String agent}) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('mirror_ua', agent);
+    } catch (e) {
+      AppLogger.warning('Mirror', 'Could not persist session agent: $e');
+    }
+  }
+
 
   /// True while the host is rate-limiting/challenging this client.
   bool get isCoolingDown => _isCoolingDown;
 
-  /// Full resolution for a title. Returns `{label: absolute m3u8 url}`.
-  ///
-  /// Lookup order, cheapest first: in-process map → on-disk cache (valid for
-  /// [PlaybackCache.ttl]) → network chain. A prefetch pass fills both, so the
-  /// player normally starts with zero mirror requests.
-  ///
-  /// [interactive] marks a real caller that is waiting on the result; prefetch
-  /// passes false. It only affects whether other prefetches stand down.
+  /// Browser user agent for playback of a freshly resolved stream.
+  Future<Map<String, String>> streamRequestHeaders(Uri page) async {
+    await _loadSessionOverrides();
+    return faselMediaHeaders(_userAgent.isNotEmpty ? _userAgent : BaseService.userAgent, page);
+  }
+
   Future<Map<String, String>?> resolveQualities({
     required String title,
     required bool isSeries,
     int? seasonNumber,
     int? episodeNumber,
-    bool interactive = true,
+  }) async {
+    final playback = await _resolvePlayback(
+      title: title,
+      isSeries: isSeries,
+      seasonNumber: seasonNumber,
+      episodeNumber: episodeNumber,
+    );
+    return playback?.qualities;
+  }
+
+  Future<_MirrorPlayback?> _resolvePlayback({
+    required String title,
+    required bool isSeries,
+    int? seasonNumber,
+    int? episodeNumber,
   }) {
     final query = _searchQuery(title);
     if (query.isEmpty) return Future.value(null);
@@ -365,122 +378,21 @@ class MirrorStreamService {
       isSeries ? (episodeNumber ?? 1) : 0,
     ].join('|');
 
-    if (_qualitiesCache.containsKey(cacheKey)) {
-      return Future.value(_qualitiesCache.get(cacheKey));
-    }
     final pending = _inFlight[cacheKey];
     if (pending != null) return pending;
 
-    if (interactive) _interactiveInFlight++;
 
-    final future = () async {
-      // Disk cache first: the signed URLs stay valid for hours, so a re-open or
-      // a prefetched episode needs no mirror request at all.
-      final stored = await PlaybackCache.instance.get(cacheKey);
-      if (stored != null && stored.isNotEmpty) {
-        AppLogger.info(
-          'Mirror',
-          'Disk cache hit for "$title" s${seasonNumber ?? 1} e${episodeNumber ?? 1}',
-        );
-        _qualitiesCache.put(cacheKey, stored);
-        return stored;
-      }
-
-      final result = await _resolveUncached(
+    final future = _resolveUncached(
         query: query,
         isSeries: isSeries,
         seasonNumber: seasonNumber,
         episodeNumber: episodeNumber,
-      );
-      _qualitiesCache.put(cacheKey, result);
-      if (result != null && result.isNotEmpty) {
-        await PlaybackCache.instance.put(cacheKey, result);
-      }
-      return result;
-    }().whenComplete(() {
+    ).whenComplete(() {
       _inFlight.remove(cacheKey);
-      if (interactive && _interactiveInFlight > 0) _interactiveInFlight--;
     });
 
     _inFlight[cacheKey] = future;
     return future;
-  }
-
-  /// Warms the stream for an item in the background.
-  ///
-  /// Safe to call often, but deliberately conservative: the hidden WebView runs
-  /// one page at a time, so a prefetch that starts while the user is waiting for
-  /// a stream takes the queue slot and multiplies the wait. Measured damage from
-  /// an ungated prefetch: three concurrent chains made a single episode take
-  /// 39.8 s instead of ~7.5 s. Therefore a prefetch runs only when
-  ///
-  ///  * no interactive resolution is in flight, and
-  ///  * no other prefetch is running.
-  ///
-  /// A skipped prefetch costs nothing; the item simply resolves on demand.
-  Future<void> prefetch({
-    required String title,
-    required bool isSeries,
-    int? seasonNumber,
-    int? episodeNumber,
-  }) async {
-    if (title.trim().isEmpty) return;
-
-    // Interactive work always has priority; drop this warm-up instead of
-    // competing with the episode the user is actually opening.
-    if (_interactiveInFlight > 0) {
-      AppLogger.debug('Mirror', 'Prefetch skipped (interactive work active)');
-      return;
-    }
-    if (_prefetchInFlight) {
-      AppLogger.debug('Mirror', 'Prefetch skipped (one already running)');
-      return;
-    }
-
-    // A host that is challenging us will not answer a warm-up either.
-    if (_isCoolingDown) return;
-
-    // While the rendered path is in play, a warm-up would hold the single
-    // WebView queue and delay the episode the user is actually waiting for.
-    // Measured: that contention turned a 7 s open into 39 s.
-    final lastWebView = _lastWebViewUse;
-    if (lastWebView != null &&
-        DateTime.now().difference(lastWebView) < const Duration(minutes: 5)) {
-      AppLogger.debug('Mirror', 'Prefetch skipped (WebView path in use)');
-      return;
-    }
-
-    _prefetchInFlight = true;
-    try {
-      await resolveQualities(
-        title: title,
-        isSeries: isSeries,
-        seasonNumber: seasonNumber,
-        episodeNumber: episodeNumber,
-        interactive: false,
-      );
-    } catch (e) {
-      AppLogger.debug('Mirror', 'Prefetch skipped for "$title": $e');
-    } finally {
-      _prefetchInFlight = false;
-    }
-  }
-
-  /// True when the item's qualities are already known (memory or disk).
-  Future<bool> isWarm({
-    required String title,
-    required bool isSeries,
-    int? seasonNumber,
-    int? episodeNumber,
-  }) async {
-    final cacheKey = [
-      isSeries ? 's' : 'm',
-      _normalize(title),
-      isSeries ? (seasonNumber ?? 1) : 0,
-      isSeries ? (episodeNumber ?? 1) : 0,
-    ].join('|');
-    if (_qualitiesCache.containsKey(cacheKey)) return true;
-    return PlaybackCache.instance.has(cacheKey);
   }
 
   /// Single URL for callers that only need something playable.
@@ -497,10 +409,15 @@ class MirrorStreamService {
       episodeNumber: episodeNumber,
     );
     if (qualities == null || qualities.isEmpty) return null;
-    final preferred = _preferredStreamUrl(
-      qualities.map((k, v) => MapEntry(k, withPremiumHost(v))),
-    );
-    return preferred;
+    return _preferredStreamUrl(qualities);
+  }
+
+  static int seasonNumberForLabel(String label, int index) {
+    final digits = RegExp(r'[0-9٠-٩]+').firstMatch(label)?.group(0);
+    return _arabicNumber(digits) ??
+        parseEpisodeMarkers(label).season ??
+        _arabicNumber(label.split(' ').last) ??
+        index + 1;
   }
 
   /// Parses the season/episode numbers out of an Arabic watch-page title.
@@ -547,14 +464,27 @@ class MirrorStreamService {
 
   // ── Resolution steps ────────────────────────────────────────────────────────
 
-  Future<Map<String, String>?> _resolveUncached({
+  Future<bool> _discover({String? firstSeed}) => _discovery ??=
+      _resolveSeed(firstSeed: firstSeed).whenComplete(() => _discovery = null);
+
+  Future<_MirrorPlayback?> _resolveUncached({
     required String query,
     required bool isSeries,
     int? seasonNumber,
     int? episodeNumber,
   }) async {
     _lastFailure = '';
-    if (_isCoolingDown) {
+    final coolingDown = _isCoolingDown;
+    await _legacyCleanup;
+    final remote = await _remoteBase;
+    final automatic = remote == null || _isGatewayHost(remote);
+    if (!automatic) {
+      _base = remote;
+    } else if (!_discoveryDone && !await _discover(firstSeed: remote)) {
+      _fail('gateway:no-destination');
+      return null;
+    }
+    if (coolingDown) {
       _fail('cooldown');
       // A challenge is exactly why we are cooling down, and the hidden WebView is
       // the one client that can clear it. Harvest its clearance cookie and hand
@@ -565,6 +495,7 @@ class MirrorStreamService {
       }
     }
 
+
     // Fast path: plain HTTP + the static deobfuscator.
     if (!_isCoolingDown) {
       var viaHttp = await _resolveViaHttp(
@@ -573,21 +504,18 @@ class MirrorStreamService {
         seasonNumber: seasonNumber,
         episodeNumber: episodeNumber,
       );
-      if (viaHttp != null && viaHttp.isNotEmpty) return viaHttp;
+      if (viaHttp != null) return viaHttp;
 
-      // The host family rotates. Ask the stable entry domain where the library
-      // lives now, and retry over HTTP before paying for the WebView fallback.
+      // In automatic mode a failed lookup may mean the content host rotated.
       final previousBase = _base;
-      if (await _discoverBase(force: true) && _base != previousBase) {
-        _searchCache.clear();
-        _playerTokenCache.clear();
+      if (automatic && await _discover(firstSeed: remote) && _base != previousBase) {
         viaHttp = await _resolveViaHttp(
           query: query,
           isSeries: isSeries,
           seasonNumber: seasonNumber,
           episodeNumber: episodeNumber,
         );
-        if (viaHttp != null && viaHttp.isNotEmpty) return viaHttp;
+        if (viaHttp != null) return viaHttp;
       }
     }
 
@@ -601,7 +529,7 @@ class MirrorStreamService {
     );
   }
 
-  Future<Map<String, String>?> _resolveViaHttp({
+  Future<_MirrorPlayback?> _resolveViaHttp({
     required String query,
     required bool isSeries,
     int? seasonNumber,
@@ -660,7 +588,9 @@ class MirrorStreamService {
 
     if (html != null) {
       final parsed = await _parseQualitiesOffThread(html);
-      if (parsed.isNotEmpty) return parsed;
+      if (parsed.isNotEmpty) {
+        return (qualities: parsed, playerPage: tokens.first);
+      }
     }
 
     // Server #01 may be broken; try the remaining watch servers.
@@ -668,7 +598,9 @@ class MirrorStreamService {
       final html2 = await _get(playerUrl: token, referer: targetPageUrl);
       if (html2 == null) continue;
       final parsed = await _parseQualitiesOffThread(html2);
-      if (parsed.isNotEmpty) return parsed;
+      if (parsed.isNotEmpty) {
+        return (qualities: parsed, playerPage: token);
+      }
     }
     return null;
   }
@@ -696,7 +628,7 @@ class MirrorStreamService {
   /// The rendered player page already contains the injected
   /// `<button class="hd_btn" data-url="…">` markup, so the static
   /// deobfuscator is not needed on this path at all.
-  Future<Map<String, String>?> _resolveViaWebView({
+  Future<_MirrorPlayback?> _resolveViaWebView({
     required String query,
     required bool isSeries,
     int? seasonNumber,
@@ -714,14 +646,13 @@ class MirrorStreamService {
     }
 
     final stopwatch = Stopwatch()..start();
-    _lastWebViewUse = DateTime.now();
     try {
       // 0. Disk index first. Each rendered hop costs 1.5–4 s, so starting from
       //    a known episode URL removes up to three of them.
       String? targetPageUrl;
       if (isSeries) {
         final pageUrl = await MirrorIndexCache.instance.contentPage(
-          's|$query',
+          '$_base|s|$query',
         );
         if (pageUrl != null) {
           final indexed = await MirrorIndexCache.instance.episodes(
@@ -742,9 +673,10 @@ class MirrorStreamService {
       }
 
       if (targetPageUrl == null) {
-        // 1. Search results.
+        // 1. Search results. The renderer follows the gateway chain itself, so
+        //    the rendered document is already the real result page.
         final searchHtml = await bridge.grabHtml(
-          '$_base/?s=${Uri.encodeQueryComponent(query)}',
+          _searchUrl(query),
           referer: '$_base/',
         );
         if (searchHtml == null) {
@@ -752,7 +684,20 @@ class MirrorStreamService {
           return null;
         }
         final results = _parseSearchResults(searchHtml);
-        if (results.isNotEmpty) _searchCache.put(query, results);
+        if (results.isEmpty) {
+          // Landed on the gateway (no cards there): let the HTTP client follow
+          // the chain, which also adopts the content host for the next hop.
+
+          final retried = await _fetchHtml(_searchUrl(query), referer: '$_base/');
+          if (retried != null) {
+            results.addAll(_parseSearchResults(retried));
+            if (results.isNotEmpty) _searchCache.put(query, results);
+          }
+        }
+        if (results.isEmpty) {
+          AppLogger.info('Mirror', 'WebView search found no match for "$query"');
+          return null;
+        }
         final pageUrl = _bestMatch(
           results.where((r) => r.isSeries == isSeries).toList(),
           query,
@@ -762,7 +707,7 @@ class MirrorStreamService {
           return null;
         }
         await MirrorIndexCache.instance.putContentPage(
-          '${isSeries ? 's' : 'm'}|$query',
+          '$_base|${isSeries ? 's' : 'm'}|$query',
           pageUrl,
         );
 
@@ -775,7 +720,7 @@ class MirrorStreamService {
             return null;
           }
           final seasons = _parseSeasonLinks(seriesHtml);
-          var episodes = seasons.length > 1
+          var episodes = seasons.isNotEmpty
               ? const <MirrorEpisodeLink>[]
               : _parseEpisodeLinks(seriesHtml);
           if (episodes.isEmpty) {
@@ -831,7 +776,7 @@ class MirrorStreamService {
           'WebView resolved ${qualities.length} qualities for "$query" '
           '(${stopwatch.elapsedMilliseconds}ms)',
         );
-        return qualities;
+        return (qualities: qualities, playerPage: token);
       }
       return null;
     } catch (error, stack) {
@@ -840,52 +785,72 @@ class MirrorStreamService {
     }
   }
 
-  /// Resolves the current `webNNNx` content host from the stable entry domain
-  /// (which redirects to it). Cheap, cached per session, and safe to call again
-  /// with [force] when a host starts answering with a bot check.
-  Future<bool> _discoverBase({bool force = false}) async {
-    if (_discoveryDone && !force) return true;
-    // Superseded only after a real success below: a first failed attempt (slow
-    // seed, offline at launch) must not disable discovery for the whole session.
+  /// The admin page's link, if one is published. Never throws.
+  Future<String?> _loadRemoteBase() async {
     try {
-      final response = await _net.get(
-        '$_seedUrl/',
-        isFullUrl: true,
-        headers: const {
-          'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-        },
-      );
-      if (!response.isSuccess) {
-        AppLogger.warning(
-          'Mirror',
-          'Host discovery: HTTP ${response.statusCode} from $_seedUrl',
-        );
-        return false;
-      }
-      final uri = Uri.tryParse(response.url);
-      if (uri == null || uri.host.isEmpty) return false;
-      final origin = '${uri.scheme}://${uri.host}';
-      if (origin != _base) {
-        AppLogger.info('Mirror', 'Host rotated: $_base → $origin');
-        _base = origin;
-      }
-      _discoveryDone = true;
-      return true;
-    } catch (error) {
-      AppLogger.warning('Mirror', 'Host discovery failed: $error');
-      return false;
+      if (!await CloudAccount.instance.init().timeout(const Duration(seconds: 4))) return null;
+      final snap = await FirebaseFirestore.instance
+          .collection('app')
+          .doc('update')
+          .get()
+          .timeout(const Duration(seconds: 4));
+      final raw = snap.data()?['mirrorUrl']?.toString().trim() ?? '';
+      if (raw.isEmpty) return null;
+      final uri = Uri.tryParse(raw);
+      if (uri == null || uri.host.isEmpty || uri.scheme != 'https' || uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment) return null;
+      final path = uri.path == '/' ? '' : uri.path.replaceFirst(RegExp(r'/+$'), '');
+      return '${uri.origin}$path';
+    } catch (e) {
+      AppLogger.debug('Mirror', 'Admin link unavailable: $e');
+      return null;
     }
+  }
+
+  /// NetworkClient follows HTTP redirects and reapplies the document headers.
+  Future<bool> _resolveSeed({String? firstSeed}) async {
+    await _loadSessionOverrides();
+    final next = await resolveFaselDestination(
+      [if (firstSeed != null) firstSeed, _primarySeed, _secondarySeed],
+      (seed) async {
+      try {
+        final response = await _net.get(
+          seed,
+          isFullUrl: true,
+          headers: _documentHeaders(
+            accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+            includeCookie: false,
+          ),
+        ).timeout(const Duration(seconds: 15));
+        return (status: response.statusCode, uri: Uri.tryParse(response.url));
+      } catch (error) {
+        AppLogger.debug('Mirror', 'Discovery from $seed failed: $error');
+        return (status: 0, uri: null);
+      }
+    });
+    if (next == null) return false;
+    if (next != _base) {
+      _searchCache.clear();
+      _playerTokenCache.clear();
+      _base = next;
+    }
+    _discoveryDone = true;
+    return true;
+  }
+
+  String _searchUrl(String query) {
+    final encoded = Uri.encodeQueryComponent(query);
+    return '$_base/?s=$encoded';
   }
 
   /// `/?s=<query>` → best matching page URL for the requested content type.
   ///
   /// The result is stored on disk: the search hop (~1 s) only answers "where is
-  /// this title", and that answer is stable for hours.
+  /// this title", and that answer is stable for [MirrorIndexCache.ttl].
   Future<String?> _findContentPage(
     String query, {
     required bool isSeries,
   }) async {
-    final indexKey = '${isSeries ? 's' : 'm'}|$query';
+    final indexKey = '$_base|${isSeries ? 's' : 'm'}|$query';
     final cachedPage = await MirrorIndexCache.instance.contentPage(indexKey);
     if (cachedPage != null) return cachedPage;
 
@@ -925,13 +890,16 @@ class MirrorStreamService {
     final cached = _searchCache.get(query);
     if (cached != null) return cached;
 
-    final url = '$_base/?s=${Uri.encodeQueryComponent(query)}';
-    final html = await _fetchHtml(url, referer: '$_base/');
+    await _loadSessionOverrides();
+    final html = await _fetchHtml(_searchUrl(query), referer: '$_base/');
     if (html == null) return const [];
 
     final results = _parseSearchResults(html);
-    _searchCache.put(query, results);
-    AppLogger.info('Mirror', 'Search "$query" → ${results.length} results');
+    if (results.isNotEmpty) _searchCache.put(query, results);
+    AppLogger.info(
+      'Mirror',
+      'Search "$query" → ${results.length} results',
+    );
     return results;
   }
 
@@ -993,7 +961,7 @@ class MirrorStreamService {
     // The overview page lists the active season's episodes inline; when the
     // show has several seasons, the requested one needs its own page.
     final seasons = _parseSeasonLinks(seriesHtml);
-    var episodes = seasons.length > 1
+    var episodes = seasons.isNotEmpty
         ? const <MirrorEpisodeLink>[]
         : _parseEpisodeLinks(seriesHtml);
 
@@ -1025,7 +993,7 @@ class MirrorStreamService {
     for (final episode in episodes) {
       if (episode.number == episodeNumber) return episode.url;
     }
-    if (episodeNumber >= 1 && episodeNumber <= episodes.length) {
+    if (episodes.every((e) => e.number == null) && episodeNumber >= 1 && episodeNumber <= episodes.length) {
       return episodes[episodeNumber - 1].url;
     }
     return null;
@@ -1040,7 +1008,7 @@ class MirrorStreamService {
     if (html == null) return const [];
 
     final tokens = _extractPlayerTokens(html);
-    _playerTokenCache.put(pageUrl, tokens);
+    if (tokens.isNotEmpty) _playerTokenCache.put(pageUrl, tokens);
     AppLogger.debug('Mirror', 'Page ${Uri.parse(pageUrl).path} → ${tokens.length} watch servers');
     return tokens;
   }
@@ -1061,6 +1029,44 @@ class MirrorStreamService {
     return tokens;
   }
 
+  /// Browser identity of the content host, as its own edge sees it.
+  ///
+  /// The site is served by the Brave/Chrome 158 shape (`sec-ch-ua` is Brave, not
+  /// Chrome) and the `cf_clearance` cookie is bound to it. Client hints are not
+  /// emitted by Dart's `HttpClient` at all, so without them a documented browser
+  /// arrives with an empty hint set — the same half-identity failure the player
+  /// had. `:authority` / `:method` / `:path` / `:scheme` are HTTP/2 pseudo
+  /// headers the client derives from the URL and must not be set by hand.
+  static const Map<String, String> _contentHeaders = {
+    'accept-language': 'ar;q=0.8',
+    'cache-control': 'no-cache',
+    'pragma': 'no-cache',
+    'priority': 'u=0, i',
+    'sec-ch-ua': '"Chromium";v="158", "Not.A/Brand";v="24", "Brave";v="158"',
+    'sec-ch-ua-arch': '"x86"',
+    'sec-ch-ua-bitness': '"64"',
+    'sec-ch-ua-full-version-list':
+        '"Chromium";v="158.0.0.0", "Not.A/Brand";v="24.0.0.0", '
+        '"Brave";v="158.0.0.0"',
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-model': '""',
+    'sec-ch-ua-platform': '"Windows"',
+    'sec-ch-ua-platform-version': '"19.0.0"',
+    'sec-gpc': '1',
+  };
+
+  /// The headers above plus the session, for a document navigation.
+  Map<String, String> _documentHeaders({required String accept, bool includeCookie = true}) => {
+    'accept': accept,
+    ..._contentHeaders,
+    'sec-fetch-dest': 'document',
+    'sec-fetch-mode': 'navigate',
+    'sec-fetch-site': _isGatewayHost(_base) ? 'cross-site' : 'same-origin',
+    'upgrade-insecure-requests': '1',
+    if (includeCookie && _cookie.isNotEmpty) 'Cookie': _cookie,
+    if (_userAgent.isNotEmpty) 'User-Agent': _userAgent,
+  };
+
   Future<String?> _get({required String playerUrl, required String referer}) {
     return _fetchHtml(playerUrl, referer: referer);
   }
@@ -1071,12 +1077,9 @@ class MirrorStreamService {
       url,
       isFullUrl: true,
       referer: referer,
-      headers: {
-        'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'ar,en-US;q=0.9,en;q=0.8',
-        if (_cookie.isNotEmpty) 'Cookie': _cookie,
-        if (_userAgent.isNotEmpty) 'User-Agent': _userAgent,
-      },
+      headers: _documentHeaders(
+        accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      ),
     );
     if (!response.isSuccess) {
       if (_looksLikeChallenge(response.statusCode, response.data)) {
@@ -1097,17 +1100,6 @@ class MirrorStreamService {
       return null;
     }
 
-    // If the family rotated hosts mid-flight, keep using the new one.
-    final finalUri = Uri.tryParse(response.url);
-    final finalHost = finalUri?.host ?? '';
-    const familySuffixes = ['faselhdx.one', 'faselhd.cc', 'fasel-hd.co'];
-    if (finalHost.isNotEmpty &&
-        familySuffixes.any(finalHost.endsWith) &&
-        finalHost != (Uri.tryParse(_base)?.host ?? '')) {
-      final origin = '${finalUri!.scheme}://$finalHost';
-      AppLogger.info('Mirror', 'Adopting redirect host: $_base → $origin');
-      _base = origin;
-    }
     return response.data;
   }
 
@@ -1121,8 +1113,8 @@ class MirrorStreamService {
   String get _cookie => _cookieOverride ?? _sessionCookie;
   String get _userAgent => _userAgentOverride ?? _sessionUserAgent;
 
-  Future<void> _loadSessionOverrides() async {
-    if (_overridesLoaded) return;
+  Future<void> _loadSessionOverrides({bool force = false}) async {
+    if (_overridesLoaded && !force) return;
     _overridesLoaded = true;
 
     // 1. Runtime environment (desktop): lets a session be pasted into the
@@ -1155,8 +1147,19 @@ class MirrorStreamService {
   }
 
   /// Cloudflare's managed challenge page: unsolvable without a JS engine.
+  ///
+  /// `403` is the ordinary refusal. A `409` is the same class: the gateway
+  /// answers it for any request carrying a query while only its bare root is
+  /// redirecting (measured), so it must cool the host down and hand over to the
+  /// renderer exactly like a challenge — not be swallowed as a network error.
   static bool _looksLikeChallenge(int status, String body) {
-    if (status != 403 && status != 503) return false;
+    if (status != 403 && status != 409 && status != 503) return false;
+    if (status == 409) {
+      return body.isEmpty ||
+          body.contains('Just a moment') ||
+          body.contains('challenge-platform') ||
+          body.contains('cf_chl');
+    }
     return body.contains('Just a moment') ||
         body.contains('cf_chl') ||
         body.contains('challenge-platform');
@@ -1200,9 +1203,8 @@ class MirrorStreamService {
       final url = _absoluteUrl(match.group(1)!);
       if (!seen.add(url)) continue;
       final label = _cleanText(match.group(2) ?? '');
-      final number = _arabicNumber(
-        RegExp(r'الحلقة\s+([^\s\-–]+)').firstMatch(label)?.group(1),
-      );
+      final number = parseEpisodeMarkers(label).episode ??
+          _arabicNumber(label) ?? _markersFromUrl(url).episode;
       episodes.add(
         MirrorEpisodeLink(url: url, label: label, number: number),
       );
@@ -1222,14 +1224,17 @@ class MirrorStreamService {
       final rawUrl = urlRegex.firstMatch(segment)?.group(1);
       if (rawUrl == null) continue;
       final label = _cleanText(titleRegex.firstMatch(segment)?.group(1) ?? '');
+      // The label is `موسم 6`; the old pattern read `موسم` itself and got the
+      // ordinal word (`السادس`) instead of the number, so every non-first season
+      // was addressed by list position only.
+      final afterSeason = RegExp(r'موسم\s+(\S+)').firstMatch(label)?.group(1);
       seasons.add(
         MirrorSeasonLink(
           url: _absoluteUrl(rawUrl),
           label: label,
-          number: _arabicNumber(
-            RegExp(r'(\d+)').firstMatch(label)?.group(1) ??
-                RegExp(r'موسم\s+(\S+)').firstMatch(label)?.group(1),
-          ),
+          number: _arabicNumber(afterSeason) ??
+              int.tryParse(RegExp(r'(\d+)').firstMatch(label)?.group(1) ?? '') ??
+              _arabicNumber(RegExp(r'(\S+)$').firstMatch(label)?.group(1)),
         ),
       );
     }
@@ -1241,7 +1246,7 @@ class MirrorStreamService {
     for (final season in seasons) {
       if (season.number == number) return season;
     }
-    if (number >= 1 && number <= seasons.length) return seasons[number - 1];
+    if (seasons.every((s) => s.number == null) && number >= 1 && number <= seasons.length) return seasons[number - 1];
     return null;
   }
 
@@ -1284,9 +1289,17 @@ class MirrorStreamService {
 
     int? episodeNumber = episodeRaw;
     if (isSeries && episodeNumber == null && data.episodes.isNotEmpty) {
-      final index = data.episodes.indexWhere(
-        (e) => e.watchUrl.isNotEmpty && data.title.contains(e.title),
-      );
+      // The watch URL the player was opened with identifies the item exactly;
+      // the page it came from is the next best handle.
+      final selfUrl = watchUrlHint ?? data.titlePageUrl;
+      final selfId = HtmlParser.extractIdFromUrl(selfUrl ?? '');
+      final index = data.episodes.indexWhere((e) {
+        if (e.watchUrl.isEmpty) return false;
+        if (selfId != null && selfId.isNotEmpty) {
+          return HtmlParser.extractIdFromUrl(e.watchUrl) == selfId;
+        }
+        return data.title.contains(e.title);
+      });
       if (index >= 0) episodeNumber = index + 1;
     }
 
@@ -1334,25 +1347,6 @@ class MirrorStreamService {
   // ── Helpers ─────────────────────────────────────────────────────────────────
 
   String _searchQuery(String title) => searchTitleFrom(title);
-
-  /// Rewrites the CDN master-playlist host to its premium edge.
-  ///
-  /// Measured against a live signed URL: `master.c.scdns.io` answered `200` in
-  /// ~0.9 s average and `master-premium.c.scdns.io` answered `200` with the same
-  /// three variants (2 672 748 / 1 341 596 / 287 375 bps) in ~0.7 s. The
-  /// signature does not cover the host, so the same URL works on both.
-  ///
-  /// Scope, stated plainly: only the master playlist (~1 KB) moves. The video
-  /// segments are served from a separate `r467--<id>.c.scdns.io` host that has
-  /// no premium variant (`…-premium…` does not resolve), so this does not change
-  /// how fast the media itself downloads.
-  static String withPremiumHost(String url) {
-    if (url.isEmpty) return url;
-    const plain = '//master.c.scdns.io';
-    const premium = '//master-premium.c.scdns.io';
-    if (url.contains(premium) || !url.contains(plain)) return url;
-    return url.replaceFirst(plain, premium);
-  }
 
   String? _preferredStreamUrl(Map<String, String> qualities) {
     for (final entry in qualities.entries) {

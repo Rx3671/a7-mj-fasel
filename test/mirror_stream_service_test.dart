@@ -3,6 +3,12 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('MirrorStreamService - parsing', () {
+    test('season six is selected by its label on a reversed list', () {
+      expect(MirrorStreamService.seasonNumberForLabel('الموسم السادس', 0), 6);
+      expect(MirrorStreamService.seasonNumberForLabel('موسم ٦', 0), 6);
+      expect(MirrorStreamService.parseEpisodeMarkers('الحلقة ٣').episode, 3);
+    });
+
     test('extracts season/episode markers from Arabic titles', () {
       final a = MirrorStreamService.parseEpisodeMarkers(
         'مسلسل Melania: The Series الموسم الاول – الحلقة 3',

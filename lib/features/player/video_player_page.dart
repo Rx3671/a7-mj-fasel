@@ -256,6 +256,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// variant that did not). One bounded retry on the master URL fixes that.
   bool _masterFallbackTried = false;
 
+  /// Header session for the link, obtained once per page from the service that
+  /// minted it. `video_player` copies it into every request AVFoundation makes,
+  /// so the playlist and each segment are fetched as the client that owns the
+  /// signature and the clearance cookie.
+
+  /// Guards the one-shot signature re-mint. A signature is bound to an IP and
+  /// expires six hours after minting, so a `403` usually means "stale link",
+  /// not "gone": re-minting once is the recovery, and a second failure is real.
+  bool _signatureRenewed = false;
+
   /// Guards the one-shot "ended" reaction so a completed stream only fires once.
   bool _completedHandled = false;
 
@@ -265,10 +275,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   bool _resumeApplied = false;
 
-  /// Identity of the item playing, used to keep or drop cached quality links.
-  String get _qualityKey =>
-      '${widget.title ?? ''}|${widget.season ?? 0}|${widget.episode ?? 0}|'
-      '${widget.watchUrl.hashCode}';
 
   // VIDEO LOADING
   // ==============================================================
@@ -283,9 +289,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     );
     final currentLoadId = ++_loadId;
 
-    // A different item is starting: drop the previous quality URLs so a stale
-    // season/episode set can never be reused for this one.
-    QualityLinkCache.instance.retain(_qualityKey);
 
     // Cancel timers from previous load
     _hideControlsTimer?.cancel();
@@ -324,6 +327,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _smartDownloadTriggered = false;
     _currentResolvedStreamUrl = null;
     _masterFallbackTried = false;
+    _signatureRenewed = false;
 
     try {
       setState(() {
@@ -341,8 +345,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         return;
       }
 
-      bool fastUrlReceived = false;
-
       widget.service
           .fetchWatchStartupData(
             widget.watchUrl,
@@ -351,60 +353,24 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
             episodeHint: widget.episode,
             subtitleHint: widget.subtitle,
             isSeriesHint: _seriesHint(),
-            onStreamReady: (fastStreamUrl) {
-              if (currentLoadId != _loadId || !mounted) return;
-              if (fastStreamUrl.isNotEmpty && !fastUrlReceived) {
-                fastUrlReceived = true;
-                VideoLogger.log(
-                  PlayerOp.network,
-                  'Stream resolved in ${_loadStopwatch.elapsedMilliseconds}ms: $fastStreamUrl',
-                );
-                _initializePlayer(fastStreamUrl, currentLoadId);
-              }
-            },
           )
           .then((data) {
             if (currentLoadId != _loadId || !mounted) return;
 
             if (data == null) {
-              if (!fastUrlReceived) {
-                setState(() {
-                  _isLoading = false;
-                  _hasError = true;
-                  _errorMessage =
-                      'الخادم أرجع صفحة غير صالحة أو فشل تحميل البيانات';
-                });
-              }
+              setState(() {
+                _isLoading = false;
+                _hasError = true;
+                _errorMessage =
+                    'الخادم أرجع صفحة غير صالحة أو فشل تحميل البيانات';
+              });
               return;
             }
 
             setState(() {
               _watchData = data;
             });
-            _cacheQualityLinks(data);
-            _prefetchNextEpisode(data);
             _refreshWatchlistState();
-
-            // If the player is already initialized from fastUrl and we just received resumePercentage, jump now.
-            if (fastUrlReceived &&
-                data.resumePercentage != null) {
-              final double p = data.resumePercentage!;
-              final controller = _controller;
-              if (p > 0.02 &&
-                  p < 0.95 &&
-                  _seekPosition == 0.0 &&
-                  controller != null) {
-                final duration = controller.value.duration;
-                if (duration > Duration.zero) {
-                  _seekPosition = p;
-                  controller.seekTo(
-                    Duration(
-                      milliseconds: (p * duration.inMilliseconds).toInt(),
-                    ),
-                  );
-                }
-              }
-            }
 
             // Save watch history (fire-and-forget)
             if (data.watchHistoryAction != null &&
@@ -423,40 +389,37 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                   });
             }
 
-            if (!fastUrlReceived) {
-              String? fallbackStream = data.streamUrl;
-              if ((fallbackStream == null || fallbackStream.isEmpty) &&
-                  data.qualities != null &&
-                  data.qualities!.isNotEmpty) {
-                fallbackStream =
-                    data.qualities!['تلقائي'] ??
-                    data.qualities!['1080p'] ??
-                    data.qualities!.values.first;
-                debugPrint(
-                  'Fallback stream chosen from qualities: $fallbackStream',
-                );
-              }
+            String? fallbackStream = data.streamUrl;
+            if ((fallbackStream == null || fallbackStream.isEmpty) &&
+                data.qualities != null &&
+                data.qualities!.isNotEmpty) {
+              fallbackStream =
+                  data.qualities!['تلقائي'] ??
+                  data.qualities!['1080p'] ??
+                  data.qualities!.values.first;
+              debugPrint(
+                'Fallback stream chosen from qualities: $fallbackStream',
+              );
+            }
 
-              if (fallbackStream != null && fallbackStream.isNotEmpty) {
-                fastUrlReceived = true;
-                VideoLogger.log(
-                  PlayerOp.network,
-                  'Fallback stream chosen: $fallbackStream',
-                );
-                _initializePlayer(fallbackStream, currentLoadId);
-              } else if (!_scheduleAutoRetry(currentLoadId)) {
-                setState(() {
-                  _isLoading = false;
-                  _hasError = true;
-                  _errorMessage = 'لم يتم العثور على روابط للبث';
-                });
-              }
+            if (fallbackStream != null && fallbackStream.isNotEmpty) {
+              VideoLogger.log(
+                PlayerOp.network,
+                'Fallback stream chosen: $fallbackStream',
+              );
+              _initializePlayer(fallbackStream, currentLoadId);
+            } else if (!_scheduleAutoRetry(currentLoadId)) {
+              setState(() {
+                _isLoading = false;
+                _hasError = true;
+                _errorMessage = 'لم يتم العثور على روابط للبث';
+              });
             }
           })
           .catchError((e) {
             VideoLogger.error('Video load fetchWatchPageData failed', e);
             if (currentLoadId != _loadId || !mounted) return;
-            if (!fastUrlReceived && !_scheduleAutoRetry(currentLoadId)) {
+            if (!_scheduleAutoRetry(currentLoadId)) {
               setState(() {
                 _isLoading = false;
                 _hasError = true;
@@ -512,8 +475,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           setState(() {
             _watchData = data;
           });
-          _cacheQualityLinks(data);
-          _prefetchNextEpisode(data);
           _refreshWatchlistState();
           return data;
         })
@@ -557,7 +518,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   /// Builds the right controller for a resolved URL: local downloads use
   /// [VideoPlayerController.file], everything else uses a network controller.
-  VideoPlayerController _createController(String resolvedUrl) {
+  VideoPlayerController _createController(
+    String resolvedUrl,
+    Map<String, String> headers,
+  ) {
     if (resolvedUrl.startsWith('file://')) {
       return VideoPlayerController.file(
         File(Uri.parse(resolvedUrl).toFilePath()),
@@ -566,7 +530,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     return VideoPlayerController.networkUrl(
       Uri.parse(resolvedUrl),
       formatHint: resolvedUrl.contains('m3u8') ? VideoFormat.hls : null,
+      httpHeaders: headers,
     );
+  }
+
+  /// Bind each native asset to the page that supplied its current playlist.
+  Future<Map<String, String>> _headersForPlayback() {
+    final page = Uri.parse(BaseService.baseUrl).resolve(_watchData?.streamReferer ?? widget.watchUrl);
+    return widget.service.streamRequestHeaders(page);
   }
 
   /// Single listener for the current controller. Mirrors engine state into the
@@ -612,6 +583,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _lastPlayerError = message;
     VideoLogger.error('Player error: $message');
     if (!mounted) return;
+    // A refused signature is fixed by a new one, which only the service can
+    // mint; retrying the same URL (master fallback or reload) cannot help.
+    if (!_isChangingQuality && _renewSignature(message)) {
+      _errorHandled = true;
+      return;
+    }
     // Ignore transient mid-play errors once frames are already advancing.
     if ((_controller?.value.position ?? Duration.zero) > Duration.zero) return;
     // A quality switch deliberately opens a new stream; its failure is handled
@@ -664,6 +641,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _lastPlayerError = error.toString();
     VideoLogger.error('Player open failed', error);
 
+    // A refused signature: re-mint once rather than retrying the same URL.
+    if (_renewSignature(_lastPlayerError)) return;
+
     // One bounded retry on the master/auto playlist before reporting.
     if (!_masterFallbackTried) {
       final master = _watchData?.streamUrl ?? _watchData?.qualities?['تلقائي'];
@@ -690,6 +670,63 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       _hasError = true;
       _errorMessage = 'تعذّر تشغيل الفيديو على هذا الجهاز';
     });
+  }
+
+  /// True when [message] is the CDN refusing the link, not a codec or device
+  /// problem.
+  ///
+  /// iOS reports it as `CoreMediaErrorDomain -12660` (`HTTP 403: Forbidden`) and
+  /// Android as `HttpDataSource$InvalidResponseCodeException … 403`. A signed
+  /// link is bound to the client IP and dies six hours after minting, so this is
+  /// the one failure that a new signature fixes and a plain retry cannot.
+  static bool _isAuthorizationFailure(String? message) {
+    if (message == null || message.isEmpty) return false;
+    return message.contains('12660') ||
+        message.contains('403') ||
+        message.toLowerCase().contains('forbidden');
+  }
+
+  /// Re-mints the link and reopens it. Returns false when it does not apply, so
+  /// the caller keeps its normal retry chain (one re-mint per open).
+  bool _renewSignature(String? message) {
+    if (!_isAuthorizationFailure(message)) return false;
+    if (_signatureRenewed) {
+      _stallTimer?.cancel();
+      setState(() {
+        _isLoading = false;
+        _hasError = true;
+        _errorMessage = 'رفض خادم البث الوصول بعد تحديث الرابط.\n$message';
+      });
+      return true;
+    }
+    _signatureRenewed = true;
+    VideoLogger.log(PlayerOp.network, 'Authorization refused, re-minting stream');
+    final loadId = _loadId;
+    unawaited(() async {
+      final data = await widget.service.fetchWatchStartupData(
+        widget.watchUrl,
+        seriesTitleHint: widget.title,
+        seasonHint: widget.season,
+        episodeHint: widget.episode,
+        subtitleHint: widget.subtitle,
+        isSeriesHint: _seriesHint(),
+      );
+      if (!mounted || loadId != _loadId) return;
+      final url = data?.qualities?[_currentQualityLabel] ?? data?.streamUrl;
+      if (data != null) _watchData = data;
+      if (url == null || url.isEmpty) {
+        // Report with the real reason now that the retry budget is spent.
+        setState(() {
+          _isLoading = false;
+          _hasError = true;
+          _errorMessage = message ?? 'تعذّر تشغيل الفيديو';
+        });
+        return;
+      }
+      _errorHandled = false;
+      await _initializePlayer(url, _loadId);
+    }());
+    return true;
   }
 
   /// Fails a load that produced no frames.
@@ -726,28 +763,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     });
   }
   Future<void> _initializePlayer(String streamUrl, int loadIdRef) async {
-    // ── Fast-start optimization ──────────────────────────────────────────────
-    // If the URL is a master.m3u8 (ABR playlist) AND we already have specific
-    // quality URLs from the HTML scraper, use the specific quality URL directly.
-    // This skips AVPlayer's ABR probing: no downloading 5 quality playlists +
-    // 10 test segments before playback starts.
-    String resolvedUrl = streamUrl;
-    if (streamUrl.contains('master') &&
-        _watchData?.qualities != null &&
-        _watchData!.qualities!.isNotEmpty) {
-      final specificUrl =
-          _watchData!.qualities!['تلقائي'] ??
-          _watchData!.qualities!['1080p'] ??
-          _watchData!.qualities!['HD 1080'] ??
-          _watchData!.qualities!.values.first;
-      if (specificUrl.isNotEmpty && !specificUrl.contains('master')) {
-        resolvedUrl = specificUrl;
-        VideoLogger.log(
-          PlayerOp.network,
-          'ABR bypass: using specific quality URL → ${specificUrl.split('/').last}',
-        );
-      }
-    }
+    final resolvedUrl = streamUrl;
 
     // Remember the URL actually being opened, so the master/auto fallback can
     // tell a bypassed specific-quality URL apart from the master itself.
@@ -767,7 +783,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       // Release the previous controller (if any) before creating the new one.
       _disposeController();
 
-      final controller = _createController(resolvedUrl);
+      // The header session must exist before the asset is created: the native
+      // player takes its headers at construction time.
+      final headers = await _headersForPlayback();
+      if (loadIdRef != _loadId || currentInitId != _playerInitId || !mounted) return;
+
+      final controller = _createController(resolvedUrl, headers);
       _controller = controller;
       controller.addListener(_onControllerChanged);
 
@@ -834,48 +855,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   // ==============================================================
   // LOCAL CONTINUE WATCHING
   // ==============================================================
-
-  // ==============================================================
-  // QUALITY LINK CACHE
-  // ==============================================================
-
-  /// Warms the next episode while the current one plays, so "next" is instant.
-  ///
-  /// Runs only after the current stream is live and only when the next episode
-  /// is actually known; failures are ignored because this is an optimisation.
-  Future<void> _prefetchNextEpisode(WatchPageData data) async {
-    final nextUrl = data.nextEpisodeUrl;
-    if (nextUrl == null || nextUrl.isEmpty) return;
-
-    final season = _resumeSeasonNumber();
-    final nextEpisode = (_resumeEpisodeNumber() ?? 1) + 1;
-
-    // Give the current playback a moment before spending bandwidth on the next.
-    await Future<void>.delayed(const Duration(seconds: 6));
-    if (!mounted) return;
-
-    widget.service.prefetchStreamOnly(
-      nextUrl,
-      seriesTitleHint: widget.title ?? data.title,
-      isSeriesHint: true,
-      seasonHint: season,
-      episodeHint: nextEpisode,
-    );
-  }
-
-  /// Keeps this item's quality URLs so a later switch is instant.
-  ///
-  /// Only real quality buttons are stored; a single fallback URL means the
-  /// mirror had no qualities this time, so the cache is dropped instead of
-  /// pinning a stale one.
-  void _cacheQualityLinks(WatchPageData data) {
-    final qualities = data.qualities;
-    if (qualities == null || qualities.isEmpty) {
-      QualityLinkCache.instance.retain(_qualityKey);
-      return;
-    }
-    QualityLinkCache.instance.store(_qualityKey, qualities);
-  }
 
   /// Seeks back to the stored position once, on the first frame.
   ///
@@ -1337,8 +1316,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (_watchData?.nextEpisodeUrl != null) {
       setState(() => _isTransitioningToNext = true);
 
-      // Prefetch next episode stream before navigation.
-      widget.service.prefetchStreamOnly(_watchData!.nextEpisodeUrl!);
 
       // Resolve actual next episode title/number from current data
       String nextSubtitle = 'الحلقة التالية';

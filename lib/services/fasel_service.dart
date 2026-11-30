@@ -3,7 +3,6 @@ import 'package:dio/dio.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/core/models/watch_data.dart';
 import 'package:fasel_plus/core/utils/html_parser.dart';
-import 'package:fasel_plus/core/utils/bounded_cache.dart';
 import 'package:fasel_plus/core/utils/app_logger.dart';
 // import 'package:flutter_inappwebview/flutter_inappwebview.dart'; // Removed due to Windows build issues
 
@@ -37,45 +36,6 @@ class FaselService extends BaseService {
   /// Stream source: the FaselHD mirror serves the actual HLS qualities while
   /// faselplus.ac keeps providing metadata (posters, titles, history).
   final MirrorStreamService _mirror = MirrorStreamService();
-
-  // Stream URL cache: watchUrl â†’ (WatchPageData, timestamp)
-  final BoundedCache<String, (WatchPageData, DateTime)> _watchPageCache =
-      BoundedCache(maxSize: 30);
-  static const _cacheTtl = Duration(minutes: 5);
-
-  // Fast resolved stream URL cache: watchUrl → (streamUrl, resolvedAt).
-  // Used for ultra-fast short-circuit when only the stream URL is needed.
-  // The mirror signs its m3u8 links, so entries expire with the same window
-  // as the watch-page cache instead of living forever and failing to open.
-  final BoundedCache<String, (String, DateTime)> _resolvedStreamUrls =
-      BoundedCache(maxSize: 50);
-  final BoundedCache<String, (String, DateTime)>
-  _resolvedStreamUrlsByPlaybackId = BoundedCache(maxSize: 80);
-
-  /// Fresh (non-expired) stream URL for [key], or null. Stale entries are
-  /// evicted on read so an expired signature can never reach a player.
-  String? _freshStreamUrl(
-    BoundedCache<String, (String, DateTime)> cache,
-    String key,
-  ) {
-    final entry = cache.get(key);
-    if (entry == null) return null;
-    if (DateTime.now().difference(entry.$2) >= _cacheTtl) {
-      cache.remove(key);
-      return null;
-    }
-    return entry.$1;
-  }
-
-  /// Stores a freshly resolved stream URL with its resolution time.
-  void _storeStreamUrl(
-    BoundedCache<String, (String, DateTime)> cache,
-    String key,
-    String url,
-  ) {
-    if (url.isEmpty) return;
-    cache.put(key, (url, DateTime.now()));
-  }
 
   // Request deduplication: prevent simultaneous fetches for same URL
   final Map<String, Completer<WatchPageData?>> _inFlightRequests = {};
@@ -373,55 +333,6 @@ class FaselService extends BaseService {
     final cacheKey = _cacheKeyForWatchUrl(absUrl);
     final uri = Uri.tryParse(absUrl);
     final playbackIdFromUrl = uri?.queryParameters['playback'];
-    String? prewarmedStreamUrl;
-
-    // 2. Full Watch Page Cache
-    final cached = _watchPageCache.get(cacheKey);
-    if (cached != null &&
-        DateTime.now().difference(cached.$2) < _cacheTtl &&
-        cached.$1.streamUrl != null) {
-      if (cached.$1.isPartial) {
-        prewarmedStreamUrl = cached.$1.streamUrl;
-        if (onStreamReady != null) onStreamReady(cached.$1.streamUrl!);
-      } else {
-        AppLogger.debug('FaselService', 'Full Cache hit for: $cacheKey');
-        AppLogger.debug(
-          'FaselService',
-          'Watch Timing: source=full_cache total=${totalWatch.elapsedMilliseconds}ms url=$cacheKey',
-        );
-        if (onStreamReady != null) onStreamReady(cached.$1.streamUrl!);
-        return cached.$1;
-      }
-    }
-
-    // 3. Stream Cache Short Circuit (fresh entries only)
-    final cachedStream = _freshStreamUrl(_resolvedStreamUrls, cacheKey);
-    if (cachedStream != null) {
-      AppLogger.debug('FaselService', 'Stream Cache hit for: $cacheKey (Short Circuiting)');
-      prewarmedStreamUrl = cachedStream;
-      AppLogger.debug(
-        'FaselService',
-        'Watch Timing: source=stream_cache total=${totalWatch.elapsedMilliseconds}ms url=$cacheKey',
-      );
-      if (onStreamReady != null) onStreamReady(prewarmedStreamUrl);
-    }
-
-    if (playbackIdFromUrl != null && playbackIdFromUrl.isNotEmpty) {
-      final cachedByPlayback = _freshStreamUrl(
-        _resolvedStreamUrlsByPlaybackId,
-        playbackIdFromUrl,
-      );
-      if (cachedByPlayback != null) {
-        prewarmedStreamUrl = prewarmedStreamUrl ?? cachedByPlayback;
-        _storeStreamUrl(_resolvedStreamUrls, cacheKey, cachedByPlayback);
-        AppLogger.debug(
-          'FaselService',
-          'Watch Timing: source=playback_id_cache total=${totalWatch.elapsedMilliseconds}ms url=$cacheKey',
-        );
-        if (onStreamReady != null) onStreamReady(prewarmedStreamUrl);
-      }
-    }
-
     // 4. Request deduplication
     if (_inFlightRequests.containsKey(cacheKey)) {
       AppLogger.debug('FaselService', 'Dedup: reusing in-flight request for: $cacheKey');
@@ -429,10 +340,7 @@ class FaselService extends BaseService {
         'FaselService',
         'Watch Timing: source=in_flight_wait total=${totalWatch.elapsedMilliseconds}ms url=$cacheKey',
       );
-      final cachedNow = _freshStreamUrl(_resolvedStreamUrls, cacheKey);
-      if (onStreamReady != null && cachedNow != null) {
-        onStreamReady(cachedNow);
-      } else if (onStreamReady != null) {
+      if (onStreamReady != null) {
         final sharedStream = _getInFlightStreamResolution(
           cacheKey,
           playbackIdFromUrl,
@@ -458,16 +366,9 @@ class FaselService extends BaseService {
           playbackIdFromUrl ?? HtmlParser.extractIdFromUrl(absUrl);
 
       bool streamResolved = false;
-      String? streamUrl = prewarmedStreamUrl;
+      String? streamUrl;
       final htmlFetchWatch = Stopwatch();
       final speculativeWatch = Stopwatch();
-
-      // --- Sequential Optimization: Fetch HTML first, Fallback to Playback API only if needed ---
-      if (prewarmedStreamUrl != null && prewarmedStreamUrl.isNotEmpty) {
-        streamResolved = true;
-        streamUrl = prewarmedStreamUrl;
-        if (onStreamReady != null) onStreamReady(prewarmedStreamUrl);
-      }
 
       htmlFetchWatch.start();
       final scrapedResult = await _fastScraper.fetch(absUrl, referer: absUrl, cookieJar: cookieJar);
@@ -530,17 +431,6 @@ class FaselService extends BaseService {
 
       if (finalResult != null) {
         final updatedResult = finalResult.copyWith(streamUrl: streamUrl);
-        _watchPageCache.put(cacheKey, (updatedResult, DateTime.now()));
-        if (streamUrl != null) {
-          _storeStreamUrl(_resolvedStreamUrls, cacheKey, streamUrl);
-          if (playbackIdFromUrl != null && playbackIdFromUrl.isNotEmpty) {
-            _storeStreamUrl(
-              _resolvedStreamUrlsByPlaybackId,
-              playbackIdFromUrl,
-              streamUrl,
-            );
-          }
-        }
         AppLogger.info(
           'FaselService',
           'Watch Timing: source=html_result total=${totalWatch.elapsedMilliseconds}ms '
@@ -631,28 +521,6 @@ class FaselService extends BaseService {
 
     final cacheKey = _cacheKeyForWatchUrl(absUrl);
 
-    // 1. Cache Check
-    final cached = _watchPageCache.get(cacheKey);
-    if (cached != null &&
-        DateTime.now().difference(cached.$2) < _cacheTtl &&
-        cached.$1.streamUrl != null) {
-      if (onStreamReady != null) onStreamReady(cached.$1.streamUrl!);
-      AppLogger.debug(
-        'FaselService',
-        'Watch Timing: source=cache total=${totalWatch.elapsedMilliseconds}ms',
-      );
-      return cached.$1;
-    }
-
-    // 1b. Stream Cache Short Circuit (fresh entries only): hand the already
-    // resolved URL to the player immediately, then keep resolving below so
-    // the quality sheet still gets fresh links. A signed URL that fails to
-    // open is handled by the player's own fallback chain.
-    final cachedStream = _freshStreamUrl(_resolvedStreamUrls, cacheKey);
-    if (cachedStream != null && onStreamReady != null) {
-      onStreamReady(cachedStream);
-    }
-
     // 2. Ultra-Fast Scrape Execution
     if (_inFlightStartupRequests.containsKey(cacheKey)) {
       return _inFlightStartupRequests[cacheKey]!.future;
@@ -730,18 +598,6 @@ class FaselService extends BaseService {
         if (result.streamUrl != null && onStreamReady != null) {
           onStreamReady(result.streamUrl!);
         }
-
-        _watchPageCache.put(cacheKey, (result, DateTime.now()));
-        if (result.streamUrl != null) {
-          _storeStreamUrl(_resolvedStreamUrls, cacheKey, result.streamUrl!);
-          if (result.playbackId != null) {
-            _storeStreamUrl(
-              _resolvedStreamUrlsByPlaybackId,
-              result.playbackId!,
-              result.streamUrl!,
-            );
-          }
-        }
       }
 
       AppLogger.debug(
@@ -798,34 +654,9 @@ class FaselService extends BaseService {
     final cacheKey = _cacheKeyForWatchUrl(absUrl);
     final playbackId = Uri.tryParse(absUrl)?.queryParameters['playback'];
 
-    final cachedByWatch = _freshStreamUrl(_resolvedStreamUrls, cacheKey);
-    if (cachedByWatch != null) {
-      return cachedByWatch;
-    }
-
-    if (playbackId != null && playbackId.isNotEmpty) {
-      final cachedByPlayback = _freshStreamUrl(
-        _resolvedStreamUrlsByPlaybackId,
-        playbackId,
-      );
-      if (cachedByPlayback != null) {
-        _storeStreamUrl(_resolvedStreamUrls, cacheKey, cachedByPlayback);
-        return cachedByPlayback;
-      }
-    }
-
     final requestKey = _streamLookupKey(cacheKey, playbackId);
     final existing = _inFlightStreamResolutions[requestKey];
-    if (existing != null) {
-      final shared = await existing;
-      if (shared != null && shared.isNotEmpty) {
-        _storeStreamUrl(_resolvedStreamUrls, cacheKey, shared);
-        if (playbackId != null && playbackId.isNotEmpty) {
-          _storeStreamUrl(_resolvedStreamUrlsByPlaybackId, playbackId, shared);
-        }
-      }
-      return shared;
-    }
+    if (existing != null) return existing;
 
     final requestId = playbackId ?? HtmlParser.extractIdFromUrl(absUrl);
     if (requestId == null || requestId.isEmpty) {
@@ -833,16 +664,6 @@ class FaselService extends BaseService {
     }
 
     final future = _trySpeculativePlaybackApi(requestId, absUrl)
-        .then((url) {
-          if (url != null && url.isNotEmpty) {
-            _storeStreamUrl(_resolvedStreamUrls, cacheKey, url);
-            if (playbackId != null && playbackId.isNotEmpty) {
-              _storeStreamUrl(_resolvedStreamUrlsByPlaybackId, playbackId, url);
-            }
-            // No player warm-up needed: video_player fetches the playlist on open.
-          }
-          return url;
-        })
         .whenComplete(() {
           _inFlightStreamResolutions.remove(requestKey);
         });
@@ -949,78 +770,15 @@ class FaselService extends BaseService {
     return null;
   }
 
-  /// Fire-and-forget prefetch for likely next watches.
-  /// Keeps background work light by warming only the direct stream/controller.
-  void prefetchWatchPageData(String watchUrl) {
-    final cacheKey = _cacheKeyForWatchUrl(watchUrl);
-    final cached = _watchPageCache.peek(cacheKey);
-    if (cached != null &&
-        DateTime.now().difference(cached.$2) < _cacheTtl &&
-        cached.$1.streamUrl != null) {
-      return;
-    }
-    prefetchStreamOnly(cacheKey);
-  }
-
-  /// Fire-and-forget lightweight prefetch.
-  /// Resolves only the direct stream URL & warms the player without fetching
-  /// full watch-page metadata.
-  /// Warms the stream for [watchUrl] in the background.
+  /// Headers the native player must send for a stream it is opening.
   ///
-  /// The hints are what make this useful: without a title the mirror path is
-  /// skipped and the faselplus shell page yields nothing, so the old call warmed
-  /// an empty cache. Passing them lets the mirror resolve — and store — the
-  /// quality URLs before the user taps play.
-  void prefetchStreamOnly(
-    String watchUrl, {
-    String? seriesTitleHint,
-    String? subtitleHint,
-    bool? isSeriesHint,
-    int? seasonHint,
-    int? episodeHint,
-  }) {
-    final absUrl = _toAbsoluteWatchUrl(watchUrl);
-    final cacheKey = _cacheKeyForWatchUrl(absUrl);
-    if (_freshStreamUrl(_resolvedStreamUrls, cacheKey) != null) return;
+  Future<Map<String, String>> streamRequestHeaders(Uri page) =>
+      _mirror.streamRequestHeaders(page);
 
-    final playbackId = Uri.tryParse(absUrl)?.queryParameters['playback'];
-
-    if (playbackId != null && playbackId.isNotEmpty) {
-      final cached = _freshStreamUrl(_resolvedStreamUrlsByPlaybackId, playbackId);
-      if (cached != null) {
-        _storeStreamUrl(_resolvedStreamUrls, cacheKey, cached);
-        return;
-      }
-    }
-
-    fetchWatchStartupData(
-      absUrl,
-      seriesTitleHint: seriesTitleHint,
-      subtitleHint: subtitleHint,
-      isSeriesHint: isSeriesHint,
-      seasonHint: seasonHint,
-      episodeHint: episodeHint,
-    ).then((data) {
-      if (data != null && data.streamUrl != null) {
-        AppLogger.debug(
-          'FaselService',
-          'WATCH_PREFETCH: warmed $cacheKey',
-        );
-      }
-    }).catchError((_) {
-      // Ignore prefetch failures.
-    });
-  }
-
-  String? getResolvedStreamUrl(String watchUrl) {
-    return _freshStreamUrl(_resolvedStreamUrls, _cacheKeyForWatchUrl(watchUrl));
-  }
 
   /// Invalidate cached watch data for a specific URL.
   void invalidateWatchPageCache(String watchUrl) {
     final cacheKey = _cacheKeyForWatchUrl(watchUrl);
-    _watchPageCache.remove(cacheKey);
-    _resolvedStreamUrls.remove(cacheKey);
     _inFlightRequests.remove(cacheKey);
     // Without this, a pending startup fetch keeps its future alive and the
     // player's retry silently joins the run that already failed.
@@ -1028,7 +786,6 @@ class FaselService extends BaseService {
     final absUrl = _toAbsoluteWatchUrl(watchUrl);
     final playbackId = Uri.tryParse(absUrl)?.queryParameters['playback'];
     if (playbackId != null && playbackId.isNotEmpty) {
-      _resolvedStreamUrlsByPlaybackId.remove(playbackId);
       _inFlightStreamResolutions.remove(_streamLookupKey(cacheKey, playbackId));
     } else {
       _inFlightStreamResolutions.remove(_streamLookupKey(cacheKey, null));

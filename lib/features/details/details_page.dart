@@ -7,7 +7,6 @@ import 'package:fasel_plus/core/extensions/layout_extension.dart';
 import 'package:fasel_plus/core/navigation/route_observer.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/services.dart';
-import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
 
@@ -109,7 +108,6 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
       }
 
       if (details != null) {
-        _prefetchLikelyWatchTargets(details);
       }
     } catch (e) {
       debugPrint('Error loading details: $e');
@@ -121,33 +119,6 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
     }
   }
 
-  void _prefetchLikelyWatchTargets(ContentDetails details) {
-    // Only the most likely target is warmed, and always with the title hint:
-    // without it the mirror is skipped and the prefetch resolves nothing.
-    final isSeries = details.isSeries;
-    final title = details.title;
-
-    final target = details.watchUrl?.isNotEmpty == true
-        ? details.watchUrl
-        : (details.episodes.isNotEmpty ? details.episodes.first.watchUrl : null);
-    if (target == null || target.isEmpty) return;
-
-    final firstEp = details.episodes.isNotEmpty ? details.episodes.first : null;
-    final markers = firstEp == null
-        ? (season: null, episode: null)
-        : MirrorStreamService.parseEpisodeMarkers(
-            '${firstEp.title} ${Uri.decodeFull(firstEp.watchUrl).replaceAll(RegExp(r'[-–_]'), ' ')}',
-          );
-
-    widget.service.prefetchStreamOnly(
-      target,
-      seriesTitleHint: title,
-      subtitleHint: firstEp?.title,
-      isSeriesHint: isSeries,
-      seasonHint: markers.season ?? 1,
-      episodeHint: markers.episode ?? 1,
-    );
-  }
 
   /// Extract season/episode info from movie data for auto-navigation
   void _resolveInitialSeasonAndEpisode(ContentDetails details) {
@@ -284,10 +255,6 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
   void _openWatchLink(String url) {
     _stopTrailer();
 
-    // Prefetch direct stream before navigation for faster startup.
-    if (widget.service.getResolvedStreamUrl(url) == null) {
-      widget.service.prefetchStreamOnly(url);
-    }
 
     Navigator.push(
       context,
@@ -315,7 +282,6 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
       );
 
       if (episodes.isNotEmpty) {
-        // _openWatchLink already prefetches — no need to double-prefetch
         _openWatchLink(episodes.first.watchUrl);
       } else {
         if (mounted) {
