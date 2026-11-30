@@ -837,7 +837,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                               PlayerOp.playback,
                               'Setting speed to $speed',
                             );
-                            _controller?.setPlaybackSpeed(speed);
+                            unawaited(_applyPlaybackSpeed(speed));
                             setState(() => _playbackSpeed = speed);
                             Navigator.pop(ctx);
                           },
@@ -1622,7 +1622,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                                       isSelected: s == _playbackSpeed,
                                       icon: CupertinoIcons.speedometer,
                                       onTap: () {
-                                        _controller?.setPlaybackSpeed(s);
+                                        unawaited(_applyPlaybackSpeed(s));
                                         _playbackSpeed = s;
                                         setState(() => _playbackSpeed = s);
                                         setModalState(() {});
@@ -2258,9 +2258,11 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     });
 
     try {
-      // 1. Pause cleanly, then release the decoder for the new stream.
+      // 1. Pause the old stream. Keep it alive until the new one is live and
+      //    the tree has been marked for rebuild, so the video area never
+      //    references a disposed controller mid-switch.
       await oldController.pause();
-      _disposeController();
+      oldController.removeListener(_onControllerChanged);
 
       // 2. Open the new stream, paused when the old one was paused.
       final controller = _createController(targetUrl);
@@ -2268,10 +2270,14 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       controller.addListener(_onControllerChanged);
 
       await controller.initialize();
-      if (!mounted || qualityLoadId != _loadId) return;
+      if (!mounted || qualityLoadId != _loadId) {
+        // Superseded: a newer load owns _controller; release ours only.
+        _disposeController(oldController);
+        return;
+      }
 
       if (_playbackSpeed != 1.0) {
-        await controller.setPlaybackSpeed(_playbackSpeed);
+        await _applyPlaybackSpeed(_playbackSpeed);
       }
 
       // 3. Resume at the captured second once the new duration is known.
@@ -2288,8 +2294,25 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         _showQualityToast(newLabel, switched: true);
         VideoLogger.log(PlayerOp.playback, 'Quality changed to $newLabel');
       }
+
+      // 4. The new controller is live: release the old one now.
+      _disposeController(oldController);
     } catch (e) {
       VideoLogger.error('Quality change failed', e);
+
+      if (!mounted || qualityLoadId != _loadId) {
+        // Superseded by a newer load: release ours only, never its controller.
+        _disposeController(oldController);
+        return;
+      }
+
+      // Drop the failed attempt (whatever _controller holds now) and put the
+      // still-working old controller back while we try auto.
+      final failedTarget = _controller;
+      if (failedTarget != null && !identical(failedTarget, oldController)) {
+        _disposeController(failedTarget);
+        _controller = oldController;
+      }
 
       // A specific-quality playlist can fail while the master (auto) playlist is
       // fine — exactly what happens on iOS, where the premium edge only serves the
@@ -2302,15 +2325,18 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           auto != targetUrl &&
           qualityLoadId == _loadId) {
         try {
-          _disposeController();
           final controller = _createController(auto);
           _controller = controller;
           controller.addListener(_onControllerChanged);
 
           await controller.initialize();
-          if (!mounted || qualityLoadId != _loadId) return;
+          if (!mounted || qualityLoadId != _loadId) {
+            _disposeController(controller);
+            _disposeController(oldController);
+            return;
+          }
           if (_playbackSpeed != 1.0) {
-            await controller.setPlaybackSpeed(_playbackSpeed);
+            await _applyPlaybackSpeed(_playbackSpeed);
           }
           if (currentPos > Duration.zero &&
               controller.value.duration > Duration.zero) {
@@ -2320,16 +2346,37 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           reverted = true;
         } catch (_) {
           reverted = false;
+          // Auto also failed: drop it and restore the old controller.
+          final failedAuto = _controller;
+          if (failedAuto != null && !identical(failedAuto, oldController)) {
+            _disposeController(failedAuto);
+            _controller = oldController;
+          }
         }
       }
 
-      if (!mounted || qualityLoadId != _loadId) return;
-      setState(() => _isChangingQuality = false);
+      if (!mounted || qualityLoadId != _loadId) {
+        _disposeController(oldController);
+        return;
+      }
+
       if (reverted) {
-        _currentQualityLabel = 'تلقائي';
+        setState(() => _currentQualityLabel = 'تلقائي');
         _showQualityToast('تلقائي (auto)', switched: true);
         VideoLogger.log(PlayerOp.playback, 'Quality fallback to auto after failure');
+        // The auto controller replaced the old one: release the old now.
+        _disposeController(oldController);
       } else {
+        // Total failure: the previous quality was working, so restore it and
+        // resume instead of leaving a dead screen.
+        oldController.addListener(_onControllerChanged);
+        if (isPlaying) {
+          try {
+            await oldController.play();
+          } catch (_) {
+            // Keep the failed-quality toast; the old stream stays paused.
+          }
+        }
         _showQualityToast(newLabel, switched: false);
       }
     } finally {

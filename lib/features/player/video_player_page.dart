@@ -226,6 +226,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
       _saveAndSyncProgress(forced: true);
+      // Background time must not count against the start-up watchdog: iOS
+      // suspends the app, so a 20 s budget could expire while the user is away.
+      _stallTimer?.cancel();
+    } else if (state == AppLifecycleState.resumed &&
+        _isLoading &&
+        !_hasError &&
+        _controller != null) {
+      // A still-starting stream gets a fresh full budget after returning.
+      _startStallWatchdog(_playerInitId);
     }
   }
 
@@ -282,6 +291,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _autoplayTimer?.cancel();
     _autoplayTimer = null;
     _seekAnimTimer?.cancel();
+    _stallTimer?.cancel();
 
     // Stop previous playback (fire-and-forget on first load)
     unawaited(_controller?.pause());
@@ -514,20 +524,34 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     return future;
   }
 
-  /// Releases the current controller. Disposal is deferred to a microtask so it
+  /// Releases [controller] (defaults to the active one): detaches the state
+  /// listener immediately and defers the platform dispose to a microtask so it
   /// never runs inside the controller's own notification callback.
-  void _disposeController() {
-    final controller = _controller;
-    if (controller == null) return;
-    _controller = null;
-    controller.removeListener(_onControllerChanged);
+  void _disposeController([VideoPlayerController? controller]) {
+    final target = controller ?? _controller;
+    if (target == null) return;
+    if (identical(target, _controller)) _controller = null;
+    target.removeListener(_onControllerChanged);
     Future.microtask(() {
       try {
-        controller.dispose();
+        target.dispose();
       } catch (_) {
         // Already disposed or mid-teardown.
       }
     });
+  }
+
+  /// Applies a playback speed without ever letting a platform refusal (iOS
+  /// rejects some extreme rates) take down playback. On failure the last good
+  /// speed is kept and the UI still shows the requested one.
+  Future<void> _applyPlaybackSpeed(double speed) async {
+    final controller = _controller;
+    if (controller == null) return;
+    try {
+      await controller.setPlaybackSpeed(speed);
+    } catch (e) {
+      VideoLogger.error('setPlaybackSpeed($speed) rejected', e);
+    }
   }
 
   /// Builds the right controller for a resolved URL: local downloads use
@@ -676,8 +700,17 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _stallTimer?.cancel();
     _stallTimer = Timer(const Duration(seconds: 20), () {
       if (!mounted || initId != _playerInitId) return;
-      if ((_controller?.value.position ?? Duration.zero) > Duration.zero) return;
+      final value = _controller?.value;
+      if (value == null) return;
+      if (value.position > Duration.zero) return;
       if (_hasError) return;
+      // Actively buffering means the stream is still working (a very long or
+      // high-bitrate movie can legitimately need more than one budget). Re-arm
+      // instead of failing a healthy stream.
+      if (value.isBuffering) {
+        _startStallWatchdog(initId);
+        return;
+      }
       final detail = _lastPlayerError;
       VideoLogger.error(
         'No frame after 20s; last engine error: ${detail ?? 'none'}',
@@ -692,8 +725,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     });
   }
   Future<void> _initializePlayer(String streamUrl, int loadIdRef) async {
-    _currentResolvedStreamUrl = streamUrl;
-
     // ── Fast-start optimization ──────────────────────────────────────────────
     // If the URL is a master.m3u8 (ABR playlist) AND we already have specific
     // quality URLs from the HTML scraper, use the specific quality URL directly.
@@ -716,6 +747,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         );
       }
     }
+
+    // Remember the URL actually being opened, so the master/auto fallback can
+    // tell a bypassed specific-quality URL apart from the master itself.
+    _currentResolvedStreamUrl = resolvedUrl;
 
     VideoLogger.log(PlayerOp.init, 'Player INIT Process for: $resolvedUrl');
     final currentInitId = ++_playerInitId;
@@ -769,7 +804,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       
       // Sync speed
       if (_playbackSpeed != 1.0) {
-        await controller.setPlaybackSpeed(_playbackSpeed);
+        await _applyPlaybackSpeed(_playbackSpeed);
       }
 
       // Start playback.
@@ -879,6 +914,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       VideoLogger.log(PlayerOp.playback, 'First frame rendered');
       _applyResume();
     }
+
+    // Keep the resume point fresh while watching (internally throttled to
+    // ~15 s / 5 %), so a very long movie never loses much progress.
+    _saveAndSyncProgress();
 
     // Skip intro visibility
     if (_watchData?.hasSkipIntro == true) {
@@ -1178,7 +1217,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     final duration = controller.value.duration;
     var target = current + Duration(seconds: seconds);
     if (target < Duration.zero) target = Duration.zero;
-    if (target > duration) target = duration;
+    // With no duration yet (rare live-style playlist) the plugin clamps any
+    // positive target down to zero, which would jump to the start. Only clamp
+    // against a duration that actually exists.
+    if (duration > Duration.zero && target > duration) target = duration;
     controller.seekTo(target);
   }
 
@@ -1293,12 +1335,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   @override
   void dispose() {
-    _isDisposed = true; // Set first to prevent callbacks from firing
+    // Save the final position BEFORE setting _isDisposed: _saveAndSyncProgress
+    // bails out on that flag, so saving after it silently lost the last
+    // minutes of progress on exit.
+    _saveAndSyncProgress(forced: true);
+    _isDisposed = true; // Prevent callbacks from firing from here on
     CastService().removeListener(_onCastServiceChanged);
     if (CastService().isCasting) {
       CastService().disconnect();
     }
-    _saveAndSyncProgress(forced: true);
 
     WakelockPlus.disable();
     _localSaveTimer?.cancel();
