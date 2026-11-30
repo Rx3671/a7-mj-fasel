@@ -57,8 +57,8 @@ class WelcomePage extends StatelessWidget {
     ),
     (
       icon: CupertinoIcons.person_crop_circle,
-      title: 'بروفايل محلي',
-      body: 'اسم وصورة تختارها أنت، وحساب مستقل على هذا الجهاز.',
+      title: 'حساب ومزامنة سحابية',
+      body: 'سجّل عبر Google أو بحسابك، وتُزامَن قائمتك ومتابعتك تلقائياً.',
     ),
   ];
 
@@ -138,14 +138,14 @@ class WelcomePage extends StatelessWidget {
                           Row(
                             children: [
                               const Icon(
-                                CupertinoIcons.device_phone_portrait,
+                                CupertinoIcons.cloud,
                                 size: 16,
                                 color: AppColors.primary,
                               ),
                               const SizedBox(width: 8),
                               const Expanded(
                                 child: Text(
-                                  'بياناتك محفوظة على هذا الجهاز',
+                                  'بياناتك محفوظة ومُزامَنة سحابياً',
                                   style: TextStyle(
                                     color: AppColors.textPrimary,
                                     fontSize: 13.5,
@@ -158,8 +158,8 @@ class WelcomePage extends StatelessWidget {
                           ),
                           const SizedBox(height: 8),
                           const Text(
-                            'حالياً: البروفايل، قائمتي ومتابعة المشاهدة '
-                            'تُخزَّن محلياً ولا تُرسَل لأي خادم.',
+                            'البروفايل وقائمتي ومتابعة المشاهدة تُحفظ في حسابك '
+                            'السحابي، فتعود إليها من أي جهاز تسجّل فيه.',
                             style: TextStyle(
                               color: AppColors.textSecondary,
                               fontSize: 12.5,

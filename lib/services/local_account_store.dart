@@ -105,6 +105,29 @@ class LocalAccountStore {
     return null;
   }
 
+  /// Caches the identity Firebase already authenticated.
+  ///
+  /// Google sign-in is the gate; this only mirrors the name and avatar into the
+  /// local store so the header, lists and guards keep one data source. No
+  /// password is written: Firebase Auth owns the credential.
+  static Future<void> mirrorGoogleAccount({
+    required String email,
+    required String name,
+    required String avatarUrl,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final mail = email.trim().toLowerCase();
+    final existing = await current();
+    final account = LocalAccount(
+      email: mail,
+      name: name.isEmpty ? suggestedName(mail) : name,
+      createdAt: existing?.createdAt ?? DateTime.now(),
+      avatarUrl: avatarUrl,
+    );
+    await prefs.setString(_kAccount, jsonEncode(account.toJson()));
+    await prefs.setBool(_kSignedIn, true);
+    debugPrint('[LocalAccount] mirrored Google account ');
+  }
   /// Updates the profile name and avatar of the stored account.
   static Future<String?> updateProfile({
     required String name,

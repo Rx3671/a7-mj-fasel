@@ -9,6 +9,7 @@ import 'package:fasel_plus/features/profile/sign_up_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/services/google_auth.dart';
 import 'package:fasel_plus/core/widgets/tv_text_field.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
@@ -130,35 +131,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     final password = _passwordController.text.trim();
 
     if (email.isEmpty && password.isEmpty) {
-      showCupertinoDialog(
-        context: context,
-        builder: (context) => CupertinoAlertDialog(
-          title: const Text(
-            'تنبيه',
-            style: TextStyle(fontFamily: 'ThmanyahSans', fontWeight: FontWeight.bold),
-          ),
-          content: const Padding(
-            padding: EdgeInsets.only(top: 10.0),
-            child: Text(
-              'تستهبل؟',
-              style: TextStyle(
-                fontFamily: 'ThmanyahSans',
-                fontSize: 16.0,
-                color: Colors.white,
-              ),
-              textAlign: TextAlign.center,
-            ),
-          ),
-          actions: [
-            CupertinoDialogAction(
-              child: const Text(
-                'حسناً عذراً',
-                style: TextStyle(fontFamily: 'ThmanyahSans', color: Color(0xFFFF4081)),
-              ),
-              onPressed: () => Navigator.pop(context),
-            ),
-          ],
-        ),
+      _showErrorDialog(
+        title: 'حقول مطلوبة',
+        message: 'أدخل البريد الإلكتروني وكلمة المرور للمتابعة',
       );
       return;
     }
@@ -190,6 +165,32 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       } else {
         _showErrorDialog(title: 'فشل تسجيل الدخول', message: error);
       }
+    }
+  }
+
+  /// Google sign-in: Firebase Auth holds the session, the profile lands in the
+  /// same local store so the rest of the app cannot tell the two paths apart.
+  void _signInWithGoogle() async {
+    final int currentLoadId = ++_loginLoadId;
+    if (mounted) setState(() => _isLoading = true);
+
+    final result = await GoogleAuth.instance.signIn();
+
+    if (!mounted || currentLoadId != _loginLoadId) return;
+    setState(() => _isLoading = false);
+
+    switch (result.status) {
+      case GoogleAuthStatus.success:
+        unawaited(SilentSessionService.instance.run());
+        if (mounted) _openHome();
+      case GoogleAuthStatus.cancelled:
+        // User closed the consent sheet: nothing to report.
+        break;
+      case GoogleAuthStatus.failed:
+        _showErrorDialog(
+          title: 'فشل تسجيل الدخول',
+          message: result.message ?? 'تعذّر تسجيل الدخول عبر Google',
+        );
     }
   }
 
@@ -354,9 +355,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             letterSpacing: 0.5,
           ),
         ),
-        const SizedBox(height: 48),
+        const SizedBox(height: 36),
 
-        // Email Field
+        // ── Manual sign-in (local account on this device) ──
         TVTextField(
           controller: _emailController,
           placeholder: 'البريد الإلكتروني',
@@ -364,8 +365,6 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           keyboardType: TextInputType.emailAddress,
         ),
         const SizedBox(height: 16),
-
-        // Password Field
         TVTextField(
           controller: _passwordController,
           placeholder: 'كلمة المرور',
@@ -380,9 +379,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             ),
           ),
         ),
-        const SizedBox(height: 40),
+        const SizedBox(height: 28),
 
-        // Login Button
+        // Primary action: the local credentials typed above.
         SizedBox(
           width: double.infinity,
           height: 55,
@@ -409,9 +408,61 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                   ),
           ),
         ),
-        const SizedBox(height: 32),
+        const SizedBox(height: 18),
 
-        // Create account — local auth path, not the server's /signup flow.
+        // Separator between the two ways in.
+        Row(
+          children: [
+            Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.15))),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Text(
+                'أو',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.45),
+                  fontSize: 12.5,
+                  fontFamily: 'ThmanyahSans',
+                ),
+              ),
+            ),
+            Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.15))),
+          ],
+        ),
+        const SizedBox(height: 18),
+
+        // Secondary action: Google through Firebase Auth. Same destination,
+        // cloud-synced session.
+        SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: OutlinedButton(
+            onPressed: _isLoading ? null : _signInWithGoogle,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.white,
+              side: BorderSide(color: Colors.white.withValues(alpha: 0.28)),
+              shape: const StadiumBorder(),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const _GoogleMark(size: 20),
+                const SizedBox(width: 10),
+                Text(
+                  'المتابعة عبر Google',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'ThmanyahSans',
+                    color: Colors.white.withValues(alpha: 0.92),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+
+        // Create account — still the local path, separate from Google.
         TextButton(
           onPressed: _isLoading
               ? null
@@ -445,7 +496,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             ],
           ),
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
 
         // Support line. The mark is the emoji itself rather than an asset: it
         // matches the platform's own artwork and needs no image file. Thmanyah
@@ -586,4 +637,63 @@ class _AnimatedBrandMarkState extends State<_AnimatedBrandMark>
       },
     );
   }
+}
+
+/// The Google "G" drawn with the brand colours, so the button needs no asset.
+class _GoogleMark extends StatelessWidget {
+  const _GoogleMark({this.size = 20});
+
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: CustomPaint(painter: const _GoogleMarkPainter()),
+    );
+  }
+}
+
+class _GoogleMarkPainter extends CustomPainter {
+  const _GoogleMarkPainter();
+
+  static const Color _blue = Color(0xFF4285F4);
+  static const Color _red = Color(0xFFEA4335);
+  static const Color _yellow = Color(0xFFFBBC05);
+  static const Color _green = Color(0xFF34A853);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = size.width * 0.22;
+    final rect = Rect.fromLTWH(
+      stroke / 2,
+      stroke / 2,
+      size.width - stroke,
+      size.height - stroke,
+    );
+    final arcPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.butt;
+
+    // Four coloured arcs, then the horizontal bar of the G.
+    canvas.drawArc(rect, -0.35, 1.05, false, arcPaint..color = _red);
+    canvas.drawArc(rect, 0.70, 1.15, false, arcPaint..color = _yellow);
+    canvas.drawArc(rect, 1.85, 1.15, false, arcPaint..color = _green);
+    canvas.drawArc(rect, 3.00, 1.00, false, arcPaint..color = _blue);
+
+    final barPaint = Paint()
+      ..color = _blue
+      ..strokeWidth = stroke
+      ..strokeCap = StrokeCap.butt;
+    canvas.drawLine(
+      Offset(size.width * 0.52, size.height * 0.55),
+      Offset(size.width - stroke / 2, size.height * 0.55),
+      barPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
