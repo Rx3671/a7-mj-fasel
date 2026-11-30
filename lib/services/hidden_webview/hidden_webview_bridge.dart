@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fasel_plus/services/base_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -48,6 +49,12 @@ class HiddenWebViewBridge {
   /// Linux and web are reported as unsupported even though
   /// `flutter_inappwebview` compiles there, because neither has a usable
   /// headless backend in this setup.
+  /// Apple platforms, where WKWebView reports a mobile user agent unless told
+  /// otherwise.
+  static bool get _isApplePlatform =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.iOS ||
+          defaultTargetPlatform == TargetPlatform.macOS);
   static bool get isSupported {
     if (kIsWeb) {
       return false;
@@ -352,8 +359,19 @@ class HiddenWebViewBridge {
         supportZoom: false,
         disableContextMenu: true,
         allowFileAccess: false,
-        // Deliberately keep the platform default user agent: WebView2's Edge UA
-        // is what Cloudflare expects. Overriding it increases challenge hits.
+        // Apple platforms only: force the desktop layout and the same user agent
+        // the HTTP client sends.
+        //
+        // Cloudflare binds its clearance cookie to IP + User-Agent, so a WebView
+        // that identifies as an iPhone while the HTTP client claims to be Mac
+        // Safari solves a challenge it can never hand back — the exact reason
+        // stream resolution failed on a real device while the desktop build
+        // worked. Windows keeps its default: WebView2's Edge UA is what the host
+        // already accepts there.
+        userAgent: _isApplePlatform ? BaseService.userAgent : null,
+        preferredContentMode: _isApplePlatform
+            ? UserPreferredContentMode.DESKTOP
+            : UserPreferredContentMode.RECOMMENDED,
       ),
     );
 
