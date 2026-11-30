@@ -531,7 +531,7 @@ class MirrorStreamService {
   }) async {
     final pageUrl = await _findContentPage(query, isSeries: isSeries);
     if (pageUrl == null) {
-      AppLogger.debug('Mirror', 'Search had no ${isSeries ? 'series' : 'movie'} match for "$query"');
+      AppLogger.warning('Mirror', 'Search had no ${isSeries ? 'series' : 'movie'} match for "$query"');
       return null;
     }
 
@@ -546,12 +546,18 @@ class MirrorStreamService {
       targetPageUrl = pageUrl;
     }
     if (targetPageUrl == null) {
-      AppLogger.debug('Mirror', 'No episode page for "$query" s$seasonNumber e$episodeNumber');
+      AppLogger.warning('Mirror', 'No episode page for "$query" s$seasonNumber e$episodeNumber');
       return null;
     }
 
     final tokens = await _playerTokens(targetPageUrl);
-    if (tokens.isEmpty) return null;
+    if (tokens.isEmpty) {
+      AppLogger.warning(
+        'Mirror',
+        'No player token on $targetPageUrl — page shape changed or blocked',
+      );
+      return null;
+    }
 
     var html = await _get(playerUrl: tokens.first, referer: targetPageUrl);
 
@@ -618,7 +624,7 @@ class MirrorStreamService {
   }) async {
     final bridge = HiddenWebViewBridge.instance;
     if (!HiddenWebViewBridge.isSupported) {
-      AppLogger.debug(
+      AppLogger.warning(
         'Mirror',
         'WebView bridge unsupported on ${defaultTargetPlatform.name}, '
         'no fallback left',

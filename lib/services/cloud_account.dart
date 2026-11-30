@@ -66,6 +66,8 @@ class CloudAccount {
   // IDENTITY
   // ──────────────────────────────────────────────────────────────────────────
 
+  /// Creates the Firebase account, falling back to sign-in when it already
+  /// exists (the local account was made offline, or on another install).
   Future<void> register({
     required String email,
     required String password,
@@ -74,12 +76,10 @@ class CloudAccount {
     required DateTime createdAt,
   }) async {
     if (!await init()) return;
+    final user = await _createOrSignIn(email, password);
+    if (user == null) return;
     try {
-      final cred = await FirebaseAuth.instance
-          .createUserWithEmailAndPassword(email: email, password: password);
-      final uid = cred.user?.uid;
-      if (uid == null) return;
-      await _doc(uid).set({
+      await _doc(user.uid).set({
         'schemaVersion': 1,
         'email': email,
         'name': name,
@@ -87,22 +87,70 @@ class CloudAccount {
         'createdAt': createdAt.toIso8601String(),
         'passwordHash': _hash(password),
         'updatedAt': FieldValue.serverTimestamp(),
-      });
+      }, SetOptions(merge: true));
       debugPrint('[Cloud] registered $email');
     } catch (e) {
       debugPrint('[Cloud] register mirror failed: $e');
     }
   }
 
+  /// Signs into Firebase, creating the cloud account when this device has a
+  /// local one that Firebase has never seen.
+  ///
+  /// This is what makes the manual e-mail/password path produce a real Firebase
+  /// session: a local account created before Firebase existed (or while offline)
+  /// would otherwise sign in locally and never sync.
   Future<bool> signIn(String email, String password) async {
     if (!await init()) return false;
+    final user = await _createOrSignIn(email, password);
+    if (user == null) return false;
     try {
-      final cred = await FirebaseAuth.instance
-          .signInWithEmailAndPassword(email: email, password: password);
-      return cred.user != null;
+      await _doc(user.uid).set({
+        'schemaVersion': 1,
+        'email': email,
+        'passwordHash': _hash(password),
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
     } catch (e) {
-      debugPrint('[Cloud] sign-in mirror failed: $e');
-      return false;
+      debugPrint('[Cloud] sign-in profile merge failed: $e');
+    }
+    return true;
+  }
+
+  /// Sign in, or create the account when Firebase has never seen this e-mail.
+  ///
+  /// Returns null when Firebase is unavailable or the password is wrong for an
+  /// account that does exist.
+  Future<User?> _createOrSignIn(String email, String password) async {
+    final auth = FirebaseAuth.instance;
+    try {
+      final cred = await auth.signInWithEmailAndPassword(
+        email: email,
+        password: password,
+      );
+      return cred.user;
+    } on FirebaseAuthException catch (e) {
+      // Wrong password on an existing account: do not silently rewrite it.
+      if (e.code == 'wrong-password') {
+        debugPrint('[Cloud] wrong cloud password for $email');
+        return null;
+      }
+      // Either the user does not exist, or the credential is invalid: try to
+      // create, which is how an offline-made local account gets linked.
+      try {
+        final cred = await auth.createUserWithEmailAndPassword(
+          email: email,
+          password: password,
+        );
+        debugPrint('[Cloud] created missing cloud account for $email');
+        return cred.user;
+      } on FirebaseAuthException catch (createError) {
+        debugPrint('[Cloud] create failed (${createError.code}) for $email');
+        return null;
+      }
+    } catch (e) {
+      debugPrint('[Cloud] auth failed: $e');
+      return null;
     }
   }
 
