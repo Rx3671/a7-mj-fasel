@@ -250,6 +250,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         VideoLogger.error('Player stream error: $message');
         if (!mounted) return;
         if (_player.state.position > Duration.zero) return; // already playing
+        // A quality switch deliberately opens a new stream; its failure is handled
+        // in _changeQuality (revert to auto), not as a fatal player error.
+        if (_isChangingQuality) return;
         _stallTimer?.cancel();
         setState(() {
           _isLoading = false;

@@ -2275,8 +2275,36 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       }
     } catch (e) {
       VideoLogger.error('Quality change failed', e);
-      if (mounted && qualityLoadId == _loadId) {
-        setState(() => _isChangingQuality = false);
+
+      // A specific-quality playlist can fail while the master (auto) playlist is
+      // fine — exactly what happens on iOS, where the premium edge only serves the
+      // master and the quality variant lives on a host mpv cannot open. Revert to
+      // auto instead of leaving the player on an error screen.
+      final auto = _watchData?.qualities?['تلقائي'] ?? _currentResolvedStreamUrl;
+      var reverted = false;
+      if (auto != null &&
+          auto.isNotEmpty &&
+          auto != targetUrl &&
+          qualityLoadId == _loadId) {
+        try {
+          await _player.open(Media(auto), play: isPlaying);
+          if (currentPos > Duration.zero) {
+            await _player.seek(currentPos);
+          }
+          if (isPlaying) await _player.play();
+          reverted = true;
+        } catch (_) {
+          reverted = false;
+        }
+      }
+
+      if (!mounted || qualityLoadId != _loadId) return;
+      setState(() => _isChangingQuality = false);
+      if (reverted) {
+        _currentQualityLabel = 'تلقائي';
+        _showQualityToast('تلقائي (auto)', switched: true);
+        VideoLogger.log(PlayerOp.playback, 'Quality fallback to auto after failure');
+      } else {
         _showQualityToast(newLabel, switched: false);
       }
     } finally {
