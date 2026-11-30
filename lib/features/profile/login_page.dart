@@ -234,11 +234,6 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             child: const Text('إرسال الرابط'),
           ),
           CupertinoDialogAction(
-            isDestructiveAction: true,
-            onPressed: () => Navigator.pop(context, 'release'),
-            child: const Text('حذف الحساب والبدء من جديد'),
-          ),
-          CupertinoDialogAction(
             onPressed: () => Navigator.pop(context),
             child: const Text('إلغاء'),
           ),
@@ -246,42 +241,6 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       ),
     );
     if (!mounted || action == null) return;
-
-    if (action == 'release') {
-      final sure = await showCupertinoDialog<bool>(
-        context: context,
-        builder: (context) => CupertinoAlertDialog(
-          title: const Text(
-            'حذف الحساب',
-            style: TextStyle(fontFamily: 'ThmanyahSans'),
-          ),
-          content: const Text(
-            'ستُحذف بيانات هذا الحساب نهائياً ثم يمكنك إنشاء حساب جديد.',
-            style: TextStyle(fontFamily: 'ThmanyahSans'),
-          ),
-          actions: [
-            CupertinoDialogAction(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('إلغاء'),
-            ),
-            CupertinoDialogAction(
-              isDestructiveAction: true,
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('حذف'),
-            ),
-          ],
-        ),
-      );
-      if (sure != true || !mounted) return;
-      await LocalAccountStore.releaseDeviceLock();
-      if (!mounted) return;
-      _emailController.clear();
-      _showErrorDialog(
-        title: 'تم',
-        message: 'حُذف الحساب. يمكنك الآن إنشاء حساب جديد.',
-      );
-      return;
-    }
 
     final email = controller.text.trim();
     if (email.isEmpty) return;

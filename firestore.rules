@@ -26,7 +26,8 @@ service cloud.firestore {
         && request.resource.data.diff(resource.data).affectedKeys()
              .hasOnly([
                'email', 'name', 'platform', 'appVersion', 'lastSeen',
-               'ownerUid', 'allowNewAccount',
+               'ownerUid', 'allowNewAccount', 'allowNewAccountAt',
+               'model', 'osVersion',
              ]);
       allow delete: if request.auth != null;
     }

@@ -5,6 +5,7 @@ import 'dart:math' show Random;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart' show debugPrint, defaultTargetPlatform;
@@ -220,6 +221,27 @@ class CloudAccount {
     if (!await init()) return;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
+
+    // Device model and OS version are optional metadata; a failure to read them
+    // (unsupported platform, e.g. the desktop preview) must never block the row.
+    var model = '';
+    var osVersion = '';
+    try {
+      final info = await DeviceInfoPlugin().deviceInfo;
+      if (info is IosDeviceInfo) {
+        model = info.utsname.machine;
+        osVersion = info.systemVersion;
+      } else if (info is AndroidDeviceInfo) {
+        model = '${info.manufacturer} ${info.model}';
+        osVersion = 'Android ${info.version.release}';
+      } else {
+        model = info.data['model']?.toString() ?? '';
+        osVersion = info.data['systemVersion']?.toString() ?? '';
+      }
+    } catch (e) {
+      debugPrint('[Cloud] device info read failed: $e');
+    }
+
     try {
       final id = await deviceId();
       await FirebaseFirestore.instance.collection('devices').doc(id).set({
@@ -228,9 +250,11 @@ class CloudAccount {
         'email': email.trim().toLowerCase(),
         'name': name,
         'platform': defaultTargetPlatform.name,
+        'model': model,
+        'osVersion': osVersion,
         'lastSeen': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-      debugPrint('[Cloud] device published as $id');
+      debugPrint('[Cloud] device published as $id ($model $osVersion)');
     } catch (e) {
       debugPrint('[Cloud] device publish failed: $e');
     }

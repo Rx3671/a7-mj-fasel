@@ -215,6 +215,7 @@ function render(rows) {
     meta.className = 'meta';
     meta.innerHTML = `
       <span class="email">${escapeHtml(row.email || row.id)}</span>
+      <span class="sub">${escapeHtml(row.model || '—')} · ${escapeHtml(row.osVersion || '')}</span>
       <span class="sub">${escapeHtml(row.platform || '—')} · ${escapeHtml(row.appVersion || '')}</span>
       <span class="sub">آخر ظهور: ${fmtDate(row.lastSeen)}</span>
     `;
