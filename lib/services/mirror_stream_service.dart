@@ -73,6 +73,18 @@ class MirrorStreamService {
   static final MirrorStreamService _instance = MirrorStreamService._internal();
   factory MirrorStreamService() => _instance;
   MirrorStreamService._internal();
+  /// Why the last resolution returned nothing, as a short machine-readable hop
+  /// trail ("http:challenge webview:no-token").
+  ///
+  /// Surfaced on the player's error screen: without it the user only sees
+  /// "no stream links", which says nothing about which step failed on a device
+  /// the developer cannot attach to.
+  String _lastFailure = '';
+  String get lastFailureReason => _lastFailure;
+  void _fail(String reason) {
+    _lastFailure = _lastFailure.isEmpty ? reason : ' ';
+  }
+
 
   /// Content host currently serving the library.
   ///
@@ -487,6 +499,9 @@ class MirrorStreamService {
     int? seasonNumber,
     int? episodeNumber,
   }) async {
+    _lastFailure = '';
+    if (_isCoolingDown) _fail('cooldown');
+
     // Fast path: plain HTTP + the static deobfuscator.
     if (!_isCoolingDown) {
       var viaHttp = await _resolveViaHttp(
@@ -531,6 +546,7 @@ class MirrorStreamService {
   }) async {
     final pageUrl = await _findContentPage(query, isSeries: isSeries);
     if (pageUrl == null) {
+      _fail('http:no-search-match');
       AppLogger.warning('Mirror', 'Search had no ${isSeries ? 'series' : 'movie'} match for "$query"');
       return null;
     }
@@ -552,6 +568,7 @@ class MirrorStreamService {
 
     final tokens = await _playerTokens(targetPageUrl);
     if (tokens.isEmpty) {
+      _fail('http:no-token');
       AppLogger.warning(
         'Mirror',
         'No player token on $targetPageUrl — page shape changed or blocked',
@@ -624,6 +641,7 @@ class MirrorStreamService {
   }) async {
     final bridge = HiddenWebViewBridge.instance;
     if (!HiddenWebViewBridge.isSupported) {
+      _fail('webview:unsupported');
       AppLogger.warning(
         'Mirror',
         'WebView bridge unsupported on ${defaultTargetPlatform.name}, '

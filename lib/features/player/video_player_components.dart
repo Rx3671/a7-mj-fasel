@@ -74,6 +74,10 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   // ERROR STATE
   // ==============================================================
 
+
+  /// Hop trail from the last mirror resolution, shown small under the message so
+  /// a device-only failure reports itself ("http:no-token webview:unsupported").
+  String get _failureDetail => MirrorStreamService().lastFailureReason;
   Widget _buildErrorState() {
     return Center(
       child: _buildGlassCard(
@@ -95,6 +99,18 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 height: 1.4,
               ),
             ),
+            if (_failureDetail.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                _failureDetail,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.45),
+                  fontSize: 11,
+                  fontFamily: 'ThmanyahSans',
+                ),
+              ),
+            ],
             const SizedBox(height: 20),
             Row(
               mainAxisSize: MainAxisSize.min,
