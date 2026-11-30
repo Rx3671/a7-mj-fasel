@@ -242,6 +242,23 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       _player.stream.completed.listen((completed) {
         if (completed) _onVideoEnded();
       }),
+      // mpv reports open/codec/TLS failures here. Nothing listened before, so a
+      // stream that could not be opened on iOS left the screen on its loading
+      // state forever with no error and no way out.
+      _player.stream.error.listen((message) {
+        _lastPlayerError = message;
+        VideoLogger.error('Player stream error: $message');
+        if (!mounted) return;
+        if (_player.state.position > Duration.zero) return; // already playing
+        _stallTimer?.cancel();
+        setState(() {
+          _isLoading = false;
+          _hasError = true;
+          _errorMessage = message.trim().isEmpty
+              ? 'تعذّر تشغيل الفيديو على هذا الجهاز'
+              : 'تعذّر تشغيل الفيديو\n$message';
+        });
+      }),
     ]);
 
     _localSaveTimer = Timer.periodic(
@@ -265,6 +282,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   // ==============================================================
   final Stopwatch _loadStopwatch = Stopwatch();
   bool _firstFrameLogged = false;
+
+  /// Last error text mpv reported, shown to the user when playback cannot start.
+  String? _lastPlayerError;
+
+  /// Fails the load when no frame arrives, instead of spinning forever.
+  Timer? _stallTimer;
   bool _resumeApplied = false;
 
   /// Identity of the item playing, used to keep or drop cached quality links.
@@ -548,6 +571,30 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     }
   }
 
+  /// Fails a load that produced no frames.
+  ///
+  /// media_kit can report a successful open() and then never deliver a frame
+  /// (unsupported codec, blocked segment host, stalled decrypt). Without this the
+  /// player sat on its loading screen indefinitely.
+  void _startStallWatchdog(int initId) {
+    _stallTimer?.cancel();
+    _stallTimer = Timer(const Duration(seconds: 20), () {
+      if (!mounted || initId != _playerInitId) return;
+      if (_player.state.position > Duration.zero) return;
+      if (_hasError) return;
+      final detail = _lastPlayerError;
+      VideoLogger.error(
+        'No frame after 20s; last mpv error: ${detail ?? 'none'}',
+      );
+      setState(() {
+        _isLoading = false;
+        _hasError = true;
+        _errorMessage = detail == null || detail.trim().isEmpty
+            ? 'تعذّر تشغيل الفيديو على هذا الجهاز'
+            : 'تعذّر تشغيل الفيديو\n$detail';
+      });
+    });
+  }
   Future<void> _initializePlayer(String streamUrl, int loadIdRef) async {
     _currentResolvedStreamUrl = streamUrl;
     _autoRetryCount = 0;
@@ -636,6 +683,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       if (mounted) {
         setState(() => _isLoading = false);
         _startHideControlsTimer();
+        _startStallWatchdog(currentInitId);
       }
     } catch (e, stack) {
       VideoLogger.error('Video initialization failed', e, stack);
@@ -1159,6 +1207,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
     WakelockPlus.disable();
     _localSaveTimer?.cancel();
+    _stallTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _hideControlsTimer?.cancel();
     _autoplayTimer?.cancel();
