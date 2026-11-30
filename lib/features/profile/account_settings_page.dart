@@ -91,6 +91,54 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     );
   }
 
+  /// Deletes the account so a different one can be created.
+  ///
+  /// Registration is limited to one account per device, so without this a user
+  /// who signed out could never create another. Requires the password, since it
+  /// destroys the profile and the local lists.
+  Future<void> _deleteAccount() async {
+    if (_busy) return;
+    final confirmed = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        title: const Text(
+          'حذف الحساب',
+          style: TextStyle(fontFamily: 'ThmanyahSans'),
+        ),
+        content: const Text(
+          'سيُحذف الحساب وبياناته المحلية (قائمتي، متابعة المشاهدة) نهائياً. '
+          'لا يمكن التراجع.',
+          style: TextStyle(fontFamily: 'ThmanyahSans'),
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('إلغاء'),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('حذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _busy = true);
+    if (!await _verify(_oldPassword.text)) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _toast('أدخل كلمة المرور الحالية للتأكيد', false);
+      return;
+    }
+    await LocalAccountStore.remove();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    if (!mounted) return;
+    Navigator.pop(context);
+  }
+
   @override
   Widget build(BuildContext context) {
     final account = _account;
@@ -141,6 +189,35 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                   ),
                   const SizedBox(height: 20),
                   _primary('تغيير كلمة المرور', _changePassword),
+                  const SizedBox(height: 36),
+                  _label(
+                    'حذف الحساب يسمح بإنشاء حساب آخر على هذا الجهاز. '
+                    'يتطلب كلمة المرور الحالية.',
+                  ),
+                  SizedBox(
+                    height: 50,
+                    child: OutlinedButton.icon(
+                      onPressed: _busy ? null : _deleteAccount,
+                      icon: const Icon(
+                        CupertinoIcons.trash,
+                        size: 17,
+                        color: Color(0xFFFF6B6B),
+                      ),
+                      label: const Text(
+                        'حذف الحساب',
+                        style: TextStyle(
+                          color: Color(0xFFFF6B6B),
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                          fontFamily: 'ThmanyahSans',
+                        ),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: Color(0x55FF6B6B)),
+                        shape: const StadiumBorder(),
+                      ),
+                    ),
+                  ),
                 ],
               ),
       ),

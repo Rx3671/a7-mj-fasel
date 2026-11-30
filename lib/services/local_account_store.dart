@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/resume_store.dart';
+import 'package:fasel_plus/services/watchlist_store.dart';
 
 /// A local user account.
 ///
@@ -73,13 +75,19 @@ class LocalAccountStore {
 
     if (!_emailOk(mail)) return 'البريد الإلكتروني غير صحيح';
     if (password.length < _minPassword) {
-      return 'كلمة المرور يجب ألا تقل عن  أحرف';
+      return 'كلمة المرور يجب ألا تقل عن $_minPassword أحرف';
     }
     if (password.length > _maxPassword) {
       return 'كلمة المرور طويلة جداً';
     }
     if (display.length < 2) return 'اسم البروفايل يجب ألا يقل عن حرفين';
     if (display.length > 20) return 'اسم البروفايل يجب ألا يزيد عن 20 حرفاً';
+
+    // One account per device. Keeping a second local account made it trivial to
+    // end up signed into a mix of two identities' data.
+    if (await current() != null) {
+      return 'يوجد حساب على هذا الجهاز بالفعل — سجّل الخروج ثم احذف الحساب لإنشاء آخر';
+    }
 
     final prefs = await SharedPreferences.getInstance();
     final account = LocalAccount(
@@ -91,6 +99,7 @@ class LocalAccountStore {
     await prefs.setString(_kAccount, jsonEncode(account.toJson()));
     await prefs.setString(_kPassword, base64Encode(utf8.encode(password)));
     await prefs.setBool(_kSignedIn, true);
+    await _adoptIdentity(mail);
     // Mirror to Firebase Auth + Firestore; never blocks the local account.
     unawaited(
       CloudAccount.instance.register(
@@ -112,7 +121,8 @@ class LocalAccountStore {
   /// there is no local account yet (fresh install). Signing in must not silently
   /// rewrite the profile the user chose. No password is written — Firebase Auth
   /// owns the credential.
-  static Future<void> mirrorGoogleAccount({
+  /// Returns an error message, or null on success.
+  static Future<String?> mirrorGoogleAccount({
     required String email,
     required String name,
     required String avatarUrl,
@@ -120,6 +130,12 @@ class LocalAccountStore {
     final prefs = await SharedPreferences.getInstance();
     final mail = email.trim().toLowerCase();
     final existing = await current();
+
+    // One account per device: a different Google account is refused rather than
+    // silently taking over an existing install (and mixing two identities' lists).
+    if (existing != null && existing.email.toLowerCase() != mail) {
+      return 'هذا الجهاز مرتبط بحساب آخر — سجّل الخروج واحذف الحساب أولاً';
+    }
 
     final account = LocalAccount(
       email: mail,
@@ -133,7 +149,9 @@ class LocalAccountStore {
     );
     await prefs.setString(_kAccount, jsonEncode(account.toJson()));
     await prefs.setBool(_kSignedIn, true);
+    await _adoptIdentity(mail);
     debugPrint('[LocalAccount] session opened for Google account $mail');
+    return null;
   }
 
   /// Updates the profile name and avatar of the stored account.
@@ -179,6 +197,7 @@ class LocalAccountStore {
     }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kSignedIn, true);
+    await _adoptIdentity(account.email);
     // Mirror sign-in and pull the cloud lists back into the local stores.
     unawaited(
       CloudAccount.instance.signIn(email.trim(), password).then((ok) {
@@ -191,7 +210,7 @@ class LocalAccountStore {
   /// Replaces the stored password. The session stays open.
   static Future<String?> changePassword(String newPassword) async {
     if (newPassword.length < _minPassword) {
-      return 'كلمة المرور يجب ألا تقل عن  أحرف';
+      return 'كلمة المرور يجب ألا تقل عن $_minPassword أحرف';
     }
     if (newPassword.length > _maxPassword) {
       return 'كلمة المرور طويلة جداً';
@@ -209,6 +228,31 @@ class LocalAccountStore {
     unawaited(CloudAccount.instance.signOut());
   }
 
+  /// Pref holding the e-mail that owns the local lists.
+  ///
+  /// The lists are per-account, not per-device: without this, signing out and
+  /// creating a new account showed the previous account's watchlist, resume points
+  /// and finished titles.
+  static const String _kDataOwner = 'local_data_owner';
+
+  /// Clears the per-account data when a different account takes the device.
+  ///
+  /// Same e-mail keeps its data; any other identity starts empty.
+  static Future<void> _adoptIdentity(String email) async {
+    final prefs = await SharedPreferences.getInstance();
+    final previous = prefs.getString(_kDataOwner);
+    final normalized = email.trim().toLowerCase();
+    if (previous != null && previous != normalized) {
+      await ResumeStore.clear();
+      await ResumeStore.clearFinished();
+      await WatchlistStore.clear();
+      debugPrint(
+        '[LocalAccount] identity changed ( -> ); '
+        'local lists cleared',
+      );
+    }
+    await prefs.setString(_kDataOwner, normalized);
+  }
   /// Deletes the account and the session.
   static Future<void> remove() async {
     unawaited(CloudAccount.instance.remove());
@@ -216,6 +260,12 @@ class LocalAccountStore {
     await prefs.remove(_kAccount);
     await prefs.remove(_kPassword);
     await prefs.remove(_kSignedIn);
+    // The device is no longer owned by any identity, and the lists belonged to
+    // the account that just disappeared.
+    await prefs.remove(_kDataOwner);
+    await ResumeStore.clear();
+    await ResumeStore.clearFinished();
+    await WatchlistStore.clear();
   }
 
   /// The stored account, if any.

@@ -96,11 +96,21 @@ class GoogleAuth {
         );
       }
 
-      await LocalAccountStore.mirrorGoogleAccount(
+      final bindingError = await LocalAccountStore.mirrorGoogleAccount(
         email: user.email ?? account.email,
         name: (user.displayName ?? account.displayName ?? '').trim(),
         avatarUrl: user.photoURL ?? account.photoUrl ?? '',
       );
+      if (bindingError != null) {
+        // Another account already owns this device: drop the Firebase session so
+        // the mismatch cannot persist, and report it.
+        await FirebaseAuth.instance.signOut();
+        await _google.signOut();
+        return GoogleAuthResult(
+          GoogleAuthStatus.failed,
+          message: bindingError,
+        );
+      }
       // Deliberately NO hydrateLocal() here: signing in with Google must not
       // pull the cloud lists over this device's data. Local stays authoritative;
       // the cloud is only written to.

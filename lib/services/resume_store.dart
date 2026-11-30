@@ -270,6 +270,13 @@ class ResumeStore {
     await prefs.remove(_kEntries);
   }
 
+  /// Drops the finished list as well — used when a different account takes over
+  /// the device, so the previous account's titles cannot leak into the new one.
+  static Future<void> clearFinished() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kFinished);
+  }
+
   // ── Finished ("تمت مشاهدتها") ────────────────────────────────────────────
 
   static const String _kFinished = 'finished_entries';
