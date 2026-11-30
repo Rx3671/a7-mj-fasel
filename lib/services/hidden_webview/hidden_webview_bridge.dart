@@ -372,6 +372,28 @@ class HiddenWebViewBridge {
         preferredContentMode: _isApplePlatform
             ? UserPreferredContentMode.DESKTOP
             : UserPreferredContentMode.RECOMMENDED,
+        // The bridge only needs the document and the scripts that solve the
+        // Cloudflare challenge and render the player buttons. Every visual
+        // subresource (CSS, fonts, images, media) is blocked, so a challenge
+        // page loads as a light document instead of pulling megabytes that
+        // are never used.
+        contentBlockers: [
+          ContentBlocker(
+            trigger: ContentBlockerTrigger(
+              urlFilter: '.*',
+              resourceType: const [
+                ContentBlockerTriggerResourceType.STYLE_SHEET,
+                ContentBlockerTriggerResourceType.IMAGE,
+                ContentBlockerTriggerResourceType.FONT,
+                ContentBlockerTriggerResourceType.MEDIA,
+                ContentBlockerTriggerResourceType.SVG_DOCUMENT,
+              ],
+            ),
+            action: ContentBlockerAction(
+              type: ContentBlockerActionType.BLOCK,
+            ),
+          ),
+        ],
       ),
     );
 

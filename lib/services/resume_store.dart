@@ -271,9 +271,11 @@ class ResumeStore {
     }
     return removed;
   }
-  static Future<void> remove(String key) async {
+  static Future<void> remove(String key, {bool syncCloud = true}) async {
     final entries = await _read();
-    if (entries.remove(key) != null) await _write(entries);
+    if (entries.remove(key) != null) {
+      await _write(entries, syncCloud: syncCloud);
+    }
   }
 
   static Future<void> clear() async {
@@ -310,6 +312,7 @@ class ResumeStore {
     int? season,
     int? episode,
     String? posterUrl,
+    bool syncCloud = true,
   }) async {
     if (title.trim().isEmpty) return;
     final key = buildKey(title, season, episode);
@@ -330,7 +333,11 @@ class ResumeStore {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kFinished, jsonEncode(map));
 
-    await remove(key);
+    // The finished-list change must reach the cloud even when no resume entry
+    // existed to drop (remove() only writes when it removed something).
+    if (syncCloud) CloudAccount.instance.scheduleDataSync();
+
+    await remove(key, syncCloud: syncCloud);
   }
 
   /// Every finished title, newest first.
@@ -373,7 +380,8 @@ class ResumeStore {
     final current = existing[entry.key];
     if (current != null && current.updatedAt.isAfter(entry.updatedAt)) return;
     existing[entry.key] = entry;
-    await _write(existing);
+    // Hydration: restoring from the cloud must not write the same data back.
+    await _write(existing, syncCloud: false);
   }
 
   /// Restores a finished entry from the cloud.
@@ -385,6 +393,7 @@ class ResumeStore {
       season: entry.season,
       episode: entry.episode,
       posterUrl: entry.posterUrl,
+      syncCloud: false, // hydration must not write back to the cloud
     );
   }
   static Future<Map<String, ResumeEntry>> _read() async {
@@ -407,13 +416,17 @@ class ResumeStore {
     }
   }
 
-  static Future<void> _write(Map<String, ResumeEntry> entries) async {
+  static Future<void> _write(
+    Map<String, ResumeEntry> entries, {
+    bool syncCloud = true,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       _kEntries,
       jsonEncode(entries.map((k, v) => MapEntry(k, v.toJson()))),
     );
-    // Every local change schedules one coalesced cloud write.
-    CloudAccount.instance.scheduleDataSync();
+    // Every local change schedules one coalesced cloud write. Hydration
+    // passes syncCloud=false so restoring from the cloud never writes back.
+    if (syncCloud) CloudAccount.instance.scheduleDataSync();
   }
 }

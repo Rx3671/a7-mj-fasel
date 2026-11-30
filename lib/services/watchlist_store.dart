@@ -127,7 +127,8 @@ class WatchlistStore {
     if (url == null || url.isEmpty) return;
     final items = await _read();
     items[url] = Map<String, dynamic>.from(json);
-    await _write(items);
+    // Hydration: restoring from the cloud must not write the same data back.
+    await _write(items, syncCloud: false);
   }
   static Future<Map<String, Map<String, dynamic>>> _read() async {
     final prefs = await SharedPreferences.getInstance();
@@ -148,9 +149,12 @@ class WatchlistStore {
     }
   }
 
-  static Future<void> _write(Map<String, Map<String, dynamic>> items) async {
+  static Future<void> _write(
+    Map<String, Map<String, dynamic>> items, {
+    bool syncCloud = true,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kList, jsonEncode(items));
-    CloudAccount.instance.scheduleDataSync();
+    if (syncCloud) CloudAccount.instance.scheduleDataSync();
   }
 }

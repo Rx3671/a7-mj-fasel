@@ -644,6 +644,15 @@ class FaselService extends BaseService {
       return cached.$1;
     }
 
+    // 1b. Stream Cache Short Circuit (fresh entries only): hand the already
+    // resolved URL to the player immediately, then keep resolving below so
+    // the quality sheet still gets fresh links. A signed URL that fails to
+    // open is handled by the player's own fallback chain.
+    final cachedStream = _freshStreamUrl(_resolvedStreamUrls, cacheKey);
+    if (cachedStream != null && onStreamReady != null) {
+      onStreamReady(cachedStream);
+    }
+
     // 2. Ultra-Fast Scrape Execution
     if (_inFlightStartupRequests.containsKey(cacheKey)) {
       return _inFlightStartupRequests[cacheKey]!.future;
