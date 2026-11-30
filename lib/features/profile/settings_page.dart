@@ -5,6 +5,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/widgets/content_column.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
+import 'package:fasel_plus/core/widgets/update_dialog.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import 'package:fasel_plus/features/profile/account_settings_page.dart';
@@ -40,12 +41,23 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late UserProfile? _currentProfile;
 
+  bool _checkingUpdate = false;
+  String _appVersion = '';
+
   @override
   void initState() {
     super.initState();
     _currentProfile = widget.profile;
     _loadResumeFlag();
     _loadLocalAccount();
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    final version = await UpdateService.instance.currentVersion();
+    if (mounted && version.isNotEmpty) {
+      setState(() => _appVersion = version);
+    }
   }
 
   bool _resumeEnabled = true;
@@ -85,6 +97,42 @@ class _SettingsPageState extends State<SettingsPage> {
       context,
       CupertinoPageRoute(builder: (_) => LocalListPage(mode: mode)),
     );
+  }
+
+  /// Manual update check: always asks the published manifest and reports the
+  /// result — an update dialog when a newer build exists, otherwise a toast.
+  Future<void> _checkForUpdates() async {
+    if (_checkingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    final manifest = await UpdateService.instance.checkNow();
+    if (!mounted) return;
+    setState(() => _checkingUpdate = false);
+
+    if (manifest == null) {
+      TopNotification.show(
+        context,
+        title: 'التحديثات',
+        message: 'تعذّر التحقق من التحديثات، تحقق من الاتصال',
+        type: NotificationType.error,
+      );
+      return;
+    }
+
+    final currentBuild = await UpdateService.instance.currentBuild();
+    if (!mounted) return;
+
+    if (manifest.build > currentBuild) {
+      await UpdateService.instance.markNotified(manifest);
+      if (!mounted) return;
+      await showAppUpdateDialog(context, manifest);
+    } else {
+      TopNotification.show(
+        context,
+        title: 'التحديثات',
+        message: 'أنت على أحدث إصدار (${manifest.version})',
+        type: NotificationType.success,
+      );
+    }
   }
 
 
@@ -526,6 +574,60 @@ class _SettingsPageState extends State<SettingsPage> {
                   );
                 },
                 showDivider: false,
+              ),
+            ]),
+
+            // App Section
+            _buildSettingsGroup([
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: AppSizes.paddingMedium,
+                  vertical: 4,
+                ),
+                leading: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: AppColors.primary.withValues(alpha: 0.15),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    CupertinoIcons.arrow_down_circle,
+                    color: AppColors.primary,
+                    size: 22,
+                  ),
+                ),
+                title: const Text(
+                  'التحقق من التحديثات',
+                  style: TextStyle(
+                    color: AppColors.onSurface,
+                    fontSize: AppSizes.bodyLarge,
+                  ),
+                ),
+                subtitle: Text(
+                  _appVersion.isEmpty
+                      ? 'آخر إصدار من المتجر'
+                      : 'الإصدار $_appVersion',
+                  style: const TextStyle(
+                    color: Colors.white54,
+                    fontSize: 12,
+                    fontFamily: 'ThmanyahSans',
+                  ),
+                ),
+                trailing: _checkingUpdate
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: AppLoader(
+                          size: AppLoader.tiny,
+                          centered: false,
+                        ),
+                      )
+                    : const Icon(
+                        CupertinoIcons.chevron_forward,
+                        color: Colors.white38,
+                        size: 18,
+                      ),
+                onTap: _checkForUpdates,
               ),
             ]),
 

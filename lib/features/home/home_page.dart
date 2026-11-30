@@ -24,6 +24,7 @@ import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/widgets/shimmer_loader.dart';
 import 'package:fasel_plus/core/widgets/responsive_widgets.dart';
 import 'package:fasel_plus/core/widgets/continue_watching_card.dart';
+import 'package:fasel_plus/core/widgets/update_dialog.dart';
 
 class HomePage extends StatefulWidget {
   final FaselService service;
@@ -35,7 +36,10 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage>
-    with SingleTickerProviderStateMixin, RouteAware {
+    with
+        SingleTickerProviderStateMixin,
+        RouteAware,
+        WidgetsBindingObserver {
   bool _isHomeLoading = true;
   String? _homeError;
   List<SliderSection> _homeSections = [];
@@ -60,6 +64,7 @@ class _HomePageState extends State<HomePage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _currentProfile = widget.profile;
     _initializeData();
     _loadLocalResume();
@@ -73,6 +78,36 @@ class _HomePageState extends State<HomePage>
       curve: Curves.easeOutBack,
       reverseCurve: Curves.easeInCubic,
     );
+
+    // Update check once the first frame is up: it alerts (if a newer build is
+    // published) without delaying the home content.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _autoCheckUpdate());
+  }
+
+  /// Automatic update check on launch and on every return to the app.
+  ///
+  /// Throttled to one request per few hours and shown at most once per
+  /// published build, so a dismissed dialog does not nag on every reopen.
+  Future<void> _autoCheckUpdate() async {
+    if (_updateCheckRunning) return;
+    _updateCheckRunning = true;
+    try {
+      final update = await UpdateService.instance.autoCheck();
+      if (update == null || !mounted) return;
+      await showAppUpdateDialog(context, update);
+      await UpdateService.instance.markNotified(update);
+    } finally {
+      _updateCheckRunning = false;
+    }
+  }
+
+  bool _updateCheckRunning = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_autoCheckUpdate());
+    }
   }
 
   @override
@@ -93,6 +128,7 @@ class _HomePageState extends State<HomePage>
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     routeObserver.unsubscribe(this);
     _moreMenuController?.dispose();
     _moreOverlay?.remove();

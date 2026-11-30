@@ -7,7 +7,7 @@
       "rewrites": [{ "source": "**", "destination": "/index.html" }],
       "headers": [
         {
-          "source": "**/*.@(js|html)",
+          "source": "**/*.@(js|html|json)",
           "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
         }
       ]
