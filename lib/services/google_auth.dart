@@ -101,7 +101,9 @@ class GoogleAuth {
         name: (user.displayName ?? account.displayName ?? '').trim(),
         avatarUrl: user.photoURL ?? account.photoUrl ?? '',
       );
-      unawaited(CloudAccount.instance.hydrateLocal());
+      // Deliberately NO hydrateLocal() here: signing in with Google must not
+      // pull the cloud lists over this device's data. Local stays authoritative;
+      // the cloud is only written to.
 
       debugPrint('[GoogleAuth] signed in as ${user.email}');
       return GoogleAuthResult(GoogleAuthStatus.success, email: user.email);
