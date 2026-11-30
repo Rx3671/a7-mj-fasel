@@ -65,3 +65,7 @@ android/build/
 android/.gradle/
 ios/Pods/
 
+
+# Firebase CLI deploy cache
+.firebase/
+
