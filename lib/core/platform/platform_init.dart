@@ -22,7 +22,11 @@ void initPlatform() {
     windows: true,
     linux: true,
     macOS: true,
-    iOS: true,     // Enabled for high-performance 4K HLS
+    // Native AVPlayer on iOS: libmpv was the source of every stream-open
+    // failure here (analyseduration units, host variant opens, trailer timeout).
+    // The trailer uses `video_player`, so this routes it to AVFoundation, which
+    // is Apple's own HLS engine and the stable choice for this iOS-only app.
+    iOS: false,
     android: true, // Enabled for high-performance 4K HLS
   );
 }

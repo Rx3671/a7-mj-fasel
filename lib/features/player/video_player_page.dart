@@ -253,6 +253,25 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         // A quality switch deliberately opens a new stream; its failure is handled
         // in _changeQuality (revert to auto), not as a fatal player error.
         if (_isChangingQuality) return;
+
+        // One bounded retry on the master/auto playlist before reporting. A
+        // specific quality or a direct movie URL can fail while master plays.
+        if (!_masterFallbackTried) {
+          final master =
+              _watchData?.streamUrl ?? _watchData?.qualities?['تلقائي'];
+          if (master != null &&
+              master.isNotEmpty &&
+              master != _currentResolvedStreamUrl) {
+            _masterFallbackTried = true;
+            VideoLogger.log(
+              PlayerOp.network,
+              'Stream failed, retrying master/auto: $master',
+            );
+            unawaited(_initializePlayer(master, _loadId));
+            return;
+          }
+        }
+
         _stallTimer?.cancel();
         setState(() {
           _isLoading = false;
@@ -291,6 +310,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   /// Fails the load when no frame arrives, instead of spinning forever.
   Timer? _stallTimer;
+
+  /// True once the master/auto playlist has been tried after a stream error.
+  ///
+  /// A resolved quality URL can fail while the master playlist plays fine (the
+  /// exact split the user saw: episodes on auto worked, movies resolved to a
+  /// variant that did not). One bounded retry on the master URL fixes that.
+  bool _masterFallbackTried = false;
   bool _resumeApplied = false;
 
   /// Identity of the item playing, used to keep or drop cached quality links.
@@ -350,6 +376,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _lastSentTime = DateTime.fromMillisecondsSinceEpoch(0);
     _smartDownloadTriggered = false;
     _currentResolvedStreamUrl = null;
+    _masterFallbackTried = false;
 
     try {
       setState(() {
