@@ -350,9 +350,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
             seasonHint: widget.season,
             episodeHint: widget.episode,
             subtitleHint: widget.subtitle,
-            isSeriesHint: widget.dataType == null
-                ? null
-                : widget.dataType == 'series',
+            isSeriesHint: _seriesHint(),
             onStreamReady: (fastStreamUrl) {
               if (currentLoadId != _loadId || !mounted) return;
               if (fastStreamUrl.isNotEmpty && !fastUrlReceived) {
@@ -501,9 +499,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           seasonHint: widget.season,
           episodeHint: widget.episode,
           subtitleHint: widget.subtitle,
-          isSeriesHint: widget.dataType == null
-              ? null
-              : widget.dataType == 'series',
+          isSeriesHint: _seriesHint(),
         )
         .then((data) {
           if (!mounted || data == null) return data;
@@ -1204,6 +1200,22 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     super.dispose();
   }
 
+  /// Whether this playback is a series episode.
+  ///
+  /// dataType is the primary signal, but a card parsed without the site's
+  /// data-type attribute used to arrive as null/movie. The URL is authoritative
+  /// in that case: an episode_id or season_id only ever appears on an episode,
+  /// and treating it as a film made the mirror search the wrong catalogue and
+  /// return no stream at all.
+  bool? _seriesHint() {
+    final uri = Uri.tryParse(widget.watchUrl);
+    final hasEpisodeParam =
+        (uri?.queryParameters.containsKey('episode_id') ?? false) ||
+        (uri?.queryParameters.containsKey('season_id') ?? false);
+    if (hasEpisodeParam) return true;
+    if (widget.dataType == null) return null;
+    return widget.dataType == 'series' || widget.dataType == 'anime';
+  }
   void _onCastServiceChanged() {
     if (mounted) {
       setState(() {});

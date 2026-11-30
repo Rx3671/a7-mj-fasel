@@ -277,9 +277,16 @@ class MirrorStreamService {
     }
     final stopwatch = Stopwatch()..start();
     try {
+      // Bounded: this runs on the playback critical path, and an unbounded wait
+      // is what leaves the player sitting on its loading screen. If the challenge
+      // is not cleared quickly, the normal WebView resolution below still runs.
       // Loading the host is what lets Cloudflare issue cf_clearance.
-      await bridge.grabHtml('$_base/', referer: '$_base/');
-      final cookie = await bridge.cookieHeader('$_base/');
+      await bridge
+          .grabHtml('$_base/', referer: '$_base/')
+          .timeout(const Duration(seconds: 12), onTimeout: () => null);
+      final cookie = await bridge
+          .cookieHeader('$_base/')
+          .timeout(const Duration(seconds: 8), onTimeout: () => '');
       if (cookie.isEmpty) {
         _fail('webview:no-cookie');
         return false;

@@ -98,6 +98,21 @@ class HtmlParser {
         dataPlayback = removeBtn.attributes['data-playback'];
       }
 
+      // Fallback: only continue-watching cards carry the site's own `data-type`.
+      // Episodes listed in "latest episodes" rows have no remove button, so the
+      // type came out null and the player treated an episode as a film — wrong
+      // title line and, worse, a movie search on the mirror that returns nothing.
+      if (dataType == null || dataType.isEmpty) {
+        final lowerLink = (link ?? '').toLowerCase();
+        if (lowerLink.contains('episode_id=') ||
+            lowerLink.contains('season_id=') ||
+            lowerLink.contains('/watch/') ||
+            lowerLink.contains('/episode') ||
+            lowerLink.contains('/series/')) {
+          dataType = 'series';
+        }
+      }
+
       // 6. Genres (for AI tracking)
       List<String> genres = [];
       final genresEl = post.querySelector('.genres');
