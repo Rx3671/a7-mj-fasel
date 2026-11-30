@@ -86,7 +86,13 @@ class LocalAccountStore {
     // One account per device. Keeping a second local account made it trivial to
     // end up signed into a mix of two identities' data.
     if (await current() != null) {
-      return 'يوجد حساب على هذا الجهاز بالفعل — سجّل الخروج ثم احذف الحساب لإنشاء آخر';
+      // The operator can release the lock from the admin page after deleting the
+      // cloud account; that decision is cached locally by the app.
+      final unlocked = await CloudAccount.instance.consumeUnlock();
+      if (!unlocked) {
+        return 'لا يمكنك إنشاء حسابات متعددة بنفس الجهاز';
+      }
+      await releaseDeviceLock();
     }
 
     final prefs = await SharedPreferences.getInstance();
@@ -134,7 +140,7 @@ class LocalAccountStore {
     // One account per device: a different Google account is refused rather than
     // silently taking over an existing install (and mixing two identities' lists).
     if (existing != null && existing.email.toLowerCase() != mail) {
-      return 'هذا الجهاز مرتبط بحساب آخر — سجّل الخروج واحذف الحساب أولاً';
+      return 'لا يمكنك إنشاء حسابات متعددة بنفس الجهاز';
     }
 
     final account = LocalAccount(
@@ -160,7 +166,7 @@ class LocalAccountStore {
     required String avatarUrl,
   }) async {
     final account = await current();
-    if (account == null) return 'لا يوجد حساب محلي';
+    if (account == null) return 'لا يوجد حساب';
     final display = name.trim();
     if (display.length < 2) return 'اسم البروفايل يجب ألا يقل عن حرفين';
     if (display.length > 20) return 'اسم البروفايل يجب ألا يزيد عن 20 حرفاً';
@@ -187,7 +193,7 @@ class LocalAccountStore {
     required String password,
   }) async {
     final account = await current();
-    if (account == null) return 'لا يوجد حساب محلي على هذا الجهاز';
+    if (account == null) return 'لا يوجد حساب على هذا الجهاز';
     if (account.email.toLowerCase() != email.trim().toLowerCase()) {
       return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
     }
@@ -252,6 +258,23 @@ class LocalAccountStore {
       );
     }
     await prefs.setString(_kDataOwner, normalized);
+  }
+  /// Releases the one-account lock from this device without a password.
+  ///
+  /// Only for the case the operator controls: the account was deleted in the
+  /// Firebase console, so the device would otherwise be locked out forever with
+  /// no password to type. The caller must confirm with the user first.
+  static Future<void> releaseDeviceLock() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_kAccount);
+    await prefs.remove(_kPassword);
+    await prefs.remove(_kSignedIn);
+    await prefs.remove(_kDataOwner);
+    await ResumeStore.clear();
+    await ResumeStore.clearFinished();
+    await WatchlistStore.clear();
+    await CloudAccount.instance.signOut();
+    debugPrint('[LocalAccount] device lock released');
   }
   /// Deletes the account and the session.
   static Future<void> remove() async {

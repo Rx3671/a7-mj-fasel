@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>A7 — الأجهزة والحسابات</title>
+<style>
+  :root {
+    --bg: #08080A;
+    --surface: #121216;
+    --surface-2: #1C1C1E;
+    --border: #2C2C35;
+    --gold: #FFC107;
+    --text: #F5F5F7;
+    --muted: #9A9AA5;
+    --danger: #FF6B6B;
+    --ok: #34C759;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, "SF Arabic", "Segoe UI", system-ui, sans-serif;
+    min-height: 100vh;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 24px; border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; background: rgba(8,8,10,.92);
+    backdrop-filter: blur(12px); z-index: 10;
+  }
+  header h1 { font-size: 17px; margin: 0; font-weight: 700; }
+  header .brand { color: var(--gold); }
+  main { padding: 24px; max-width: 980px; margin: 0 auto; }
+  .card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 22px;
+  }
+  .muted { color: var(--muted); font-size: 13px; line-height: 1.7; }
+  button {
+    font: inherit; cursor: pointer; border: 0; border-radius: 999px;
+    padding: 10px 18px; font-weight: 600;
+  }
+  button:disabled { opacity: .45; cursor: default; }
+  .primary { background: var(--gold); color: #000; }
+  .ghost { background: transparent; color: var(--text); border: 1px solid var(--border); }
+  .unlock { background: rgba(52,199,89,.14); color: var(--ok); border: 1px solid rgba(52,199,89,.4); }
+  .unlock:disabled { color: var(--muted); border-color: var(--border); background: transparent; }
+  #devices { display: grid; gap: 12px; margin-top: 20px; }
+  .device {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px 18px;
+  }
+  .device .meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .device .email {
+    font-size: 14px; font-weight: 600; direction: ltr; text-align: right;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .device .sub { font-size: 12px; color: var(--muted); direction: ltr; text-align: right; }
+  .pill {
+    font-size: 11px; padding: 3px 10px; border-radius: 999px;
+    border: 1px solid var(--border); color: var(--muted);
+  }
+  .pill.on { color: var(--ok); border-color: rgba(52,199,89,.5); }
+  .empty { text-align: center; padding: 48px 0; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  #toast {
+    position: fixed; inset-inline: 0; bottom: 24px; margin: auto;
+    width: max-content; max-width: 90vw; padding: 12px 20px;
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 12px; font-size: 13px; opacity: 0; pointer-events: none;
+    transition: opacity .2s ease;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1><span class="brand">A7</span> — الأجهزة والحسابات</h1>
+  <div id="authArea"></div>
+</header>
+
+<main>
+  <div id="login" class="card">
+    <p class="muted">
+      سجّل الدخول بحساب Google الخاص بالإدارة لعرض الأجهزة المسجّلة والسماح
+      بإنشاء حساب جديد على أي جهاز.
+    </p>
+    <div class="row" style="margin-top:16px">
+      <button class="primary" id="signInBtn">الدخول عبر Google</button>
+    </div>
+  </div>
+
+  <div id="panel" style="display:none">
+    <div class="card">
+      <div class="row" style="justify-content:space-between">
+        <div>
+          <strong>الأجهزة المسجّلة</strong>
+          <div class="muted" id="count"></div>
+        </div>
+        <button class="ghost" id="refreshBtn">تحديث</button>
+      </div>
+      <div id="devices"></div>
+      <div class="empty" id="empty" style="display:none">
+        لا توجد أجهزة مسجّلة بعد. يظهر الجهاز هنا بعد أول تسجيل دخول داخل التطبيق.
+      </div>
+    </div>
+  </div>
+</main>
+
+<div id="toast"></div>
+
+<script src="firebase-config.js"></script>
+<script type="module">
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
+import {
+  getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged,
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
+import {
+  getFirestore, collection, onSnapshot, doc, updateDoc, serverTimestamp,
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+
+const firebaseConfig = window.FIREBASE_CONFIG;
+if (!firebaseConfig || firebaseConfig.appId === 'REPLACE_WITH_WEB_APP_ID') {
+  document.getElementById('login').innerHTML =
+    '<p class="muted">لم يتم إعداد تطبيق الويب بعد: افتح ' +
+    '<code>admin-web/firebase-config.js</code> وضع قيم تطبيق Web من ' +
+    'Firebase Console، ثم أعد النشر.</p>';
+  throw new Error('firebase web config missing');
+}
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+const $ = (id) => document.getElementById(id);
+let unsubscribe = null;
+
+function toast(message) {
+  const el = $('toast');
+  el.textContent = message;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 2600);
+}
+
+function fmtDate(value) {
+  if (!value) return '—';
+  const date = value.toDate ? value.toDate() : new Date(value);
+  return date.toLocaleString('ar-SA');
+}
+
+$('signInBtn').onclick = async () => {
+  try {
+    await signInWithPopup(auth, new GoogleAuthProvider());
+  } catch (error) {
+    toast('تعذّر تسجيل الدخول: ' + (error.code || error.message));
+  }
+};
+
+$('refreshBtn').onclick = () => toast('القائمة تتحدّث تلقائياً.');
+
+onAuthStateChanged(auth, (user) => {
+  if (unsubscribe) { unsubscribe(); unsubscribe = null; }
+
+  if (!user) {
+    $('login').style.display = '';
+    $('panel').style.display = 'none';
+    $('authArea').innerHTML = '';
+    return;
+  }
+
+  $('login').style.display = 'none';
+  $('panel').style.display = '';
+
+  const out = document.createElement('button');
+  out.className = 'ghost';
+  out.textContent = 'خروج';
+  out.onclick = () => signOut(auth);
+  $('authArea').innerHTML = '';
+  $('authArea').appendChild(out);
+
+  unsubscribe = onSnapshot(
+    collection(db, 'devices'),
+    (snapshot) => {
+      const rows = [];
+      snapshot.forEach((d) => rows.push({ id: d.id, ...d.data() }));
+      rows.sort((a, b) => String(a.email || '').localeCompare(String(b.email || '')));
+
+      $('count').textContent = `${rows.length} جهاز`;
+      $('empty').style.display = rows.length ? 'none' : '';
+      render(rows);
+    },
+    (error) => {
+      $('devices').innerHTML =
+        `<div class="empty">تعذّر قراءة القائمة: ${error.code || error.message}</div>`;
+    },
+  );
+});
+
+function render(rows) {
+  const host = $('devices');
+  host.innerHTML = '';
+
+  for (const row of rows) {
+    const allowed = row.allowNewAccount === true;
+
+    const el = document.createElement('div');
+    el.className = 'device';
+
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.innerHTML = `
+      <span class="email">${escapeHtml(row.email || row.id)}</span>
+      <span class="sub">${escapeHtml(row.platform || '—')} · ${escapeHtml(row.appVersion || '')}</span>
+      <span class="sub">آخر ظهور: ${fmtDate(row.lastSeen)}</span>
+    `;
+
+    const side = document.createElement('div');
+    side.className = 'row';
+
+    const pill = document.createElement('span');
+    pill.className = 'pill' + (allowed ? ' on' : '');
+    pill.textContent = allowed ? 'مسموح بإنشاء حساب' : 'مقفل';
+    side.appendChild(pill);
+
+    const btn = document.createElement('button');
+    btn.className = 'unlock';
+    btn.disabled = allowed;
+    btn.textContent = allowed ? 'تم السماح' : 'السماح بحساب جديد';
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        await updateDoc(doc(db, 'devices', row.id), {
+          allowNewAccount: true,
+          allowNewAccountAt: serverTimestamp(),
+        });
+        toast('تم السماح بإنشاء حساب جديد لهذا الجهاز.');
+      } catch (error) {
+        btn.disabled = false;
+        toast('تعذّر التحديث: ' + (error.code || error.message));
+      }
+    };
+    side.appendChild(btn);
+
+    el.appendChild(meta);
+    el.appendChild(side);
+    host.appendChild(el);
+  }
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[c]));
+}
+</script>
+</body>
+</html>

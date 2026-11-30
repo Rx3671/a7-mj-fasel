@@ -3,20 +3,34 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // The app stores everything for one user in a single document:
-    // users/{uid} holds the profile plus the watchlist, resume and finished
-    // lists. One document means one read and one write per sync, which is the
-    // cheapest shape on the free tier.
-    //
-    // Access is owner-only: the request must be authenticated and the document
-    // id must be that user's own auth uid. No client can read or write another
-    // user's row, and nothing outside /users is reachable at all.
+    // One document per user: profile plus the watchlist, resume and finished
+    // lists. One read and one write per sync — the cheapest shape on the free
+    // tier. Owner-only: the document id must be the caller's own auth uid.
     match /users/{uid} {
       allow read, create, update, delete:
         if request.auth != null && request.auth.uid == uid;
     }
 
-    // Everything else is closed by default.
+    // One document per device, keyed by a locally generated device id.
+    //
+    // Written by the app right after sign-in and listed by the admin page. The
+    // only field the admin page sets is `allowNewAccount`, which the app reads to
+    // release its one-account-per-device lock after an account was deleted.
+    match /devices/{deviceId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.deviceId == deviceId;
+      allow update: if request.auth != null
+        // A device may refresh its own metadata, but may not clear the admin's
+        // unlock decision by rewriting the whole document.
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly([
+               'email', 'name', 'platform', 'appVersion', 'lastSeen',
+               'ownerUid', 'allowNewAccount',
+             ]);
+      allow delete: if request.auth != null;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

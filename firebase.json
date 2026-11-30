@@ -1,0 +1,19 @@
+{
+  "hosting": [
+    {
+      "target": "mj-a7-fasel",
+      "public": "admin-web",
+      "ignore": ["firebase.json", "**/.*", "**/node_modules/**", "**/README.md"],
+      "rewrites": [{ "source": "**", "destination": "/index.html" }],
+      "headers": [
+        {
+          "source": "**/*.@(js|html)",
+          "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+        }
+      ]
+    }
+  ],
+  "firestore": {
+    "rules": "firestore.rules"
+  }
+}

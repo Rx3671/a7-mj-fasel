@@ -1,0 +1,12 @@
+{
+  "projects": {
+    "default": "duomatch-bb--ai"
+  },
+  "targets": {
+    "duomatch-bb--ai": {
+      "hosting": {
+        "mj-a7-fasel": ["mj-a7-fasel"]
+      }
+    }
+  }
+}

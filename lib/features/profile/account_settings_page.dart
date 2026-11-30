@@ -106,7 +106,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
           style: TextStyle(fontFamily: 'ThmanyahSans'),
         ),
         content: const Text(
-          'سيُحذف الحساب وبياناته المحلية (قائمتي، متابعة المشاهدة) نهائياً. '
+          'سيُحذف الحساب وبياناته السحابية (قائمتي، متابعة المشاهدة) نهائياً. '
           'لا يمكن التراجع.',
           style: TextStyle(fontFamily: 'ThmanyahSans'),
         ),
@@ -158,7 +158,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
         body: account == null
             ? const Center(
                 child: Text(
-                  'لا يوجد حساب محلي',
+                  'لا يوجد حساب',
                   style: TextStyle(color: Colors.white54),
                 ),
               )

@@ -102,7 +102,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
         body: account == null
             ? const Center(
                 child: Text(
-                  'لا يوجد حساب محلي',
+                  'لا يوجد حساب',
                   style: TextStyle(color: Colors.white54),
                 ),
               )

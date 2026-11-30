@@ -10,6 +10,7 @@ import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/google_auth.dart';
+import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/core/widgets/tv_text_field.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
@@ -194,6 +195,105 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     }
   }
 
+  /// Password recovery.
+  ///
+  /// Firebase owns the cloud copy, so a reset e-mail is the only real recovery.
+  /// For an account that was never mirrored, the dialog offers the documented
+  /// alternative: release the device lock and start fresh.
+  Future<void> _forgotPassword() async {
+    final controller = TextEditingController(text: _emailController.text.trim());
+    final action = await showCupertinoDialog<String>(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        title: const Text(
+          'نسيت كلمة المرور',
+          style: TextStyle(fontFamily: 'ThmanyahSans'),
+        ),
+        content: Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'أدخل بريدك لإرسال رابط الاستعادة من Firebase.',
+                style: TextStyle(fontFamily: 'ThmanyahSans', fontSize: 13),
+              ),
+              const SizedBox(height: 10),
+              CupertinoTextField(
+                controller: controller,
+                placeholder: 'البريد الإلكتروني',
+                keyboardType: TextInputType.emailAddress,
+                textDirection: TextDirection.ltr,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(context, 'reset'),
+            child: const Text('إرسال الرابط'),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () => Navigator.pop(context, 'release'),
+            child: const Text('حذف الحساب والبدء من جديد'),
+          ),
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('إلغاء'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || action == null) return;
+
+    if (action == 'release') {
+      final sure = await showCupertinoDialog<bool>(
+        context: context,
+        builder: (context) => CupertinoAlertDialog(
+          title: const Text(
+            'حذف الحساب',
+            style: TextStyle(fontFamily: 'ThmanyahSans'),
+          ),
+          content: const Text(
+            'ستُحذف بيانات هذا الحساب نهائياً ثم يمكنك إنشاء حساب جديد.',
+            style: TextStyle(fontFamily: 'ThmanyahSans'),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('إلغاء'),
+            ),
+            CupertinoDialogAction(
+              isDestructiveAction: true,
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('حذف'),
+            ),
+          ],
+        ),
+      );
+      if (sure != true || !mounted) return;
+      await LocalAccountStore.releaseDeviceLock();
+      if (!mounted) return;
+      _emailController.clear();
+      _showErrorDialog(
+        title: 'تم',
+        message: 'حُذف الحساب. يمكنك الآن إنشاء حساب جديد.',
+      );
+      return;
+    }
+
+    final email = controller.text.trim();
+    if (email.isEmpty) return;
+    final sent = await CloudAccount.instance.sendPasswordReset(email);
+    if (!mounted) return;
+    _showErrorDialog(
+      title: sent ? 'تم الإرسال' : 'تعذّر الإرسال',
+      message: sent
+          ? 'أرسلنا رابط استعادة كلمة المرور إلى .'
+          : 'لا يوجد حساب سحابي لهذا البريد. استخدم «حذف الحساب والبدء من جديد».',
+    );
+  }
   Future<void> _openHome() async {
     final account = await LocalAccountStore.current();
     if (!mounted || account == null) return;
@@ -462,6 +562,21 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         ),
         const SizedBox(height: 14),
 
+        // Forgot password: Firebase can reset an account that was mirrored to the
+        // cloud; a local-only account has no reset path, so the dialog explains
+        // the delete-and-restart route.
+        TextButton(
+          onPressed: _isLoading ? null : _forgotPassword,
+          child: Text(
+            'نسيت كلمة المرور؟',
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.6),
+              fontSize: 13,
+              fontFamily: 'ThmanyahSans',
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
         // Create account — still the local path, separate from Google.
         TextButton(
           onPressed: _isLoading
