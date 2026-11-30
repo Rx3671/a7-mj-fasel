@@ -72,13 +72,6 @@
 	<array>
 		<string>http</string>
 		<string>https</string>
-		<!-- Store-app schemes probed by StoreLicenseGuard. Each must match a
-		     scheme the A7 store app actually registers; a scheme the app does
-		     not declare is simply reported as absent. -->
-		<string>a7</string>
-		<string>a7store</string>
-		<string>a7plus</string>
-		<string>com.a77.ahmed.a7</string>
 	</array>
 
 	<!-- Local data: keep the session, watchlist and posters out of iCloud

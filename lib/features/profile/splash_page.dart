@@ -3,8 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/features/profile/welcome_page.dart';
-import 'package:fasel_plus/features/profile/store_lock_page.dart';
-import 'package:fasel_plus/services/store_license_guard.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
@@ -50,30 +48,6 @@ class _SplashPageState extends State<SplashPage>
 
     await Future.delayed(const Duration(milliseconds: 2000));
     if (!mounted) return;
-
-    // Licence gate: the A7 store app must be installed. Checked before the
-    // introduction and before the local account, so an unlicensed install never
-    // reaches the app at all.
-    final license = await StoreLicenseGuard.check();
-    if (!mounted) return;
-    if (license == StoreLicense.notInstalled) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => StoreLockPage(
-            onRetry: () async {
-              final again = await StoreLicenseGuard.check();
-              if (!context.mounted) return;
-              if (again != StoreLicense.notInstalled) {
-                Navigator.of(context).pushReplacement(
-                  MaterialPageRoute(builder: (_) => const SplashPage()),
-                );
-              }
-            },
-          ),
-        ),
-      );
-      return;
-    }
 
     // First run: explain what the app does and that storage is local today.
     // Shown before the auth gate so a new install sees it before signing in.
