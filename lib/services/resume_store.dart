@@ -83,10 +83,11 @@ class ResumeStore {
   /// Below this the stored position is meaningless.
   /// How far into a title the viewer must be before it counts as progress.
   ///
-  /// Five minutes: opening a film or episode and closing it after a few seconds
-  /// should not push anything into "متابعة المشاهدة". Measured against the
-  /// position in the media, so it applies to every entry point.
-  static const int minMs = 5 * 60 * 1000;
+  /// One minute. Five was too strict: a viewer who watched a couple of minutes
+  /// saw an empty «متابعة المشاهدة» row and nothing reached the cloud, which
+  /// looked like the feature was broken. The finished rule still requires passing
+  /// the midpoint, so a short clip cannot be marked finished from this.
+  static const int minMs = 60 * 1000;
 
   /// Above this the title counts as finished and restarts from zero.
   static const double maxFraction = 0.95;

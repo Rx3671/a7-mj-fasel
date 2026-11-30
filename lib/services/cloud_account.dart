@@ -244,6 +244,10 @@ class CloudAccount {
         'finished': finished.map((e) => e.toJson()).toList(),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+      debugPrint(
+        '[Cloud] synced watchlist=${watchlist.length} '
+        'resume=${resume.length} finished=${finished.length}',
+      );
     } catch (e) {
       debugPrint('[Cloud] data mirror failed: $e');
     }

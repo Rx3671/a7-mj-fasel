@@ -13,8 +13,8 @@ void main() {
 
   const title = 'Breaking Bad';
 
-  /// Anything at or past the five-minute mark counts as real progress.
-  const watched = 6 * 60; // 360 s
+  /// Anything at or past the one-minute mark counts as real progress.
+  const watched = 2 * 60; // 120 s
 
   Future<void> save(
     int seconds, {
@@ -58,13 +58,13 @@ void main() {
     });
   });
 
-  group('five-minute threshold', () {
-    test('is five minutes', () {
-      expect(ResumeStore.minMs, 5 * 60 * 1000);
+  group('one-minute threshold', () {
+    test('is one minute', () {
+      expect(ResumeStore.minMs, 60 * 1000);
     });
 
-    test('nothing is recorded under five minutes', () async {
-      await save(4 * 60); // 4 min
+    test('nothing is recorded under one minute', () async {
+      await save(30); // 30 s
       expect(await ResumeStore.all(), isEmpty);
       expect(
         await ResumeStore.resumeFor(title: title, season: 1, episode: 2),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import 'package:fasel_plus/core/widgets/shared_movie_card.dart';
 import 'package:fasel_plus/features/profile/watchlist_page.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart' hide AppColors;
 import 'package:fasel_plus/core/extensions/layout_extension.dart';
+import 'package:fasel_plus/core/navigation/route_observer.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/widgets/shimmer_loader.dart';
 import 'package:fasel_plus/core/widgets/responsive_widgets.dart';
@@ -33,7 +35,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, RouteAware {
   bool _isHomeLoading = true;
   String? _homeError;
   List<SliderSection> _homeSections = [];
@@ -74,7 +76,24 @@ class _HomePageState extends State<HomePage>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) routeObserver.subscribe(this, route);
+  }
+
+  /// Fires when the player (or the details page) is popped back to home.
+  ///
+  /// Without this the «متابعة المشاهدة» row was built once in initState and only
+  /// refreshed after a full restart, so a title just watched never appeared.
+  @override
+  void didPopNext() {
+    unawaited(_loadLocalResume());
+  }
+
+  @override
   void dispose() {
+    routeObserver.unsubscribe(this);
     _moreMenuController?.dispose();
     _moreOverlay?.remove();
     _moreOverlay = null;
