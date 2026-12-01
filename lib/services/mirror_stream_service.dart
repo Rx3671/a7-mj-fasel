@@ -437,6 +437,8 @@ class MirrorStreamService {
   ///
   /// Used by callers that only hold the URL (a saved download): the page is the
   /// only valid Referer for a link minted on it.
+  String? get lastMintPage => _lastMintPage;
+
   Future<String?> mintPageFor(String streamUrl) async {
     if (streamUrl.isEmpty || _lastMintPage == null) return null;
     return _lastMintPage;
@@ -454,6 +456,85 @@ class MirrorStreamService {
       episodeNumber: episodeNumber,
     );
     return playback?.qualities;
+  }
+
+  /// Fresh signature for the same item, without repeating the search chain.
+  ///
+  /// A refused stream (`403`, `CoreMediaErrorDomain -12660`) is a link from an
+  /// earlier resolution: bound to another IP or older than six hours. Every
+  /// token issued on the episode page is usually still valid, and the page
+  /// shapes the URLs to *this* client — so the page is asked again and its
+  /// player page minted, instead of resolving an episode page that an index
+  /// entry may still hand back unchanged.
+  Future<Map<String, String>?> renewQualities({
+    required String title,
+    String? subtitle,
+    required bool isSeries,
+    String? watchUrlHint,
+    int? seasonHint,
+    int? episodeHint,
+  }) async {
+    final context = _contextFrom(
+      WatchPageData(title: title, subtitle: subtitle),
+      isSeries,
+      title,
+      subtitle,
+      watchUrlHint: watchUrlHint,
+      seasonHint: seasonHint,
+      episodeHint: episodeHint,
+    );
+    if (context == null) return null;
+
+    // Only pages the mirror itself served can be re-opened; the hint is a
+    // faselplus watch URL and is worth nothing here.
+    final pageUrl = _lastMintPage;
+    if (pageUrl != null && _isGatewayHost(pageUrl) == false) {
+      final urls = await _playerTokens(pageUrl, fresh: true);
+      for (final token in urls.take(_maxPlayerServers)) {
+        final qualities = await _mintLegacyToken(token, pageUrl);
+        if (qualities.isNotEmpty) {
+          _lastMintPage = token;
+          AppLogger.info('Mirror', 'Re-minted ${qualities.length} qualities on ${Uri.parse(pageUrl).path}');
+          return qualities;
+        }
+        final buttons = await _mintInWebView(token);
+        if (buttons != null && buttons.isNotEmpty) {
+          _lastMintPage = token;
+          return buttons;
+        }
+      }
+      if (urls.isEmpty) _fail('renew:no-token');
+    }
+
+    return resolveQualities(
+      title: context.seriesTitle,
+      isSeries: context.isSeries,
+      seasonNumber: context.seasonNumber,
+      episodeNumber: context.episodeNumber,
+    );
+  }
+
+  /// The plain-HTTP half of a re-mint. Empty on any refusal.
+  Future<Map<String, String>> _mintLegacyToken(String token, String pageUrl) async {
+    var html = await _get(playerUrl: token, referer: pageUrl);
+    if (html == null) return const {};
+    if (looksLikeWaitPage(html)) {
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      html = await _get(playerUrl: token, referer: pageUrl);
+      if (html == null || looksLikeWaitPage(html)) return const {};
+    }
+    return _parseQualitiesOffThread(html);
+  }
+
+  Future<Map<String, String>?> _mintInWebView(String token) async {
+    if (!HiddenWebViewBridge.isSupported) return null;
+    try {
+      final buttons = await HiddenWebViewBridge.instance.grabQualityButtons(token);
+      return buttons == null || buttons.isEmpty ? null : buttons;
+    } catch (error) {
+      AppLogger.warning('Mirror', 'Re-mint through the renderer failed: $error');
+      return null;
+    }
   }
 
   Future<_MirrorPlayback?> _resolvePlayback({
@@ -1131,9 +1212,14 @@ class MirrorStreamService {
   }
 
   /// Episode/movie page → ordered `/video_player?player_token=…` URLs.
-  Future<List<String>> _playerTokens(String pageUrl) async {
-    final cached = _playerTokenCache.get(pageUrl);
-    if (cached != null) return cached;
+  ///
+  /// [fresh] drops the cached tokens: a re-mint must not reopen the
+  /// `video_player` document that already produced the refused link.
+  Future<List<String>> _playerTokens(String pageUrl, {bool fresh = false}) async {
+    if (!fresh) {
+      final cached = _playerTokenCache.get(pageUrl);
+      if (cached != null) return cached;
+    }
 
     final html = await _fetchHtml(pageUrl, referer: '$_base/');
     if (html == null) return const [];

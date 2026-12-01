@@ -266,6 +266,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// not "gone": re-minting once is the recovery, and a second failure is real.
   bool _signatureRenewed = false;
 
+  /// True while a fresh signature is being requested, so one refusal cannot
+  /// start a second re-mint.
+  bool _renewing = false;
+
   /// Guards the one-shot "ended" reaction so a completed stream only fires once.
   bool _completedHandled = false;
 
@@ -328,6 +332,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _currentResolvedStreamUrl = null;
     _masterFallbackTried = false;
     _signatureRenewed = false;
+    _renewing = false;
 
     try {
       setState(() {
@@ -584,10 +589,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _lastPlayerError = message;
     VideoLogger.error('Player error: $message');
     if (!mounted) return;
-    // A refused signature is fixed by a new one, which only the service can
-    // mint; retrying the same URL (master fallback or reload) cannot help.
-    if (!_isChangingQuality && _renewSignature(message)) {
+    // Already re-minted and refused again: try another quality, then report.
+    if (_renewSignature(message)) {
       _errorHandled = true;
+      if (_signatureRenewed && !_renewing) {
+        unawaited(_openNextQuality(message));
+      }
       return;
     }
     // Ignore transient mid-play errors once frames are already advancing.
@@ -641,7 +648,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     VideoLogger.error('Player open failed', error);
 
     // A refused signature: re-mint once rather than retrying the same URL.
-    if (_renewSignature(_lastPlayerError)) return;
+    if (_renewSignature(_lastPlayerError)) {
+      _errorHandled = true;
+      if (_signatureRenewed && !_renewing) unawaited(_openNextQuality(_lastPlayerError));
+      return;
+    }
 
     // One bounded retry on the master/auto playlist before reporting.
     if (!_masterFallbackTried) {
@@ -699,47 +710,86 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         message.toLowerCase().contains('forbidden');
   }
 
-  /// Re-mints the link and reopens it. Returns false when it does not apply, so
-  /// the caller keeps its normal retry chain (one re-mint per open).
+  /// Re-mints and reopens. Returns false when it does not apply, so the caller
+  /// keeps its normal retry chain.
   bool _renewSignature(String? message) {
     if (!_isAuthorizationFailure(message)) return false;
-    if (_signatureRenewed) {
-      _stallTimer?.cancel();
-      setState(() {
-        _isLoading = false;
-        _hasError = true;
-        _errorMessage = 'رفض خادم البث الوصول بعد تحديث الرابط.\n$message';
-      });
+    if (!_renewing) {
+      unawaited(_renewAndReopen(message));
       return true;
     }
-    _signatureRenewed = true;
+    // A re-mint is already running; its answer goes through the counters.
+    return _signatureRenewed;
+  }
+
+  /// Requests one fresh link for the item and reopens it.
+  ///
+  /// Only the page is asked again ([FaselService.renewStreamData]), not the whole
+  /// chain: re-resolving can stop at an indexed episode page and hand back the
+  /// very link that was refused. A successful re-mint restores the retry budget,
+  /// because the stale link was the fault, not the open.
+  ///
+  /// A fresh link can be refused too — that is what a `403` on every asset means
+  /// — so the caller keeps its chain, which ends at another quality.
+  Future<void> _renewAndReopen(String? failure) async {
+    _renewing = true;
     VideoLogger.log(PlayerOp.network, 'Authorization refused, re-minting stream');
     final loadId = _loadId;
-    unawaited(() async {
-      final data = await widget.service.fetchWatchStartupData(
-        widget.watchUrl,
-        seriesTitleHint: widget.title,
-        seasonHint: widget.season,
-        episodeHint: widget.episode,
-        subtitleHint: widget.subtitle,
+    try {
+      final data = await widget.service.renewStreamData(
+        watchUrl: widget.watchUrl,
+        title: widget.title,
+        subtitle: widget.subtitle,
         isSeriesHint: _seriesHint(),
+        seasonHint: _resumeSeasonNumber(),
+        episodeHint: _resumeEpisodeNumber(),
       );
       if (!mounted || loadId != _loadId) return;
       final url = data?.qualities?[_currentQualityLabel] ?? data?.streamUrl;
       if (data != null) _watchData = data;
       if (url == null || url.isEmpty) {
-        // Report with the real reason now that the retry budget is spent.
+        // Nothing usable came back: report with the engine's own words.
+        _stallTimer?.cancel();
         setState(() {
           _isLoading = false;
           _hasError = true;
-          _errorMessage = message ?? 'تعذّر تشغيل الفيديو';
+          _errorMessage = _errorText(failure);
         });
         return;
       }
+      _signatureRenewed = true;
+      _autoRetryCount = 0;
       _errorHandled = false;
-      await _initializePlayer(url, _loadId);
-    }());
-    return true;
+      await _initializePlayer(url, loadId);
+    } finally {
+      _renewing = false;
+    }
+  }
+
+  /// Opens the next quality after a fresh signature was refused as well.
+  ///
+  /// Every link is signed together, so a label the page does not actually serve
+  /// is the remaining candidate; the buttons to switch are offered anyway.
+  Future<void> _openNextQuality(String? failure) async {
+    final qualities = _watchData?.qualities;
+    final next = qualities?.entries
+        .where((e) => e.key != _currentQualityLabel && e.value.isNotEmpty)
+        .firstOrNull;
+    if (next == null) {
+      _stallTimer?.cancel();
+      setState(() {
+        _isLoading = false;
+        _hasError = true;
+        _errorMessage = _errorText(failure);
+      });
+      return;
+    }
+    VideoLogger.log(PlayerOp.network, 'Switching to quality "${next.key}"');
+    _currentQualityLabel = next.key;
+    _signatureRenewed = true;
+    _autoRetryCount = 0;
+    _errorHandled = false;
+    await _initializePlayer(next.value, _loadId);
   }
 
   /// Fails a load that produced no frames.

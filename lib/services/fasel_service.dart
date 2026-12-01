@@ -775,6 +775,41 @@ class FaselService extends BaseService {
   Future<Map<String, String>> streamRequestHeaders(Uri page, {String? referer}) =>
       _mirror.streamRequestHeaders(page, referer: referer);
 
+  /// Fresh signature for one item, without the search/series/episode chain.
+  ///
+  /// The signature inside a stream URL carries the client IP and dies after six
+  /// hours, and `CoreMediaErrorDomain -12660` (`403`) is what the CDN answers to
+  /// either. Re-running the whole chain stops at whatever index entry is still
+  /// cached, so it can hand back a link from an earlier resolution; the page
+  /// the link was minted on is the one thing that must be asked again.
+  Future<WatchPageData?> renewStreamData({
+    required String watchUrl,
+    String? title,
+    String? subtitle,
+    bool? isSeriesHint,
+    int? seasonHint,
+    int? episodeHint,
+  }) async {
+    final absUrl = _toAbsoluteWatchUrl(watchUrl);
+    final quality = await _mirror.renewQualities(
+      title: title ?? '',
+      subtitle: subtitle,
+      isSeries: isSeriesHint ?? false,
+      watchUrlHint: absUrl,
+      seasonHint: seasonHint,
+      episodeHint: episodeHint,
+    );
+    final url = quality?.values.firstWhere((value) => value.isNotEmpty);
+    if (quality == null || url == null) return null;
+    return WatchPageData(
+      title: title ?? '',
+      subtitle: subtitle,
+      streamUrl: url,
+      qualities: quality,
+      streamReferer: _mirror.lastMintPage,
+    );
+  }
+
 
   /// Invalidate cached watch data for a specific URL.
   void invalidateWatchPageCache(String watchUrl) {
