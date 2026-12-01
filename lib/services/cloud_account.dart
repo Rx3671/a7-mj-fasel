@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:convert' show utf8;
 import 'dart:math' show Random;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:crypto/crypto.dart' show sha256;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -13,6 +11,7 @@ import 'package:flutter/foundation.dart' show debugPrint, defaultTargetPlatform;
 import 'package:fasel_plus/firebase_options.dart';
 import 'package:fasel_plus/services/resume_store.dart';
 import 'package:fasel_plus/services/watchlist_store.dart';
+import 'package:fasel_plus/services/subscription_access.dart';
 
 /// Best-effort cloud mirror for the local account and its data.
 ///
@@ -81,24 +80,41 @@ class CloudAccount {
 
   /// Creates the Firebase account, falling back to sign-in when it already
   /// exists (the local account was made offline, or on another install).
-  Future<void> register({
+  Future<bool> register({
     required String email,
     required String password,
     required String name,
     required String avatarUrl,
     required DateTime createdAt,
+    bool requireNew = false,
   }) async {
-    if (!await init()) return;
-    final user = await _createOrSignIn(email, password);
-    if (user == null) return;
+    if (!await init()) return false;
+    User? user;
+    if (requireNew) {
+      try {
+        user = (await auth.createUserWithEmailAndPassword(
+          email: email,
+          password: password,
+        )).user;
+      } on FirebaseAuthException catch (e) {
+        debugPrint('[Cloud] registration failed (${e.code})');
+        return false;
+      } catch (e) {
+        debugPrint('[Cloud] registration failed: $e');
+        return false;
+      }
+    } else {
+      user = await _createOrSignIn(email, password);
+    }
+    if (user == null) return false;
     try {
       await _doc(user.uid).set({
         'schemaVersion': 1,
         'email': email,
+        'passwordHash': FieldValue.delete(),
         'name': name,
         'avatar': avatarUrl,
         'createdAt': createdAt.toIso8601String(),
-        'passwordHash': _hash(password),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       // Register the device as part of account creation too: only the sign-in
@@ -110,6 +126,7 @@ class CloudAccount {
     } catch (e) {
       debugPrint('[Cloud] register mirror failed: $e');
     }
+    return true;
   }
 
   /// Signs into Firebase, creating the cloud account when this device has a
@@ -118,15 +135,35 @@ class CloudAccount {
   /// This is what makes the manual e-mail/password path produce a real Firebase
   /// session: a local account created before Firebase existed (or while offline)
   /// would otherwise sign in locally and never sync.
-  Future<bool> signIn(String email, String password) async {
+  Future<bool> signIn(
+    String email,
+    String password, {
+    bool allowCreate = true,
+  }) async {
     if (!await init()) return false;
-    final user = await _createOrSignIn(email, password);
+    User? user;
+    if (allowCreate) {
+      user = await _createOrSignIn(email, password);
+    } else {
+      try {
+        user = (await auth.signInWithEmailAndPassword(
+          email: email,
+          password: password,
+        )).user;
+      } on FirebaseAuthException catch (e) {
+        debugPrint('[Cloud] sign-in failed (${e.code})');
+        return false;
+      } catch (e) {
+        debugPrint('[Cloud] sign-in failed: $e');
+        return false;
+      }
+    }
     if (user == null) return false;
     try {
       await _doc(user.uid).set({
         'schemaVersion': 1,
         'email': email,
-        'passwordHash': _hash(password),
+        'passwordHash': FieldValue.delete(),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       // Keep the admin page's device list current, and pick up any unlock the
@@ -194,18 +231,29 @@ class CloudAccount {
     }
   }
 
-  Future<void> changePassword(String newPassword) async {
-    if (!await init()) return;
+  Future<bool> changePassword(
+    String newPassword, {
+    required String currentPassword,
+  }) async {
+    if (!await init()) return false;
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    final email = user?.email;
+    if (user == null || email == null) return false;
     try {
+      final credential = EmailAuthProvider.credential(
+        email: email,
+        password: currentPassword,
+      );
+      await user.reauthenticateWithCredential(credential);
       await user.updatePassword(newPassword);
       await _doc(user.uid).set({
-        'passwordHash': _hash(newPassword),
+        'passwordHash': FieldValue.delete(),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
+      return true;
     } catch (e) {
-      debugPrint('[Cloud] password mirror failed: $e');
+      debugPrint('[Cloud] password update failed: $e');
+      return false;
     }
   }
 
@@ -222,7 +270,8 @@ class CloudAccount {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return 'لا توجد جلسة دخول';
     final oldEmail = user.email;
-    if (oldEmail == null || oldEmail.isEmpty) return 'تعذّر تحديد البريد الحالي';
+    if (oldEmail == null || oldEmail.isEmpty)
+      return 'تعذّر تحديد البريد الحالي';
 
     // Google accounts carry their identity from Google; changing it here would
     // break the sign-in provider.
@@ -283,7 +332,10 @@ class CloudAccount {
   }
 
   /// Publishes this device so the admin page can list it and unlock it.
-  Future<void> publishDevice({required String email, required String name}) async {
+  Future<void> publishDevice({
+    required String email,
+    required String name,
+  }) async {
     if (!await init()) return;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
@@ -336,8 +388,10 @@ class CloudAccount {
     if (uid == null) return;
     try {
       final id = await deviceId();
-      final snap =
-          await FirebaseFirestore.instance.collection('devices').doc(id).get();
+      final snap = await FirebaseFirestore.instance
+          .collection('devices')
+          .doc(id)
+          .get();
       final data = snap.data();
       if (data == null) return;
       if (data['allowNewAccount'] == true) {
@@ -357,6 +411,7 @@ class CloudAccount {
     if (allowed) await prefs.remove(_kUnlockAllowed);
     return allowed;
   }
+
   /// Emails a Firebase password-reset link for [email].
   ///
   /// Returns true when Firebase accepted the request. The local account keeps its
@@ -401,10 +456,15 @@ class CloudAccount {
     _syncTimer?.cancel();
     _lastCloudSyncAt = null;
     _syncedWatchlistRevision = _watchlistRevision;
+    final user = FirebaseAuth.instance.currentUser;
+    final subscription = SubscriptionAccess();
     try {
+      await subscription.endSession(user);
       await FirebaseAuth.instance.signOut();
     } catch (e) {
       debugPrint('[Cloud] sign-out failed: $e');
+    } finally {
+      subscription.close();
     }
   }
 
@@ -429,9 +489,11 @@ class CloudAccount {
   void scheduleDataSync({bool watchlistChanged = true}) {
     if (watchlistChanged) _watchlistRevision++;
     if (!_enabled && _initialization == null) {
-      unawaited(init().then((ok) {
-        if (ok) scheduleDataSync(watchlistChanged: false);
-      }));
+      unawaited(
+        init().then((ok) {
+          if (ok) scheduleDataSync(watchlistChanged: false);
+        }),
+      );
       return;
     }
     if (!_enabled || auth.currentUser == null) return;
@@ -460,8 +522,8 @@ class CloudAccount {
     // While watching, keep at least the minimum gap between writes. A forced
     // flush (pause/exit) skips the gap.
     if (!force && _lastCloudSyncAt != null) {
-      final remaining = _minCloudSyncGap -
-          DateTime.now().difference(_lastCloudSyncAt!);
+      final remaining =
+          _minCloudSyncGap - DateTime.now().difference(_lastCloudSyncAt!);
       if (remaining > Duration.zero) {
         _syncTimer?.cancel();
         _syncTimer = Timer(remaining, () => unawaited(syncNow()));
@@ -483,14 +545,19 @@ class CloudAccount {
         final data = (await transaction.get(doc)).data();
         if (auth.currentUser?.uid != uid) return;
         final mergedResume = _mergePlayback(
-          data?['resume'], resume, ResumeStore.resumeRetention,
+          data?['resume'],
+          resume,
+          ResumeStore.resumeRetention,
         );
         final mergedFinished = _mergePlayback(
-          data?['finished'], finished, ResumeStore.finishedRetention,
+          data?['finished'],
+          finished,
+          ResumeStore.finishedRetention,
         );
         for (final entry in mergedFinished.values) {
           final progress = mergedResume[entry.key];
-          if (!entry.isFinishedRemoval && progress != null &&
+          if (!entry.isFinishedRemoval &&
+              progress != null &&
               !progress.updatedAt.isAfter(entry.updatedAt)) {
             mergedResume.remove(entry.key);
           }
@@ -503,7 +570,8 @@ class CloudAccount {
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
       });
-      if (auth.currentUser?.uid == uid && watchlistRevision == _watchlistRevision) {
+      if (auth.currentUser?.uid == uid &&
+          watchlistRevision == _watchlistRevision) {
         _syncedWatchlistRevision = watchlistRevision;
       }
       debugPrint(
@@ -546,12 +614,13 @@ class CloudAccount {
   }
 
   /// Refresh playback on startup, sign-in, and return from the background.
-  Future<bool> hydratePlayback() => _playbackHydration ??=
-      _refreshPlayback().whenComplete(() => _playbackHydration = null);
+  Future<bool> hydratePlayback() => _playbackHydration ??= _refreshPlayback()
+      .whenComplete(() => _playbackHydration = null);
 
   Future<bool> _refreshPlayback() async {
     final restored = await _hydrate(includeWatchlist: false);
-    if (_enabled && auth.currentUser != null &&
+    if (_enabled &&
+        auth.currentUser != null &&
         ((await ResumeStore.forSync()).isNotEmpty ||
             (await ResumeStore.finishedForSync()).isNotEmpty)) {
       scheduleDataSync(watchlistChanged: false);
@@ -573,7 +642,8 @@ class CloudAccount {
     _playbackHydration = hydration;
     try {
       final restored = await hydration;
-      if (_enabled && auth.currentUser != null &&
+      if (_enabled &&
+          auth.currentUser != null &&
           ((await ResumeStore.forSync()).isNotEmpty ||
               (await ResumeStore.finishedForSync()).isNotEmpty)) {
         scheduleDataSync(watchlistChanged: false);
@@ -619,6 +689,4 @@ class CloudAccount {
 
   DocumentReference<Map<String, dynamic>> _doc(String uid) =>
       FirebaseFirestore.instance.collection('users').doc(uid);
-
-  String _hash(String value) => sha256.convert(utf8.encode(value)).toString();
 }

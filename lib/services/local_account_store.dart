@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/resume_store.dart';
+import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/services/watchlist_store.dart';
 
 /// A local user account.
@@ -85,14 +86,12 @@ class LocalAccountStore {
 
     // One account per device. Keeping a second local account made it trivial to
     // end up signed into a mix of two identities' data.
-    if (await current() != null) {
-      // The operator can release the lock from the admin page after deleting the
-      // cloud account; that decision is cached locally by the app.
+    final hasAccount = await current() != null;
+    if (hasAccount) {
+      // Do not erase the old account before the new cloud identity succeeds.
       final unlocked = await CloudAccount.instance.consumeUnlock();
-      if (!unlocked) {
-        return 'لا يمكنك إنشاء حسابات متعددة بنفس الجهاز';
-      }
-      await releaseDeviceLock();
+      if (!unlocked) return 'لا يمكنك إنشاء حسابات متعددة بنفس الجهاز';
+      if (!SubscriptionAccess.configured) await releaseDeviceLock();
     }
 
     final prefs = await SharedPreferences.getInstance();
@@ -102,20 +101,38 @@ class LocalAccountStore {
       createdAt: DateTime.now(),
       avatarUrl: avatarUrl,
     );
-    await prefs.setString(_kAccount, jsonEncode(account.toJson()));
-    await prefs.setString(_kPassword, base64Encode(utf8.encode(password)));
-    await prefs.setBool(_kSignedIn, true);
-    await _adoptIdentity(mail);
-    // Mirror to Firebase Auth + Firestore; never blocks the local account.
-    unawaited(
-      CloudAccount.instance.register(
+    if (SubscriptionAccess.configured) {
+      final created = await CloudAccount.instance.register(
         email: mail,
         password: password,
         name: display,
         avatarUrl: avatarUrl,
         createdAt: account.createdAt,
-      ),
-    );
+        requireNew: true,
+      );
+      if (!created)
+        return 'تعذّر إنشاء الحساب السحابي. تحقق من الاتصال أو جرّب تسجيل الدخول.';
+      if (hasAccount) await releaseDeviceLock(signOutCloud: false);
+    }
+    await prefs.setString(_kAccount, jsonEncode(account.toJson()));
+    if (SubscriptionAccess.configured) {
+      await prefs.remove(_kPassword);
+    } else {
+      await prefs.setString(_kPassword, base64Encode(utf8.encode(password)));
+    }
+    await prefs.setBool(_kSignedIn, true);
+    await _adoptIdentity(mail);
+    if (!SubscriptionAccess.configured) {
+      unawaited(
+        CloudAccount.instance.register(
+          email: mail,
+          password: password,
+          name: display,
+          avatarUrl: avatarUrl,
+          createdAt: account.createdAt,
+        ),
+      );
+    }
     debugPrint('[LocalAccount] registered $mail');
     return null;
   }
@@ -146,8 +163,7 @@ class LocalAccountStore {
     final account = LocalAccount(
       email: mail,
       // Keep the local profile when one exists; only seed it on first sign-in.
-      name: existing?.name ??
-          (name.isEmpty ? suggestedName(mail) : name),
+      name: existing?.name ?? (name.isEmpty ? suggestedName(mail) : name),
       createdAt: existing?.createdAt ?? DateTime.now(),
       avatarUrl: existing?.avatarUrl.isNotEmpty == true
           ? existing!.avatarUrl
@@ -192,6 +208,34 @@ class LocalAccountStore {
     required String email,
     required String password,
   }) async {
+    final normalizedEmail = email.trim().toLowerCase();
+    if (SubscriptionAccess.configured) {
+      final existing = await current();
+      if (existing != null && existing.email.toLowerCase() != normalizedEmail) {
+        return 'لا يمكنك إنشاء حسابات متعددة بنفس الجهاز';
+      }
+      final authenticated = await CloudAccount.instance.signIn(
+        normalizedEmail,
+        password,
+        allowCreate: false,
+      );
+      if (!authenticated) {
+        return 'البريد الإلكتروني أو كلمة المرور غير صحيحة، أو تعذّر الاتصال بالخادم.';
+      }
+      final prefs = await SharedPreferences.getInstance();
+      final account = LocalAccount(
+        email: normalizedEmail,
+        name: existing?.name ?? suggestedName(normalizedEmail),
+        createdAt: existing?.createdAt ?? DateTime.now(),
+        avatarUrl: existing?.avatarUrl ?? '',
+      );
+      await prefs.setString(_kAccount, jsonEncode(account.toJson()));
+      await prefs.remove(_kPassword);
+      await prefs.setBool(_kSignedIn, true);
+      await _adoptIdentity(normalizedEmail);
+      unawaited(CloudAccount.instance.hydrateLocal());
+      return null;
+    }
     final account = await current();
     if (account == null) return 'لا يوجد حساب على هذا الجهاز';
     if (account.email.toLowerCase() != email.trim().toLowerCase()) {
@@ -227,13 +271,28 @@ class LocalAccountStore {
     if (newPassword.length > _maxPassword) {
       return 'كلمة المرور طويلة جداً';
     }
+    final prefs = await SharedPreferences.getInstance();
+    if (SubscriptionAccess.configured) {
+      final updated = await CloudAccount.instance.changePassword(
+        newPassword,
+        currentPassword: currentPassword,
+      );
+      if (!updated)
+        return 'تعذّر تغيير كلمة المرور. تحقق من كلمة المرور الحالية.';
+      await prefs.remove(_kPassword);
+      return null;
+    }
     final stored = await _password();
     if (stored == null || stored != currentPassword) {
       return 'كلمة المرور الحالية غير صحيحة';
     }
-    final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kPassword, base64Encode(utf8.encode(newPassword)));
-    unawaited(CloudAccount.instance.changePassword(newPassword));
+    unawaited(
+      CloudAccount.instance.changePassword(
+        newPassword,
+        currentPassword: currentPassword,
+      ),
+    );
     return null;
   }
 
@@ -290,8 +349,8 @@ class LocalAccountStore {
   /// Ends the session but keeps the account.
   static Future<void> signOut() async {
     final prefs = await SharedPreferences.getInstance();
+    await CloudAccount.instance.signOut();
     await prefs.setBool(_kSignedIn, false);
-    unawaited(CloudAccount.instance.signOut());
   }
 
   /// Pref holding the e-mail that owns the local lists.
@@ -319,12 +378,13 @@ class LocalAccountStore {
     }
     await prefs.setString(_kDataOwner, normalized);
   }
+
   /// Releases the one-account lock from this device without a password.
   ///
   /// Only for the case the operator controls: the account was deleted in the
   /// Firebase console, so the device would otherwise be locked out forever with
   /// no password to type. The caller must confirm with the user first.
-  static Future<void> releaseDeviceLock() async {
+  static Future<void> releaseDeviceLock({bool signOutCloud = true}) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kAccount);
     await prefs.remove(_kPassword);
@@ -333,9 +393,10 @@ class LocalAccountStore {
     await ResumeStore.clear();
     await ResumeStore.clearFinished();
     await WatchlistStore.clear();
-    await CloudAccount.instance.signOut();
+    if (signOutCloud) await CloudAccount.instance.signOut();
     debugPrint('[LocalAccount] device lock released');
   }
+
   /// Deletes the account and the session.
   static Future<void> remove() async {
     unawaited(CloudAccount.instance.remove());

@@ -8,6 +8,7 @@ import re
 import secrets
 import sqlite3
 from pathlib import Path
+from uuid import UUID
 
 from cryptography.fernet import Fernet
 import firebase_admin
@@ -67,7 +68,17 @@ with store() as db:
             uid TEXT NOT NULL, timestamp INTEGER NOT NULL
         );
         CREATE INDEX IF NOT EXISTS attempts_by_user ON attempts(uid, timestamp);
+        CREATE TABLE IF NOT EXISTS device_sessions (
+            uid TEXT PRIMARY KEY, device_id TEXT NOT NULL,
+            platform TEXT NOT NULL, device_name TEXT NOT NULL,
+            token_digest TEXT NOT NULL, created_at TEXT NOT NULL
+        );
     """)
+    # Existing installations may have been created before device binding.
+    columns = {row[1] for row in db.execute("PRAGMA table_info(license_codes)")}
+    for name in ("device_id", "device_platform", "device_name"):
+        if name not in columns:
+            db.execute(f"ALTER TABLE license_codes ADD COLUMN {name} TEXT")
 
 
 @app.before_request
@@ -93,6 +104,36 @@ def authorize():
     origin = request.headers.get("Origin")
     if origin is not None and origin != public_origin:
         abort(403)
+    if request.endpoint in {"status", "redeem", "stop_session"}:
+        g.device_id = request.headers.get("X-MJ-Device-ID", "")
+        g.session_token = request.headers.get("X-MJ-Session", "")
+        if not g.device_id or not g.session_token:
+            abort(401)
+
+
+def session_valid(db):
+    if not valid_device(g.device_id) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", g.session_token):
+        return False
+    row = db.execute("SELECT device_id, token_digest FROM device_sessions WHERE uid = ?",
+                     (g.identity["uid"],)).fetchone()
+    digest = hmac.digest(digest_key, g.session_token.encode(), "sha256").hex()
+    return (row is not None and hmac.compare_digest(row["device_id"], g.device_id)
+            and hmac.compare_digest(row["token_digest"], digest))
+
+
+def valid_device(value):
+    if not isinstance(value, str) or len(value) != 36:
+        return False
+    try:
+        parsed = UUID(value)
+        return str(parsed) == value and parsed.version == 4
+    except ValueError:
+        return False
+
+
+def device_label(value):
+    return (isinstance(value, str) and len(value) <= 80 and
+            all(char.isprintable() and char not in "<>" for char in value))
 
 
 @app.after_request
@@ -120,9 +161,54 @@ def subscription(row, now):
     }
 
 
+@app.post("/mj-fasel/session")
+def start_session():
+    """A fresh explicit sign-in replaces the prior device session atomically."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        abort(400)
+    device_id = data.get("deviceId")
+    platform = data.get("platform", "other")
+    device_name = data.get("deviceName", "")
+    if (not valid_device(device_id) or
+            not isinstance(platform, str) or
+            platform not in {"ios", "android", "web", "macos", "windows", "linux", "other"} or
+            not device_label(device_name)):
+        abort(400)
+    uid = g.identity["uid"]
+    secret = secrets.token_urlsafe(32)
+    digest = hmac.digest(digest_key, secret.encode(), "sha256").hex()
+    now = datetime.now(UTC)
+    with store(write=True) as db:
+        prior = db.execute("SELECT device_id FROM device_sessions WHERE uid = ?",
+                           (uid,)).fetchone()
+        db.execute("""
+            INSERT INTO device_sessions VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(uid) DO UPDATE SET
+                device_id = excluded.device_id, platform = excluded.platform,
+                device_name = excluded.device_name, token_digest = excluded.token_digest,
+                created_at = excluded.created_at
+        """, (uid, device_id, platform, device_name, digest, now.isoformat()))
+        row = db.execute("SELECT ends_at FROM subscribers WHERE uid = ?", (uid,)).fetchone()
+    return {"sessionToken": secret, "otherDeviceSignedOut": bool(
+        prior is not None and prior["device_id"] != device_id),
+        "subscription": subscription(row, now)}
+
+
+@app.delete("/mj-fasel/session")
+def stop_session():
+    with store(write=True) as db:
+        if not session_valid(db):
+            return {"status": "other_device"}, 409
+        db.execute("DELETE FROM device_sessions WHERE uid = ?", (g.identity["uid"],))
+    return "", 204
+
+
 @app.get("/mj-fasel/subscription")
 def status():
     with store() as db:
+        if not session_valid(db):
+            return {"status": "other_device"}, 409
         row = db.execute("SELECT ends_at FROM subscribers WHERE uid = ?",
                          (g.identity["uid"],)).fetchone()
     return subscription(row, datetime.now(UTC))
@@ -139,6 +225,8 @@ def redeem():
         abort(403)
     digest = hmac.digest(digest_key, code.strip().upper().encode(), "sha256").hex()
     with store(write=True) as db:
+        if not session_valid(db):
+            return {"status": "other_device"}, 409
         now = datetime.now(UTC)
         cutoff = int(now.timestamp()) - 300
         db.execute("DELETE FROM attempts WHERE timestamp < ?", (cutoff,))
@@ -155,8 +243,12 @@ def redeem():
                 return {"status": "invalid_code"}, 422
             return subscription(row, now)
         ends_at = extend(db, uid, email, row, now, digest)
-        db.execute("UPDATE license_codes SET used_by = ?, used_at = ? WHERE digest = ?",
-                   (uid, now.isoformat(), digest))
+        device = db.execute("SELECT device_id, platform, device_name FROM device_sessions "
+                            "WHERE uid = ?", (uid,)).fetchone()
+        db.execute("""UPDATE license_codes SET used_by = ?, used_at = ?,
+                   device_id = ?, device_platform = ?, device_name = ? WHERE digest = ?""",
+                   (uid, now.isoformat(), device["device_id"], device["platform"],
+                    device["device_name"], digest))
         return subscription({"ends_at": ends_at}, now)
 
 
@@ -195,8 +287,11 @@ def dashboard_config():
 def subscribers():
     with store() as db:
         rows = db.execute("""
-            SELECT s.uid, s.email, s.ends_at, c.encrypted
+            SELECT s.uid, s.email, s.ends_at, c.encrypted,
+                   c.device_id AS redeemed_device_id,
+                   d.device_id, d.platform, d.device_name
             FROM subscribers s LEFT JOIN license_codes c ON s.code_digest = c.digest
+            LEFT JOIN device_sessions d ON s.uid = d.uid
             ORDER BY s.ends_at
         """).fetchall()
     return {
@@ -204,6 +299,8 @@ def subscribers():
         "subscribers": [{
         "uid": row["uid"], "email": row["email"], "expiresAt": row["ends_at"],
         "code": cipher.decrypt(row["encrypted"].encode()).decode() if row["encrypted"] else "",
+        "deviceId": row["device_id"], "platform": row["platform"],
+        "deviceName": row["device_name"], "redeemedDeviceId": row["redeemed_device_id"],
         } for row in rows],
     }
 
@@ -237,10 +334,12 @@ def codes():
             for _ in range(count):
                 code = f"MF-{secrets.token_hex(16).upper()}"
                 digest = hmac.digest(digest_key, code.encode(), "sha256").hex()
-                db.execute("INSERT INTO license_codes VALUES (?, ?, ?, NULL, NULL)",
+                db.execute("""INSERT INTO license_codes (digest, encrypted, created_at)
+                           VALUES (?, ?, ?)""",
                            (digest, cipher.encrypt(code.encode()).decode(), now))
     with store() as db:
-        rows = db.execute("SELECT encrypted, used_at FROM license_codes ORDER BY created_at DESC").fetchall()
+        rows = db.execute("""SELECT encrypted FROM license_codes WHERE used_by IS NULL
+                           ORDER BY created_at DESC""").fetchall()
     return jsonify([{
-        "code": cipher.decrypt(row["encrypted"].encode()).decode(), "usedAt": row["used_at"],
+        "code": cipher.decrypt(row["encrypted"].encode()).decode(), "usedAt": None,
     } for row in rows])

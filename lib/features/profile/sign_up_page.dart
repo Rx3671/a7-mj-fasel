@@ -11,6 +11,7 @@ import 'package:fasel_plus/features/profile/avatar_picker_page.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/local_auth_path.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
+import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/services.dart';
 
 /// Native port of `faselplus.ac/signup`, matching its five wizard steps:
@@ -118,6 +119,22 @@ class _SignUpPageState extends State<SignUpPage> {
     });
     if (error != null || !mounted) return;
     if (SubscriptionAccess.configured) {
+      setState(() => _busy = true);
+      final user = CloudAccount.instance.auth.currentUser;
+      if (user == null) {
+        setState(() {
+          _busy = false;
+          _error = 'تعذّر تأكيد الحساب. حاول تسجيل الدخول مجددًا.';
+        });
+        return;
+      }
+      final access = SubscriptionAccess();
+      await access.startSession(user);
+      access.close();
+      if (!mounted) return;
+      setState(() => _busy = false);
+      // Home remains closed by the subscription gate if session creation failed;
+      // it offers an explicit retry without silently trusting local state.
       await _openHome();
     } else {
       _goTo(4);
@@ -125,8 +142,8 @@ class _SignUpPageState extends State<SignUpPage> {
   }
 
   // ── Step 3: OTP ──────────────────────────────────────────────────────────
- // ── Step 4: subscription ─────────────────────────────────────────────────
- // ── UI ───────────────────────────────────────────────────────────────────
+  // ── Step 4: subscription ─────────────────────────────────────────────────
+  // ── UI ───────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -173,10 +190,7 @@ class _SignUpPageState extends State<SignUpPage> {
 
   /// Wraps every field so Arabic input is always right-to-left.
   Widget _field(Widget child) {
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: child,
-    );
+    return Directionality(textDirection: TextDirection.rtl, child: child);
   }
 
   Widget _buildProgress() {
@@ -190,9 +204,7 @@ class _SignUpPageState extends State<SignUpPage> {
                 child: Container(
                   height: 3,
                   decoration: BoxDecoration(
-                    color: i <= _step
-                        ? AppColors.primary
-                        : AppColors.border,
+                    color: i <= _step ? AppColors.primary : AppColors.border,
                     borderRadius: BorderRadius.circular(AppRadius.xs),
                   ),
                 ),
@@ -332,10 +344,7 @@ class _SignUpPageState extends State<SignUpPage> {
               ),
             ),
             const SizedBox(height: 28),
-            _buildPrimaryButton(
-              'ابدأ',
-              _openHome,
-            ),
+            _buildPrimaryButton('ابدأ', _openHome),
           ],
         ),
       ),

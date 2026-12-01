@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
+import 'package:fasel_plus/core/utils/top_notification.dart';
 
 class SubscriptionGate extends StatefulWidget {
   const SubscriptionGate({
@@ -30,7 +31,10 @@ class _SubscriptionGateState extends State<SubscriptionGate>
   StreamSubscription<User?>? _authChanges;
   bool _checking = false;
   bool _active = false;
+  bool _needsSession = false;
+  bool _otherDeviceHandled = false;
   String? _error;
+  String? _notice;
 
   @override
   void initState() {
@@ -89,7 +93,8 @@ class _SubscriptionGateState extends State<SubscriptionGate>
     final sameAccount =
         account != null &&
         user.email?.trim().toLowerCase() == account.email.trim().toLowerCase();
-    final check = !sameAccount
+    final hasSession = sameAccount && await _access.hasSession(user);
+    final check = !sameAccount || !hasSession
         ? const SubscriptionCheck(SubscriptionStatus.unavailable)
         : code == null
         ? await _access.status(user)
@@ -102,6 +107,24 @@ class _SubscriptionGateState extends State<SubscriptionGate>
       return;
     }
     final remaining = check.validFor - elapsed.elapsed;
+    if (!hasSession) setState(() => _needsSession = true);
+    if (check.status == SubscriptionStatus.otherDevice) {
+      _lock(SubscriptionStatus.otherDevice);
+      if (!_otherDeviceHandled) {
+        _otherDeviceHandled = true;
+        await _access.forgetSession(user);
+        if (mounted) {
+          TopNotification.show(
+            context,
+            title: 'تم تسجيل خروجك',
+            message: 'تم تسجيل الدخول إلى الحساب من جهاز آخر.',
+            type: NotificationType.warning,
+          );
+          await widget.onSignOut(context);
+        }
+      }
+      return;
+    }
     if (check.status == SubscriptionStatus.active &&
         remaining > Duration.zero) {
       _code.clear();
@@ -116,9 +139,9 @@ class _SubscriptionGateState extends State<SubscriptionGate>
       });
       _heartbeat?.cancel();
       if (remaining > const Duration(seconds: 45)) {
-        _heartbeat = Timer(
+        _heartbeat = Timer.periodic(
           const Duration(seconds: 45),
-          () => unawaited(_verify()),
+          (_) => unawaited(_verify()),
         );
       }
       return;
@@ -178,12 +201,15 @@ class _SubscriptionGateState extends State<SubscriptionGate>
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (_notice != null) Text(_notice!),
                         Text(switch (_status) {
                           null => 'جارٍ التحقق من الاشتراك…',
                           SubscriptionStatus.expired =>
                             'أدخل كود التجديد لاستعادة الوصول إلى التطبيق.',
                           SubscriptionStatus.required =>
                             'حسابك بانتظار التفعيل. أدخل كود الاشتراك لإكمال إنشاء الحساب.',
+                          SubscriptionStatus.otherDevice =>
+                            'تم تسجيل خروج هذا الجهاز لأن الحساب فُعّل على جهاز آخر.',
                           _ =>
                             'تعذّر التحقق من الاشتراك. حاول مجددًا بعد التحقق من تسجيل الدخول والاتصال.',
                         }),
@@ -206,6 +232,11 @@ class _SubscriptionGateState extends State<SubscriptionGate>
                             onSubmitted: (_) => _redeem(),
                           ),
                         ],
+                        if (_error != null && !needsCode)
+                          Text(
+                            _error!,
+                            style: const TextStyle(color: Colors.red),
+                          ),
                         if (_checking) const LinearProgressIndicator(),
                       ],
                     ),
@@ -219,14 +250,20 @@ class _SubscriptionGateState extends State<SubscriptionGate>
                       FilledButton(
                         onPressed: _checking
                             ? null
+                            : _needsSession
+                            ? _startSession
                             : needsCode
                             ? _redeem
                             : () => _verify(),
                         child: Text(
-                          expired
+                          _needsSession
+                              ? 'بدء جلسة آمنة'
+                              : expired
                               ? 'جدّد الاشتراك'
                               : needsCode
                               ? 'تفعيل الاشتراك'
+                              : _needsSession
+                              ? 'بدء جلسة آمنة'
                               : 'إعادة التحقق',
                         ),
                       ),
@@ -239,6 +276,37 @@ class _SubscriptionGateState extends State<SubscriptionGate>
         ),
       ),
     );
+  }
+
+  Future<void> _startSession() async {
+    if (_checking || !mounted) return;
+    final cloud = CloudAccount.instance;
+    final user = cloud.enabled ? cloud.auth.currentUser : null;
+    if (user == null) {
+      _lock(SubscriptionStatus.unavailable);
+      return;
+    }
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    final result = await _access.startSession(user);
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _needsSession = result.status == SubscriptionStatus.unavailable;
+      _notice = result.otherDeviceSignedOut
+          ? 'تم تسجيل الدخول على هذا الجهاز، وتم إخراج الجهاز الآخر من الحساب.'
+          : null;
+      _status = result.status;
+    });
+    if (result.status == SubscriptionStatus.unavailable) {
+      setState(
+        () => _error = 'تعذّر إنشاء جلسة آمنة. تحقق من الاتصال وحاول مجددًا.',
+      );
+      return;
+    }
+    await _verify();
   }
 
   void _redeem() {

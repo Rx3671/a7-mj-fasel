@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:fasel_plus/core/utils/scroll_state.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
@@ -45,7 +46,14 @@ class _HomePageState extends State<HomePage> {
     Widget content(BuildContext context) =>
         _HomeContent(service: widget.service, profile: widget.profile);
 
-    if (!SubscriptionAccess.configured) return content(context);
+    if (!SubscriptionAccess.configured) {
+      if (kDebugMode) return content(context);
+      return const Scaffold(
+        body: Center(
+          child: Text('خدمة الاشتراك غير مهيأة. حدّث التطبيق للمتابعة.'),
+        ),
+      );
+    }
     return SubscriptionGate(
       content: content,
       onSignOut: (context) async {

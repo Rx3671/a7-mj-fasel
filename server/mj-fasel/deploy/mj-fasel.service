@@ -1,13 +1,20 @@
 [Unit]
 Description=MJ Fasel subscription service
 After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
 
 [Service]
 User=mj-fasel
 Group=mj-fasel
 WorkingDirectory=/opt/mj-fasel
 EnvironmentFile=/etc/mj-fasel/service.env
-ExecStart=/opt/mj-fasel/.venv/bin/gunicorn --workers 2 --bind 127.0.0.1:8091 app:app
+ExecStart=/opt/mj-fasel/.venv/bin/gunicorn --workers 2 --timeout 30 --graceful-timeout 15 --bind 127.0.0.1:8091 app:app
+MemoryMax=384M
+CPUQuota=30%
+TasksMax=64
+LimitNOFILE=4096
+TimeoutStopSec=20
 StateDirectory=mj-fasel
 StateDirectoryMode=0700
 UMask=0077

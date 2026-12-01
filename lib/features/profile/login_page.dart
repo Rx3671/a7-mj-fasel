@@ -11,6 +11,7 @@ import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/google_auth.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/core/widgets/tv_text_field.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
@@ -152,18 +153,25 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     final int currentLoadId = ++_loginLoadId;
     if (mounted) setState(() => _isLoading = true);
 
-    // Local check only — no network, no faselplus account involved.
     final error = await LocalAuthPath.signIn(email: email, password: password);
 
     if (mounted && currentLoadId == _loginLoadId) {
-      setState(() => _isLoading = false);
-
       if (error == null) {
+        final sessionError = await _startSubscriptionSession();
+        if (mounted && currentLoadId == _loginLoadId) {
+          setState(() => _isLoading = false);
+        }
+        if (!mounted || currentLoadId != _loginLoadId) return;
+        if (sessionError != null) {
+          _showErrorDialog(title: 'تعذّر بدء الجلسة', message: sessionError);
+          return;
+        }
         // The transport bridge is independent; make sure it is running so the
         // content requests have a session underneath.
         unawaited(SilentSessionService.instance.run());
         if (mounted) _openHome();
       } else {
+        setState(() => _isLoading = false);
         _showErrorDialog(title: 'فشل تسجيل الدخول', message: error);
       }
     }
@@ -182,6 +190,14 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
 
     switch (result.status) {
       case GoogleAuthStatus.success:
+        setState(() => _isLoading = true);
+        final sessionError = await _startSubscriptionSession();
+        if (!mounted || currentLoadId != _loginLoadId) return;
+        setState(() => _isLoading = false);
+        if (sessionError != null) {
+          _showErrorDialog(title: 'تعذّر بدء الجلسة', message: sessionError);
+          return;
+        }
         unawaited(SilentSessionService.instance.run());
         if (mounted) _openHome();
       case GoogleAuthStatus.cancelled:
@@ -201,7 +217,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   /// For an account that was never mirrored, the dialog offers the documented
   /// alternative: release the device lock and start fresh.
   Future<void> _forgotPassword() async {
-    final controller = TextEditingController(text: _emailController.text.trim());
+    final controller = TextEditingController(
+      text: _emailController.text.trim(),
+    );
     final action = await showCupertinoDialog<String>(
       context: context,
       builder: (context) => CupertinoAlertDialog(
@@ -253,6 +271,31 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           : 'لا يوجد حساب سحابي لهذا البريد. استخدم «حذف الحساب والبدء من جديد».',
     );
   }
+
+  Future<String?> _startSubscriptionSession() async {
+    if (!SubscriptionAccess.configured) return null;
+    final user = CloudAccount.instance.auth.currentUser;
+    if (user == null) return 'تعذّر تأكيد هوية الحساب لدى Firebase.';
+    final access = SubscriptionAccess();
+    try {
+      final result = await access.startSession(user);
+      if (result.status == SubscriptionStatus.unavailable) {
+        return 'تعذّر الاتصال بخادم الاشتراك. تحقق من الاتصال وحاول مجددًا.';
+      }
+      if (result.otherDeviceSignedOut && mounted) {
+        TopNotification.show(
+          context,
+          title: 'تم نقل الجلسة',
+          message: 'تم تسجيل خروج الجهاز الآخر ودخولك على هذا الجهاز.',
+          type: NotificationType.success,
+        );
+      }
+      return null;
+    } finally {
+      access.close();
+    }
+  }
+
   Future<void> _openHome() async {
     final account = await LocalAccountStore.current();
     if (!mounted || account == null) return;
@@ -316,7 +359,10 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(24),
                           child: BackdropFilter(
-                            filter: ImageFilter.blur(sigmaX: 16.0, sigmaY: 16.0),
+                            filter: ImageFilter.blur(
+                              sigmaX: 16.0,
+                              sigmaY: 16.0,
+                            ),
                             child: Container(
                               padding: EdgeInsets.all(
                                 AppSizes.responsiveValue(context, 24, 32, 36),
@@ -396,9 +442,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         // Store mark sits under the logo, centred on it and clearly smaller than
         // the wordmark so it reads as a caption rather than a second logo.
         const SizedBox(height: 8),
-        _AnimatedBrandMark(
-          size: (logoWidth * 0.13).clamp(18.0, 30.0),
-        ),
+        _AnimatedBrandMark(size: (logoWidth * 0.13).clamp(18.0, 30.0)),
       ],
     );
   }
@@ -487,7 +531,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         // Separator between the two ways in.
         Row(
           children: [
-            Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.15))),
+            Expanded(
+              child: Divider(color: Colors.white.withValues(alpha: 0.15)),
+            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Text(
@@ -499,7 +545,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                 ),
               ),
             ),
-            Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.15))),
+            Expanded(
+              child: Divider(color: Colors.white.withValues(alpha: 0.15)),
+            ),
           ],
         ),
         const SizedBox(height: 18),
