@@ -156,20 +156,88 @@ class MirrorStreamService {
   /// How long to stop calling the mirror after a bot-check challenge.
   static const Duration _challengeCooldown = Duration(minutes: 10);
 
-  /// Set when the mirror answers with a Cloudflare JS challenge (title
-  /// "Just a moment…"). A plain HTTP client cannot solve it, so every playback
-  /// would otherwise burn four doomed requests before falling back.
+  /// A host that answered `301` was retired, so every URL of it still in the
+  /// caches (search results, episode pages, player tokens) is now a dead end.
+  static const Duration _retireCooldown = Duration(hours: 1);
+  static const int _retiredHostLimit = 20;
+
+  /// Host that last answered like a challenge with the clear challenge page.
+  ///
+  /// Only this host is subject to the cooldown: a challenge on the gateway
+  /// says nothing about the content host it redirects to, and cooling down
+  /// globally sent every later resolution down the slow WebView path for ten
+  /// minutes even though the content host answered `200` (measured).
+  String? _challengedHost;
   DateTime? _challengeUntil;
+
+  /// Hosts that answered `301`: their pages are retired, only their bare root is
+  /// worth calling, because that is all they still redirect from (`web113018x`
+  /// answered `301` to the root and to a query, measured).
+  final Map<String, DateTime> _retiredHosts = {};
+
+  static const Map<String, String> _redirectOnly = {
+    'redirect': '0',
+    'followRedirects': 'false',
+  };
+
+  bool _isRetired(String host) {
+    final until = _retiredHosts[host.toLowerCase()];
+    if (until == null) return false;
+    if (DateTime.now().isBefore(until)) return true;
+    _retiredHosts.remove(host.toLowerCase());
+    return false;
+  }
+
+  List<String> get _retiredSeedHosts =>
+      _retiredHosts.keys
+          .map((host) => Uri.parse(_base).replace(host: host).toString())
+          .toList();
+
+  void _retire() {
+    final host = Uri.tryParse(_base)?.host.toLowerCase();
+    if (host == null) return;
+    _retiredHosts[host] = DateTime.now().add(_retireCooldown);
+    if (_retiredHosts.length > _retiredHostLimit) {
+      _retiredHosts.remove(_retiredHosts.keys.first);
+    }
+    _searchCache.clear();
+    _playerTokenCache.clear();
+  }
 
   bool get _isCoolingDown {
     final until = _challengeUntil;
     if (until == null) return false;
+    final host = Uri.tryParse(_base)?.host;
+    // The host was replaced (another host, or retired outright): the challenge
+    // was recorded on the old one and says nothing about this client's next call.
+    if (host != null && (_challengedHost != host || _isRetired(host))) {
+      _challengeUntil = null;
+      _challengedHost = null;
+      return false;
+    }
     if (DateTime.now().isBefore(until)) return true;
+    _challengeUntil = null;
+    _challengedHost = null;
     // Cooldown over: the host has probably rotated meanwhile, so pick the
     // current one again before the next attempt.
-    _challengeUntil = null;
     _discoveryDone = false;
+    unawaited(_discover());
     return false;
+  }
+
+  void _startCooldown(int status, String body) {
+    if (!_looksLikeChallenge(status, body)) return;
+    // The gateway answers `403` with exactly this document for *any* request
+    // carrying a query while only its bare root redirects — so the gateway is
+    // not the thing that is challenged, and cooling it down would skip the
+    // search hop that works. The clear page is what matters.
+    if (_isGatewayHost(_base) && body.contains('<title>Just a moment...</title>')) {
+      return;
+    }
+    final host = Uri.tryParse(_base)?.host;
+    if (host == null) return;
+    _challengedHost = host;
+    _challengeUntil = DateTime.now().add(_challengeCooldown);
   }
 
   final Map<String, Future<_MirrorPlayback?>> _inFlight = {};
@@ -516,8 +584,21 @@ class MirrorStreamService {
       // the one client that can clear it. Harvest its clearance cookie and hand
       // it to the HTTP path — otherwise the cooldown can never end and every play
       // fails with "no stream links" for the rest of the session.
-      if (await _recoverFromChallenge()) {
+      final recovered = await _recoverFromChallenge();
+      if (recovered) {
         _lastFailure = '';
+      } else if (automatic) {
+        // A clearance harvested on the old host is worth nothing on the host
+        // that answers now, and only the WebView would meet the old one — so
+        // rotating before falling back is what lets the HTTP path work again.
+        final previousBase = _base;
+        if (await _discover(firstSeed: remote) &&
+            _base != previousBase &&
+            _challengeUntil != null) {
+          _challengeUntil = null;
+          _challengedHost = null;
+          _lastFailure = '';
+        }
       }
     }
 
@@ -530,7 +611,11 @@ class MirrorStreamService {
         seasonNumber: seasonNumber,
         episodeNumber: episodeNumber,
       );
-      if (viaHttp != null) return viaHttp;
+      // `_resolveViaHttp` may have started a cooldown mid-way (a real challenge
+      // on the content host). Its second half runs on the WebView, which is the
+      // one client that answers a challenge — not worth repeating the HTTP hops
+      // here before handing over.
+      if (viaHttp != null || _isCoolingDown) return viaHttp;
 
       // In automatic mode a failed lookup may mean the content host rotated.
       final previousBase = _base;
@@ -677,6 +762,10 @@ class MirrorStreamService {
       // 0. Disk index first. Each rendered hop costs 1.5–4 s, so starting from
       //    a known episode URL removes up to three of them.
       String? targetPageUrl;
+      // A slot filled by the HTTP path that then failed leaves its base on the
+      // gateway; rendering `/video_player` on the gateway yields no buttons.
+      // Adopt the content host first so every hop is fetched from one host.
+      if (_isGatewayHost(_base)) await _discover();
       if (isSeries) {
         final pageUrl = await MirrorIndexCache.instance.contentPage(
           '$_base|s|$query',
@@ -833,27 +922,42 @@ class MirrorStreamService {
     }
   }
 
-  /// NetworkClient follows HTTP redirects and reapplies the document headers.
+  /// Finds the host that serves the library *now*.
+  ///
+  /// A retired host no longer hands out URLs, it only answers its own root with
+  /// a `301` to the host that replaced it — so it is walked with its redirects
+  /// followed. [firstSeed] (the admin link) wins when it works.
   Future<bool> _resolveSeed({String? firstSeed}) async {
     await _loadSessionOverrides();
-    final next = await resolveFaselDestination(
-      [if (firstSeed != null) firstSeed, _primarySeed, _secondarySeed],
-      (seed) async {
+    Future<FaselLanding> follow(String seed, {required bool followRedirects}) async {
       try {
         final response = await _net.get(
           seed,
           isFullUrl: true,
-          headers: _documentHeaders(
-            accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-            includeCookie: false,
-          ),
+          headers: {
+            ..._documentHeaders(
+              accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+              includeCookie: false,
+            ),
+            if (!followRedirects) ..._redirectOnly,
+          },
         ).timeout(const Duration(seconds: 15));
         return (status: response.statusCode, uri: Uri.tryParse(response.url));
       } catch (error) {
         AppLogger.debug('Mirror', 'Discovery from $seed failed: $error');
         return (status: 0, uri: null);
       }
-    });
+    }
+
+    final next =
+        await resolveFaselDestination(
+          [if (firstSeed != null) firstSeed, _primarySeed, _secondarySeed],
+          (seed) => follow(seed, followRedirects: true),
+        ) ??
+        await resolveFaselDestination(
+          _retiredSeedHosts,
+          (seed) => follow(seed, followRedirects: true),
+        );
     if (next == null) return false;
     if (next != _base) {
       _searchCache.clear();
@@ -1109,18 +1213,21 @@ class MirrorStreamService {
       ),
     );
     if (!response.isSuccess) {
+      if (await _adoptRedirect(response, url)) return null;
       if (_looksLikeChallenge(response.statusCode, response.data)) {
-        _challengeUntil = DateTime.now().add(_challengeCooldown);
-        AppLogger.warning(
-          'Mirror',
-          _cookie.isEmpty
-              ? 'Bot check on $_base — pausing mirror for '
-                    '${_challengeCooldown.inMinutes}m and keeping faselplus '
-                    'streams (set mirror_cookie / mirror_ua in shared '
-                    'preferences, or MIRROR_COOKIE / MIRROR_UA at build time)'
-              : 'Bot check on $_base even with a session cookie — it is '
-                    'stale or bound to another user agent',
-        );
+        _startCooldown(response.statusCode, response.data);
+        if (_challengeUntil != null) {
+          AppLogger.warning(
+            'Mirror',
+            _cookie.isEmpty
+                ? 'Bot check on $_base — pausing mirror for '
+                      '${_challengeCooldown.inMinutes}m and keeping faselplus '
+                      'streams (set mirror_cookie / mirror_ua in shared '
+                      'preferences, or MIRROR_COOKIE / MIRROR_UA at build time)'
+                : 'Bot check on $_base even with a session cookie — it is '
+                      'stale or bound to another user agent',
+          );
+        }
       } else {
         AppLogger.warning('Mirror', 'HTTP ${response.statusCode} for $url');
       }
@@ -1129,6 +1236,88 @@ class MirrorStreamService {
 
     return response.data;
   }
+
+  /// Reads the `Location` of a `301`/`302` that was answered without body.
+  ///
+  /// The FastResponse carries no headers, so the redirect-only copy of a URL
+  /// that just answered `301` is re-asked for its `Location`.
+  Future<String?> _redirectTarget(String url) async {
+    final response = await _net.get(
+      url,
+      isFullUrl: true,
+      headers: {
+        ..._documentHeaders(
+          accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+          includeCookie: false,
+        ),
+        ..._redirectOnly,
+      },
+    );
+    if (!response.isSuccess) return null;
+    final match = RegExp(
+      r'''location:\s*(\S+)''',
+      caseSensitive: false,
+    ).firstMatch(response.data);
+    if (match == null) return null;
+    final target = Uri.tryParse(Uri.parse(url).resolve(match.group(1)!).toString());
+    if (target == null ||
+        !target.isScheme('https') ||
+        target.host.isEmpty ||
+        target.userInfo.isNotEmpty) {
+      return null;
+    }
+    return target.toString();
+  }
+
+  /// Handles a retired host: adopts the documented replacement in [_base].
+  ///
+  /// Only a content host is adopted, and only from its bare root or from a path
+  /// one of our own pages lives under — a gateway answers every other URL with
+  /// a `403`, which is indistinguishable from a real refusal until a `301` is
+  /// what came back (measured).
+  Future<bool> _adoptRedirect(FastResponse response, String url) async {
+    final host = Uri.tryParse(url)?.host.toLowerCase();
+    if (host == null || response.statusCode < 300 || response.statusCode >= 400) {
+      return false;
+    }
+    final isRoot = Uri.parse(url).path.length <= 1;
+    if (!isRoot && !_looksLikeRedirect(response)) return false;
+
+    final target = await _redirectTarget(isRoot ? '$_base/' : url);
+    final next = target == null ? null : await _destinationHost(target);
+    if (next == null || next == _base) return false;
+
+    AppLogger.info('Mirror', 'Host $host moved to $next, adopting it');
+    _retire();
+    _base = next;
+    _discoveryDone = true;
+    return true;
+  }
+
+  /// Follows [seed]'s redirect chain to a content host (null when it is one).
+  Future<String?> _destinationHost(String seed) async {
+    return resolveFaselDestination([seed], (s) async {
+      try {
+        final response = await _net.get(
+          s,
+          isFullUrl: true,
+          headers: {
+            ..._documentHeaders(accept: 'text/html', includeCookie: false),
+            ..._redirectOnly,
+          },
+        ).timeout(const Duration(seconds: 15));
+        return (status: response.statusCode, uri: Uri.tryParse(response.url));
+      } catch (error) {
+        AppLogger.debug('Mirror', 'Redirect from $s failed: $error');
+        return (status: 0, uri: null);
+      }
+    });
+  }
+
+  /// A body-less response, i.e. the redirect page and not a challenge.
+  static bool _looksLikeRedirect(FastResponse response) =>
+      response.data.length < 2000 &&
+      !_looksLikeChallenge(response.statusCode, response.data);
 
   /// Session overrides resolved from shared preferences, so a Cloudflare
   /// `cf_clearance` cookie can be pasted without rebuilding the app
