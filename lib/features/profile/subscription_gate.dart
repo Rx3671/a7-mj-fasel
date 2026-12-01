@@ -221,8 +221,9 @@ class _SubscriptionGateState extends State<SubscriptionGate>
                             textDirection: TextDirection.ltr,
                             autocorrect: false,
                             enableSuggestions: false,
-                            maxLength: 128,
+                            maxLength: 15,
                             decoration: InputDecoration(
+                              hintText: 'MJ-XXXXX-XXXXX',
                               labelText: expired
                                   ? 'كود التجديد'
                                   : 'كود الاشتراك',
