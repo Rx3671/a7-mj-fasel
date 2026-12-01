@@ -455,7 +455,22 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
               elevation: 0,
             ),
             child: _isLoading
-                ? const AppLoader(size: 28, color: Colors.black)
+                ? const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      AppLoader(size: 22, color: Colors.black),
+                      SizedBox(width: 10),
+                      Text(
+                        'جارٍ الدخول…',
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.bold,
+                          fontFamily: 'ThmanyahSans',
+                          color: Colors.black,
+                        ),
+                      ),
+                    ],
+                  )
                 : const Text(
                     'تسجيل الدخول',
                     style: TextStyle(

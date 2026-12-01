@@ -70,7 +70,7 @@ class GoogleAuth {
     if (!await CloudAccount.instance.init()) {
       return const GoogleAuthResult(
         GoogleAuthStatus.failed,
-        message: 'خدمة الحسابات غير متاحة على هذا الجهاز',
+        message: 'تعذّر الاتصال بخدمة الحسابات، تحقّق من اتصالك ثم أعد المحاولة',
       );
     }
 

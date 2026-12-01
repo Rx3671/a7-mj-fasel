@@ -626,9 +626,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     setState(() {
       _isLoading = false;
       _hasError = true;
-      _errorMessage = message == null || message.trim().isEmpty
-          ? 'تعذّر تشغيل الفيديو على هذا الجهاز'
-          : 'تعذّر تشغيل الفيديو\n$message';
+      _errorMessage = _errorText(message);
     });
   }
 
@@ -669,13 +667,27 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     setState(() {
       _isLoading = false;
       _hasError = true;
-      _errorMessage = 'تعذّر تشغيل الفيديو على هذا الجهاز';
+      _errorMessage = _errorText(null);
     });
   }
 
-  /// True when [message] is the CDN refusing the link, not a codec or device
-  /// problem.
+  /// Failure text for the error screen.
   ///
+  /// The engine's own words are kept, because they say what happened ("HTTP 403",
+  /// codec, timeout). The framing says *where* it happened: a refused link is the
+  /// source's answer, not the phone's fault, so "على هذا الجهاز" only belongs on
+  /// errors the device really causes.
+  String _errorText(String? message) {
+    final detail = (message ?? '').trim();
+    if (detail.isEmpty) return 'تعذّر تشغيل الفيديو، تحقّق من اتصالك ثم أعد المحاولة';
+    if (_isAuthorizationFailure(detail)) {
+      return 'تعذّر تشغيل الفيديو، تعذّر الوصول إلى الخادم\n$detail';
+    }
+    return 'تعذّر تشغيل الفيديو\n$detail';
+  }
+
+  /// True when [message] is the CDN refusing the link, not a codec or device
+  /// problem.  ///
   /// iOS reports it as `CoreMediaErrorDomain -12660` (`HTTP 403: Forbidden`) and
   /// Android as `HttpDataSource$InvalidResponseCodeException … 403`. A signed
   /// link is bound to the client IP and dies six hours after minting, so this is
@@ -757,9 +769,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       setState(() {
         _isLoading = false;
         _hasError = true;
-        _errorMessage = detail == null || detail.trim().isEmpty
-            ? 'تعذّر تشغيل الفيديو على هذا الجهاز'
-            : 'تعذّر تشغيل الفيديو\n$detail';
+        _errorMessage = _errorText(detail);
       });
     });
   }

@@ -80,6 +80,13 @@ class _SignUpPageState extends State<SignUpPage> {
       return;
     }
 
+    // Taken before the avatar sheet: the sheet is an async hop too, and without
+    // the lock a second tap during it queued a second create and a second push.
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+
     // Avatar + name step, then create the account with that choice.
     final choice = await Navigator.push<AvatarChoice>(
       context,
@@ -91,12 +98,12 @@ class _SignUpPageState extends State<SignUpPage> {
         ),
       ),
     );
-    if (!mounted || choice == null) return;
+    if (!mounted) return;
+    if (choice == null) {
+      setState(() => _busy = false);
+      return;
+    }
 
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
     final error = await LocalAuthPath.signUp(
       email: email,
       password: _password.text,
@@ -281,7 +288,10 @@ class _SignUpPageState extends State<SignUpPage> {
         ),
       ),
       const SizedBox(height: 28),
-      _buildPrimaryButton('إنشاء الحساب', () => _validateAccountStep()),
+      _buildPrimaryButton(
+        'إنشاء الحساب',
+        _busy ? null : () => _validateAccountStep(),
+      ),
     ];
   }
 
