@@ -36,6 +36,9 @@ class CloudAccount {
   bool _enabled = false;
   Future<bool>? _initialization;
   Timer? _syncTimer;
+  Future<bool>? _playbackHydration;
+  int _watchlistRevision = 0;
+  int _syncedWatchlistRevision = 0;
 
   /// Coalesces the frequent progress writes (a position update fires on every
   /// seek) into one cloud write at most this often.
@@ -395,6 +398,9 @@ class CloudAccount {
 
   Future<void> signOut() async {
     if (!_enabled) return;
+    _syncTimer?.cancel();
+    _lastCloudSyncAt = null;
+    _syncedWatchlistRevision = _watchlistRevision;
     try {
       await FirebaseAuth.instance.signOut();
     } catch (e) {
@@ -420,14 +426,15 @@ class CloudAccount {
 
   /// Schedules a cloud write that folds the three local stores into the one
   /// user document. Rapid changes (progress ticks) collapse into one write.
-  void scheduleDataSync() {
+  void scheduleDataSync({bool watchlistChanged = true}) {
+    if (watchlistChanged) _watchlistRevision++;
     if (!_enabled && _initialization == null) {
       unawaited(init().then((ok) {
-        if (ok) scheduleDataSync();
+        if (ok) scheduleDataSync(watchlistChanged: false);
       }));
       return;
     }
-    if (!_enabled) return;
+    if (!_enabled || auth.currentUser == null) return;
     _syncTimer?.cancel();
     _syncTimer = Timer(_debounce, () {
       unawaited(syncNow());
@@ -464,55 +471,143 @@ class CloudAccount {
     _lastCloudSyncAt = DateTime.now();
 
     try {
-      final resume = await ResumeStore.all();
-      final finished = await ResumeStore.finished();
-      final watchlist = await WatchlistStore.rawItems();
-
-      await _doc(uid).set({
-        'watchlist': watchlist,
-        'resume': resume.map((e) => e.toJson()).toList(),
-        'finished': finished.map((e) => e.toJson()).toList(),
-        'updatedAt': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      final resume = await ResumeStore.forSync();
+      final finished = await ResumeStore.finishedForSync();
+      final watchlistRevision = _watchlistRevision;
+      final watchlist = watchlistRevision == _syncedWatchlistRevision
+          ? null
+          : await WatchlistStore.rawItems();
+      if (auth.currentUser?.uid != uid) return;
+      final doc = _doc(uid);
+      await firestore.runTransaction((transaction) async {
+        final data = (await transaction.get(doc)).data();
+        if (auth.currentUser?.uid != uid) return;
+        final mergedResume = _mergePlayback(
+          data?['resume'], resume, ResumeStore.resumeRetention,
+        );
+        final mergedFinished = _mergePlayback(
+          data?['finished'], finished, ResumeStore.finishedRetention,
+        );
+        for (final entry in mergedFinished.values) {
+          final progress = mergedResume[entry.key];
+          if (!entry.isFinishedRemoval && progress != null &&
+              !progress.updatedAt.isAfter(entry.updatedAt)) {
+            mergedResume.remove(entry.key);
+          }
+        }
+        transaction.set(doc, {
+          if (watchlist != null && watchlistRevision == _watchlistRevision)
+            'watchlist': watchlist,
+          'resume': mergedResume.values.map((e) => e.toJson()).toList(),
+          'finished': mergedFinished.values.map((e) => e.toJson()).toList(),
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
+      });
+      if (auth.currentUser?.uid == uid && watchlistRevision == _watchlistRevision) {
+        _syncedWatchlistRevision = watchlistRevision;
+      }
       debugPrint(
-        '[Cloud] synced watchlist=${watchlist.length} '
+        '[Cloud] synced watchlist=${watchlist?.length ?? 0} '
         'resume=${resume.length} finished=${finished.length}',
       );
     } catch (e) {
       debugPrint('[Cloud] data mirror failed: $e');
+      if (auth.currentUser?.uid == uid && !(_syncTimer?.isActive ?? false)) {
+        _syncTimer = Timer(_minCloudSyncGap, () => unawaited(syncNow()));
+      }
     }
+  }
+
+  static Iterable<Map<String, dynamic>> _playbackRows(Object? rows) sync* {
+    if (rows is! List) return;
+    for (final raw in rows) {
+      if (raw is Map) yield Map<String, dynamic>.from(raw);
+    }
+  }
+
+  static Map<String, ResumeEntry> _mergePlayback(
+    Object? remote,
+    List<ResumeEntry> local,
+    Duration retention,
+  ) {
+    final merged = <String, ResumeEntry>{};
+    final cutoff = DateTime.now().subtract(retention);
+    for (final entry in [
+      ..._playbackRows(remote).map(ResumeEntry.fromJson).nonNulls,
+      ...local,
+    ]) {
+      if (entry.updatedAt.isBefore(cutoff)) continue;
+      final existing = merged[entry.key];
+      if (existing == null || entry.updatedAt.isAfter(existing.updatedAt)) {
+        merged[entry.key] = entry;
+      }
+    }
+    return merged;
+  }
+
+  /// Refresh playback on startup, sign-in, and return from the background.
+  Future<bool> hydratePlayback() => _playbackHydration ??=
+      _refreshPlayback().whenComplete(() => _playbackHydration = null);
+
+  Future<bool> _refreshPlayback() async {
+    final restored = await _hydrate(includeWatchlist: false);
+    if (_enabled && auth.currentUser != null &&
+        ((await ResumeStore.forSync()).isNotEmpty ||
+            (await ResumeStore.finishedForSync()).isNotEmpty)) {
+      scheduleDataSync(watchlistChanged: false);
+    }
+    return restored;
+  }
+
+  Future<void> waitForPlaybackHydration() async {
+    final pending = _playbackHydration;
+    if (pending == null) return;
+    await pending.timeout(const Duration(seconds: 2), onTimeout: () => false);
   }
 
   /// Pulls the three lists and hydrates the local stores. Called after sign-in.
   Future<bool> hydrateLocal() async {
+    final pending = _playbackHydration;
+    if (pending != null) await pending;
+    final hydration = _hydrate(includeWatchlist: true);
+    _playbackHydration = hydration;
+    try {
+      final restored = await hydration;
+      if (_enabled && auth.currentUser != null &&
+          ((await ResumeStore.forSync()).isNotEmpty ||
+              (await ResumeStore.finishedForSync()).isNotEmpty)) {
+        scheduleDataSync(watchlistChanged: false);
+      }
+      return restored;
+    } finally {
+      if (identical(_playbackHydration, hydration)) _playbackHydration = null;
+    }
+  }
+
+  Future<bool> _hydrate({required bool includeWatchlist}) async {
     if (!await init()) return false;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return false;
     try {
       final snap = await _doc(uid).get();
       final data = snap.data();
-      if (data == null) return false;
+      if (data == null || auth.currentUser?.uid != uid) return false;
 
-      final watchlist = (data['watchlist'] as List?) ?? const [];
-      for (final raw in watchlist) {
-        if (raw is Map) {
-          final json = Map<String, dynamic>.from(raw);
+      if (includeWatchlist) {
+        for (final json in _playbackRows(data['watchlist'])) {
+          if (auth.currentUser?.uid != uid) return false;
           await WatchlistStore.restore(json);
         }
       }
 
-      final resume = (data['resume'] as List?) ?? const [];
-      for (final raw in resume) {
-        if (raw is Map) {
-          await ResumeStore.restore(Map<String, dynamic>.from(raw));
-        }
+      for (final raw in _playbackRows(data['finished'])) {
+        if (auth.currentUser?.uid != uid) return false;
+        await ResumeStore.restoreFinished(raw);
       }
 
-      final finished = (data['finished'] as List?) ?? const [];
-      for (final raw in finished) {
-        if (raw is Map) {
-          await ResumeStore.restoreFinished(Map<String, dynamic>.from(raw));
-        }
+      for (final raw in _playbackRows(data['resume'])) {
+        if (auth.currentUser?.uid != uid) return false;
+        await ResumeStore.restore(raw);
       }
       debugPrint('[Cloud] hydrated local stores');
       return true;

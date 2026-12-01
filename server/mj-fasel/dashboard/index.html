@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>اشتراكات MJ Fasel</title>
+    <link rel="stylesheet" href="/mj-fasel/admin/dashboard/dashboard.css">
+    <script type="module" src="/mj-fasel/admin/dashboard/dashboard.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>اشتراكات MJ Fasel</h1>
+        <button id="login" type="button">تسجيل الدخول عبر Google</button>
+        <button id="logout" type="button" hidden>تسجيل الخروج</button>
+      </header>
+      <p role="status" id="message"></p>
+      <div id="admin" hidden>
+        <nav aria-label="أقسام الاشتراكات">
+          <button type="button" id="sub-tab" aria-pressed="true">المشتركون</button>
+          <button type="button" id="code-tab" aria-pressed="false">أكواد الاشتراك</button>
+        </nav>
+        <section class="table" id="subscribers" aria-label="المشتركون">
+          <table>
+            <thead><tr><th>البريد الإلكتروني</th><th>كود الاشتراك</th><th>تاريخ الانتهاء</th><th>الأيام المتبقية</th><th>الإجراءات</th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+        </section>
+        <section id="codes" aria-label="أكواد الاشتراك" hidden>
+          <form id="generate">
+            <label>عدد الأكواد <input type="number" id="count" value="1" min="1" max="200" required></label>
+            <button type="submit">إنشاء الأكواد</button>
+            <button type="button" id="copy">نسخ كل الأكواد</button>
+          </form>
+          <ul id="code-list"></ul>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>

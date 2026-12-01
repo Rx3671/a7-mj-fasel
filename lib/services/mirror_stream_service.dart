@@ -15,6 +15,7 @@ import 'package:fasel_plus/services/mirror_quality_extractor.dart';
 import 'package:fasel_plus/services/network_client.dart';
 import 'package:fasel_plus/services/mirror_index_cache.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:html/parser.dart' as html_parser;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// One card from the mirror's search results (`div.postDiv`).
@@ -314,7 +315,27 @@ class MirrorStreamService {
         'in ${stopwatch.elapsedMilliseconds}ms → ${preferred?.split('/').last}',
       );
 
-      return data.copyWith(streamUrl: preferred, qualities: qualities, streamReferer: playback.playerPage);
+      String? nextEpisodeUrl;
+      if (context.isSeries && !data.hasNextEpisode) {
+        final page = await MirrorIndexCache.instance.contentPage(
+          _contentKey(_searchQuery(context.seriesTitle), true),
+        );
+        if (page != null) {
+          final episodes = await MirrorIndexCache.instance.episodes(
+            page, context.seasonNumber ?? 1,
+          );
+          if (episodes != null) {
+            nextEpisodeUrl = _pickEpisodeUrl(episodes, (context.episodeNumber ?? 1) + 1);
+          }
+        }
+      }
+      return data.copyWith(
+        streamUrl: preferred,
+        qualities: qualities,
+        streamReferer: playback.playerPage,
+        nextEpisodeUrl: nextEpisodeUrl,
+        autoplayEnabled: nextEpisodeUrl == null ? null : false,
+      );
     } catch (e, stack) {
       AppLogger.error('Mirror', 'Mirror resolution failed', e, stack);
       return data;
@@ -773,11 +794,14 @@ class MirrorStreamService {
       // on the content host). Its second half runs on the WebView, which is the
       // one client that answers a challenge — not worth repeating the HTTP hops
       // here before handing over.
-      if (viaHttp != null || _isCoolingDown) return viaHttp;
+      if (viaHttp != null) return viaHttp;
 
       // In automatic mode a failed lookup may mean the content host rotated.
       final previousBase = _base;
-      if (automatic && await _discover(firstSeed: remote) && _base != previousBase) {
+      if (automatic &&
+          !_isCoolingDown &&
+          await _discover(firstSeed: remote) &&
+          _base != previousBase) {
         viaHttp = await _resolveViaHttp(
           query: query,
           isSeries: isSeries,
@@ -926,7 +950,7 @@ class MirrorStreamService {
       if (_isGatewayHost(_base)) await _discover();
       if (isSeries) {
         final pageUrl = await MirrorIndexCache.instance.contentPage(
-          '$_base|s|$query',
+          _contentKey(query, true),
         );
         if (pageUrl != null) {
           final indexed = await MirrorIndexCache.instance.episodes(
@@ -947,41 +971,27 @@ class MirrorStreamService {
       }
 
       if (targetPageUrl == null) {
-        // 1. Search results. The renderer follows the gateway chain itself, so
-        //    the rendered document is already the real result page.
-        final searchHtml = await bridge.grabHtml(
-          _searchUrl(query),
-          referer: '$_base/',
-        );
-        if (searchHtml == null) {
-          _fail('webview:search-null');
-          return null;
+        String? pageUrl;
+        var renderedSearch = false;
+        for (final term in searchQueries(query)) {
+          final searchHtml = await bridge.grabHtml(
+            _searchUrl(term),
+            referer: '$_base/',
+            timeout: const Duration(seconds: 8),
+          );
+          if (searchHtml == null) continue;
+          renderedSearch = true;
+          final results = parseSearchResults(searchHtml, Uri.parse('$_base/'));
+          if (results.isNotEmpty) _searchCache.put(term, results);
+          pageUrl = bestSearchMatch(results, query, isSeries: isSeries)?.url;
+          if (pageUrl != null) break;
         }
-        final results = _parseSearchResults(searchHtml);
-        if (results.isEmpty) {
-          // Landed on the gateway (no cards there): let the HTTP client follow
-          // the chain, which also adopts the content host for the next hop.
-
-          final retried = await _fetchHtml(_searchUrl(query), referer: '$_base/');
-          if (retried != null) {
-            results.addAll(_parseSearchResults(retried));
-            if (results.isNotEmpty) _searchCache.put(query, results);
-          }
-        }
-        if (results.isEmpty) {
-          AppLogger.info('Mirror', 'WebView search found no match for "$query"');
-          return null;
-        }
-        final pageUrl = _bestMatch(
-          results.where((r) => r.isSeries == isSeries).toList(),
-          query,
-        )?.url;
         if (pageUrl == null) {
-          AppLogger.info('Mirror', 'WebView search found no match for "$query"');
+          _fail(renderedSearch ? 'webview:no-search-match' : 'webview:search-unavailable');
           return null;
         }
         await MirrorIndexCache.instance.putContentPage(
-          '$_base|${isSeries ? 's' : 'm'}|$query',
+          _contentKey(query, isSeries),
           pageUrl,
         );
 
@@ -1139,51 +1149,68 @@ class MirrorStreamService {
     String query, {
     required bool isSeries,
   }) async {
-    final indexKey = '$_base|${isSeries ? 's' : 'm'}|$query';
+    final indexKey = _contentKey(query, isSeries);
     final cachedPage = await MirrorIndexCache.instance.contentPage(indexKey);
     if (cachedPage != null) return cachedPage;
 
-    Future<String?> attempt(String term) async {
+    for (final term in searchQueries(query)) {
       final results = await _search(term);
-      final candidates = results.where((r) => r.isSeries == isSeries).toList();
-      return _bestMatch(candidates, term)?.url;
-    }
-
-    final direct = await attempt(query);
-    if (direct != null) {
-      await MirrorIndexCache.instance.putContentPage(indexKey, direct);
-      return direct;
-    }
-
-    // Titles usually start with "مسلسل"/"فيلم"; those words make the mirror's
-    // search noisier, so retry on the bare name before giving up.
-    final bare = _stripTypePrefix(query);
-    if (bare.isNotEmpty && bare != query) {
-      final retry = await attempt(bare);
-      if (retry != null) {
-        await MirrorIndexCache.instance.putContentPage(indexKey, retry);
-      }
-      return retry;
+      if (_isCoolingDown) break;
+      final page = bestSearchMatch(results, query, isSeries: isSeries)?.url;
+      if (page == null) continue;
+      await MirrorIndexCache.instance.putContentPage(_contentKey(query, isSeries), page);
+      return page;
     }
     return null;
   }
 
+  String _contentKey(String query, bool isSeries) =>
+      'v2|$_base|${isSeries ? 's' : 'm'}|$query';
+
   static String _stripTypePrefix(String query) => query
       .replaceFirst(
-        RegExp(r'^(?:مسلسل|فيلم|مسلسلة|برنامج|انمي|أنمي)\s+'),
+        RegExp(r'^(?:مسلسل|فيلم|مسلسلة|برنامج|انمي|أنمي|movie|series|anime)\s+', caseSensitive: false),
         '',
       )
       .trim();
+
+  static final _releaseYear = RegExp(r'\s+\(?(?:19|20)\d{2}\)?$');
+
+  static List<String> searchQueries(String title) {
+    final query = searchTitleFrom(title);
+    final bare = _stripTypePrefix(query);
+    final noYear = bare.replaceFirst(_releaseYear, '').trim();
+    final words = noYear.split(RegExp(r'[\s:–-]+'))
+        .where((word) => word.length >= 3)
+        .toList();
+    final longestWord = words.fold('', (longest, word) =>
+        word.length > longest.length ? word : longest);
+    return [
+      bare,
+      noYear,
+      noYear.replaceAll(RegExp(r'[-–—:]'), ' ').replaceAll(RegExp(r'\s+'), ' '),
+      if (words.length > 1) longestWord,
+      query,
+    ].map((term) => term.trim()).where((term) => term.isNotEmpty).toSet().toList();
+  }
 
   Future<List<MirrorResult>> _search(String query) async {
     final cached = _searchCache.get(query);
     if (cached != null) return cached;
 
     await _loadSessionOverrides();
-    final html = await _fetchHtml(_searchUrl(query), referer: '$_base/');
+    final firstHost = _base;
+    var html = await _fetchHtml(_searchUrl(query), referer: '$_base/');
+    if (html == null && firstHost != _base) {
+      html = await _fetchHtml(_searchUrl(query), referer: '$_base/');
+    }
     if (html == null) return const [];
 
-    final results = _parseSearchResults(html);
+    var results = parseSearchResults(html, Uri.parse('$_base/'));
+    if (results.isEmpty && !_isCoolingDown) {
+      final retry = await _fetchHtml(_searchUrl(query), referer: '$_base/');
+      if (retry != null) results = parseSearchResults(retry, Uri.parse('$_base/'));
+    }
     if (results.isNotEmpty) _searchCache.put(query, results);
     AppLogger.info(
       'Mirror',
@@ -1546,28 +1573,33 @@ class MirrorStreamService {
 
   // ── Parsing ─────────────────────────────────────────────────────────────────
 
-  List<MirrorResult> _parseSearchResults(String html) {
+  static List<MirrorResult> parseSearchResults(String html, Uri base) {
     final results = <MirrorResult>[];
-    final hrefRegex = RegExp(r'''href="([^"]+)"''');
-    final titleRegex = RegExp(r'''<div class="h1">([\s\S]{0,200}?)</div>''');
-
-    // Split on the card class instead of a fixed-size window: some cards carry
-    // extra chips (quality, genres, IMDb, views) before the title.
-    for (final segment in html.split('class="postDiv').skip(1)) {
-      final href = hrefRegex.firstMatch(segment)?.group(1);
-      if (href == null) continue;
-      final title = _cleanText(titleRegex.firstMatch(segment)?.group(1) ?? '');
+    final seen = <Uri>{};
+    for (final card in html_parser.parse(html).querySelectorAll('.postDiv')) {
+      final title = card.querySelector('.h1')?.text.trim() ?? '';
       if (title.isEmpty) continue;
-
-      final absolute = _absoluteUrl(href);
-      final isSeries =
-          absolute.contains('/seasons/') || absolute.contains('/series/');
-      final isMovie = absolute.contains('/movies/');
-      if (!isSeries && !isMovie) continue;
-
-      results.add(
-        MirrorResult(url: absolute, title: title, isSeries: isSeries),
-      );
+      for (final anchor in card.querySelectorAll('a[href]')) {
+        final href = Uri.tryParse(anchor.attributes['href']!);
+        if (href == null) continue;
+        final url = base.resolveUri(href);
+        if (!const {'http', 'https'}.contains(url.scheme) ||
+            url.pathSegments.length < 2) {
+          continue;
+        }
+        final isSeries = switch (url.pathSegments.first) {
+          'seasons' || 'series' || 'asian-series' || 'dubbed-series' || 'tvshows' => true,
+          'movies' || 'asian-movies' || 'dubbed-movies' || 'anime-movies' => false,
+          'anime' || 'hindi' => !RegExp(r'^(?:فيلم|movie)\s', caseSensitive: false).hasMatch(title) &&
+              !url.pathSegments[1].startsWith('فيلم-'),
+          _ => null,
+        };
+        if (isSeries == null) continue;
+        if (seen.add(url)) {
+          results.add(MirrorResult(url: url.toString(), title: title, isSeries: isSeries));
+        }
+        break;
+      }
     }
     return results;
   }
@@ -1713,23 +1745,39 @@ class MirrorStreamService {
     return (season: markers.season, episode: markers.episode);
   }
 
-  /// Picks the best search hit: exact normalized title wins, otherwise the
-  /// highest token-overlap score above a floor.
-  MirrorResult? _bestMatch(List<MirrorResult> results, String query) {
-    if (results.isEmpty) return null;
-
+  /// Every candidate is compared with the original title, including when the
+  /// search request used a single word to retrieve more cards.
+  static MirrorResult? bestSearchMatch(
+    List<MirrorResult> results,
+    String query, {
+    required bool isSeries,
+  }) {
     MirrorResult? best;
-    var bestScore = 0.0;
+    var bestScore = 0;
+    String? bestName;
+    var ambiguous = false;
+    final target = _normalize(_stripTypePrefix(searchTitleFrom(query)));
+    final year = _releaseYear.stringMatch(target)?.trim();
+    final name = target.replaceFirst(_releaseYear, '').trim();
+    if (name.isEmpty) return null;
     for (final result in results) {
-      final score = _titleSimilarity(result.title, query);
+      if (result.isSeries != isSeries) continue;
+      final candidate = _normalize(_stripTypePrefix(searchTitleFrom(result.title)));
+      final candidateYear = _releaseYear.stringMatch(candidate)?.trim();
+      if (year != null && candidateYear != null && year != candidateYear) continue;
+      final candidateName = candidate.replaceFirst(_releaseYear, '').trim();
+      final score = candidate == target ? 3 : candidateName == name ? 2
+          : _hasTitleTypo(name, candidateName) ? 1 : 0;
       if (score > bestScore) {
         bestScore = score;
         best = result;
+        bestName = candidateName;
+        ambiguous = false;
+      } else if (score == 1 && bestScore == 1 && bestName != candidateName) {
+        ambiguous = true;
       }
     }
-    if (best != null && bestScore >= 0.55) return best;
-    // Only accept an ambiguous hit when the search returned a single candidate.
-    return results.length == 1 ? results.first : null;
+    return ambiguous ? null : best;
   }
 
   // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -1796,19 +1844,25 @@ class MirrorStreamService {
     return value.trim();
   }
 
-  static double _titleSimilarity(String a, String b) {
-    final left = _normalize(a);
-    final right = _normalize(b);
-    if (left.isEmpty || right.isEmpty) return 0;
-    if (left == right) return 1.0;
-    if (left.contains(right) || right.contains(left)) return 0.9;
-
-    final leftTokens = left.split(' ').where((t) => t.length > 1).toSet();
-    final rightTokens = right.split(' ').where((t) => t.length > 1).toSet();
-    if (leftTokens.isEmpty || rightTokens.isEmpty) return 0;
-    final overlap = leftTokens.intersection(rightTokens).length;
-    final union = leftTokens.union(rightTokens).length;
-    return union == 0 ? 0 : overlap / union;
+  static bool _hasTitleTypo(String name, String candidate) {
+    final left = name.split(' ');
+    final right = candidate.split(' ');
+    if (left.length < 2 || left.length != right.length) return false;
+    var differences = 0;
+    for (var i = 0; i < left.length; i++) {
+      if (left[i] == right[i]) continue;
+      if (++differences > 1) return false;
+      final shorter = left[i].length < right[i].length ? left[i] : right[i];
+      final longer = left[i].length < right[i].length ? right[i] : left[i];
+      if (shorter.length < 3 || longer.length - shorter.length > 1) return false;
+      var at = 0;
+      while (at < shorter.length && shorter[at] == longer[at]) {
+        at++;
+      }
+      final skip = shorter.length == longer.length ? 1 : 0;
+      if (shorter.substring(at + skip) != longer.substring(at + 1)) return false;
+    }
+    return differences == 1;
   }
 
   static final Map<String, int> _arabicOrdinals = {

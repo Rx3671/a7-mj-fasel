@@ -15,6 +15,7 @@ class ContinueWatchingCard extends StatelessWidget {
   final Movie movie;
   final FaselService service;
   final UserProfile? profile;
+  final ResumeEntry? resume;
 
   /// Card width (height = width / 16 * 9)
   final double width;
@@ -66,6 +67,7 @@ class ContinueWatchingCard extends StatelessWidget {
     required this.service,
     required this.width,
     this.profile,
+    this.resume,
   });
 
   void _onTap(BuildContext context) {
@@ -74,7 +76,8 @@ class ContinueWatchingCard extends StatelessWidget {
     final isWatchUrl = url.contains('/watch/');
     final uri = Uri.tryParse(url.startsWith('http') ? url : 'https://x.com$url');
     final hasEpisodeId = uri?.queryParameters.containsKey('episode_id') ?? false;
-    final shouldPlay = isWatchUrl || hasPlayback || hasEpisodeId;
+    final shouldPlay = (resume?.watchUrl?.isNotEmpty ?? false) ||
+        isWatchUrl || hasPlayback || hasEpisodeId;
 
     if (shouldPlay) {
       Navigator.push(
@@ -83,11 +86,13 @@ class ContinueWatchingCard extends StatelessWidget {
           builder: (_) => VideoPlayerPage(
             service: service,
             watchUrl: url,
-            title: _cleanTitle(movie.title),
+            title: resume?.title ?? _cleanTitle(movie.title),
             subtitle: movie.dataEpisode,
             posterUrl: movie.imageUrl,
             dataType: movie.dataType,
             fallbackMovie: movie,
+            season: resume?.season,
+            episode: resume?.episode,
           ),
         ),
       );
@@ -110,7 +115,11 @@ class ContinueWatchingCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final cardHeight = width / 16 * 9; // true 16:9
     final cleanTitle = _cleanTitle(movie.title);
-    final episodeLabel = _extractEpisodeLabel(movie.title, movie.dataEpisode);
+    final episode = resume?.episode;
+    final season = resume?.season;
+    final episodeLabel = episode == null
+        ? _extractEpisodeLabel(movie.title, movie.dataEpisode)
+        : '${season == null ? '' : 'الموسم $season · '}الحلقة $episode';
     final progress = movie.resumePercentage ?? 0.0;
 
     return GestureDetector(

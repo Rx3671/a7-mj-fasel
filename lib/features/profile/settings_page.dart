@@ -194,7 +194,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 const Expanded(
                   child: Text(
                     // The store mark sits on the credit line, not on the button.
-              'تم تطويره من قبل متجر A7 بشكل خاص وحصري لمشتركين المتجر 🤪',
+                    'تم تطويره من قبل متجر A7',
                     textAlign: TextAlign.right,
                     style: TextStyle(
                       color: AppColors.textPrimary,

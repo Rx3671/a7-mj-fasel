@@ -5,6 +5,7 @@ import 'package:fasel_plus/core/models/watch_data.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/base_service.dart';
 import 'package:fasel_plus/core/utils/app_logger.dart';
+import 'package:fasel_plus/core/utils/watch_page_parser.dart';
 
 /// Performance-First Scraper for M3U8 Watch Pages.
 /// Implements Singleton pattern for TCP Connection Pooling (Keep-Alive).
@@ -206,6 +207,18 @@ class WatchScraper {
         html.contains('لقد وصلت إلى الحد الأقصى') ||
         html.contains('سجل الأجهزة') ||
         html.contains('حذف جهاز');
+
+    if (html.contains('next-episode') || html.contains('watched-button')) {
+      final metadata = WatchPageParser.parse(absUrl: absUrl, truncatedHtml: html);
+      if (metadata != null) {
+        return metadata.copyWith(
+          streamUrl: streamUrl,
+          playbackId: playbackId,
+          title: metadata.title.isEmpty && title.isNotEmpty ? title : null,
+          qualities: qualities.isEmpty ? null : qualities,
+        );
+      }
+    }
 
     return WatchPageData(
       streamUrl: streamUrl,

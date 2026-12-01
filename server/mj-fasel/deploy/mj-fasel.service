@@ -1,0 +1,23 @@
+[Unit]
+Description=MJ Fasel subscription service
+After=network.target
+
+[Service]
+User=mj-fasel
+Group=mj-fasel
+WorkingDirectory=/opt/mj-fasel
+EnvironmentFile=/etc/mj-fasel/service.env
+ExecStart=/opt/mj-fasel/.venv/bin/gunicorn --workers 2 --bind 127.0.0.1:8091 app:app
+StateDirectory=mj-fasel
+StateDirectoryMode=0700
+UMask=0077
+PrivateTmp=true
+NoNewPrivileges=yes
+ProtectHome=true
+ProtectSystem=strict
+RestrictSUIDSGID=true
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

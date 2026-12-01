@@ -37,8 +37,8 @@ class WelcomePage extends StatelessWidget {
   static const List<({IconData icon, String title, String body})> _features = [
     (
       icon: CupertinoIcons.play_rectangle,
-      title: 'مشاهدة مجانية كاملة',
-      body: 'أفلام ومسلسلات وأنمي بجودات متعددة — مجاناً وبشكل كامل.',
+      title: 'أفلام ومسلسلات وأنمي',
+      body: 'شاهد بجودات متعددة لتختار ما يناسب اتصالك.',
     ),
     (
       icon: CupertinoIcons.gobackward,

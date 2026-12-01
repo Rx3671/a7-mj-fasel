@@ -395,7 +395,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (_watchData?.hasNextEpisode == true)
+                      if (_nextEpisodeUrl != null)
                         _buildIconBtn(
                           CupertinoIcons.forward_end_fill,
                           _playNextEpisode,
@@ -2605,7 +2605,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 ),
                 const SizedBox(width: 8),
                 const Text(
-                  'الحلقة التالية',
+                  'NEXT EPISODE',
                   style: TextStyle(
                     color: Color(0xFFFFFFFF),
                     fontSize: 14,
@@ -2650,7 +2650,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   const Text(
-                    'الحلقة التالية خلال',
+                    'NEXT EPISODE',
                     style: TextStyle(
                       color: Colors.white,
                       fontSize: 14,

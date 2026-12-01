@@ -394,7 +394,11 @@ class FaselService extends BaseService {
           seriesTitleHint != null &&
           seriesTitleHint.trim().isNotEmpty) {
         final mirrored = await _mirror.applyTo(
-          WatchPageData(title: seriesTitleHint, subtitle: subtitleHint),
+          WatchPageData(
+            title: seriesTitleHint,
+            subtitle: subtitleHint,
+            isPartial: true,
+          ),
           seriesTitleHint: seriesTitleHint,
           subtitleHint: subtitleHint,
           isSeriesHint: isSeriesHint,
@@ -535,7 +539,11 @@ class FaselService extends BaseService {
       // Resolve from the mirror first and only scrape faselplus as a fallback.
       if (seriesTitleHint != null && seriesTitleHint.trim().isNotEmpty) {
         final mirrored = await _mirror.applyTo(
-          WatchPageData(title: seriesTitleHint, subtitle: subtitleHint),
+          WatchPageData(
+            title: seriesTitleHint,
+            subtitle: subtitleHint,
+            isPartial: true,
+          ),
           seriesTitleHint: seriesTitleHint,
           subtitleHint: subtitleHint,
           isSeriesHint: isSeriesHint,
@@ -577,7 +585,11 @@ class FaselService extends BaseService {
         // stream without any faselplus metadata, so do not fail the open —
         // otherwise the first tap shows "no stream" while a retry succeeds.
         final mirrored = await _mirror.applyTo(
-          WatchPageData(title: seriesTitleHint, subtitle: subtitleHint),
+          WatchPageData(
+            title: seriesTitleHint,
+            subtitle: subtitleHint,
+            isPartial: true,
+          ),
           seriesTitleHint: seriesTitleHint,
           subtitleHint: subtitleHint,
           isSeriesHint: isSeriesHint,

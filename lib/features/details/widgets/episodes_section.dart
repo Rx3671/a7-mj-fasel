@@ -232,6 +232,7 @@ class _EpisodesSectionState extends State<EpisodesSection> {
           dataType: widget.details.isSeries ? 'series' : 'movie',
           season: season,
           episode: markers.episode,
+          seasonEpisodes: List.unmodifiable(_currentEpisodes),
         ),
       ),
     );

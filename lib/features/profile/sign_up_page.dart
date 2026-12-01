@@ -10,6 +10,7 @@ import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/features/profile/avatar_picker_page.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/local_auth_path.dart';
+import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/services/services.dart';
 
 /// Native port of `faselplus.ac/signup`, matching its five wizard steps:
@@ -115,7 +116,12 @@ class _SignUpPageState extends State<SignUpPage> {
       _busy = false;
       _error = error;
     });
-    if (error == null && mounted) _goTo(4);
+    if (error != null || !mounted) return;
+    if (SubscriptionAccess.configured) {
+      await _openHome();
+    } else {
+      _goTo(4);
+    }
   }
 
   // ── Step 3: OTP ──────────────────────────────────────────────────────────
@@ -328,33 +334,31 @@ class _SignUpPageState extends State<SignUpPage> {
             const SizedBox(height: 28),
             _buildPrimaryButton(
               'ابدأ',
-              () async {
-                final account = await LocalAccountStore.current();
-                if (!mounted || account == null) {
-                  if (mounted) Navigator.pop(context);
-                  return;
-                }
-                unawaited(SilentSessionService.instance.run());
-                final service = FaselService();
-                final profile = UserProfile(
-                  uuid: 'local',
-                  name: account.name,
-                  avatarUrl: account.avatarUrl,
-                );
-                service.auth.setCurrentProfile(profile);
-                if (!mounted) return;
-                Navigator.pushAndRemoveUntil(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => HomePage(service: service, profile: profile),
-                  ),
-                  (route) => false,
-                );
-              },
+              _openHome,
             ),
           ],
         ),
       ),
+    );
+  }
+
+  Future<void> _openHome() async {
+    final account = await LocalAccountStore.current();
+    if (!mounted || account == null) return;
+    unawaited(SilentSessionService.instance.run());
+    final service = FaselService();
+    final profile = UserProfile(
+      uuid: 'local',
+      name: account.name,
+      avatarUrl: account.avatarUrl,
+    );
+    service.auth.setCurrentProfile(profile);
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(
+        builder: (_) => HomePage(service: service, profile: profile),
+      ),
+      (_) => false,
     );
   }
 

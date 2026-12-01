@@ -45,6 +45,7 @@ class VideoPlayerPage extends StatefulWidget {
   /// watch page itself carries no episode labels.
   final int? season;
   final int? episode;
+  final List<Episode> seasonEpisodes;
 
   const VideoPlayerPage({
     super.key,
@@ -59,6 +60,7 @@ class VideoPlayerPage extends StatefulWidget {
     this.isAutoNext = false,
     this.season,
     this.episode,
+    this.seasonEpisodes = const [],
   });
 
   @override
@@ -376,6 +378,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
               _watchData = data;
             });
             _refreshWatchlistState();
+            if (data.isPartial && _seriesHint() == true) {
+              unawaited(_ensureFullWatchData());
+            }
 
             // Save watch history (fire-and-forget)
             if (data.watchHistoryAction != null &&
@@ -864,26 +869,19 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       _autoRetryCount = 0;
 
       // Apply initial state (resume, speed, etc.)
-      if (_isChangingQuality ||
-          (_watchData?.resumePercentage != null && _seekPosition == 0.0)) {
-        final double p =
-            _isChangingQuality
-                ? _seekPosition
-                : (_watchData?.resumePercentage ?? 0.0);
-        if (p > 0.02 && p < 0.95) {
-          final duration = controller.value.duration;
-          if (duration > Duration.zero) {
-            await controller.seekTo(
-              Duration(milliseconds: (p * duration.inMilliseconds).toInt()),
-            );
-            VideoLogger.log(
-              PlayerOp.playback,
-              'Auto-resumed to ${(p * 100).toStringAsFixed(1)}%',
-            );
-          }
+      final changingQuality = _isChangingQuality;
+      if (changingQuality) {
+        final durationMs = controller.value.duration.inMilliseconds;
+        if (durationMs > 0 && _seekPosition > 0 && _seekPosition < 1) {
+          await controller.seekTo(
+            Duration(milliseconds: (_seekPosition * durationMs).round()),
+          );
         }
         _isChangingQuality = false;
       }
+      if (!changingQuality && !widget.isLocalPage) await _applyResume();
+      if (!mounted || !identical(controller, _controller)) return;
+      _resumeApplied = true;
       
       // Sync speed
       if (_playbackSpeed != 1.0) {
@@ -924,12 +922,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// and re-syncs as playback advances).
   Future<void> _applyResume() async {
     if (_resumeApplied) return;
-    _resumeApplied = true;
+    if (!await ResumeStore.isEnabled()) return;
+    await CloudAccount.instance.waitForPlaybackHydration();
 
     final title = _resumeTitle();
     if (title == null || title.isEmpty) return;
     final season = _resumeSeasonNumber();
     final episode = _resumeEpisodeNumber();
+    final isSeries = _seriesHint() ?? (episode != null);
 
     final controller = _controller;
     if (controller == null || !mounted) return;
@@ -938,14 +938,29 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       title: title,
       season: season,
       episode: episode,
+      watchUrl: widget.watchUrl,
+      isSeries: isSeries,
+      includeRemoval: true,
     );
-    if (entry != null && ResumeStore.isNearEnd(entry)) {
+    if (!mounted || !identical(controller, _controller)) return;
+    final legacyFraction = _watchData?.resumePercentage;
+    final duration = controller.value.duration;
+    if (entry == null) {
+      if (legacyFraction != null && legacyFraction > 0.02 && legacyFraction < 0.95) {
+        await controller.seekTo(
+          Duration(milliseconds: (legacyFraction * duration.inMilliseconds).round()),
+        );
+      }
+      return;
+    }
+    final savedAt = Duration(milliseconds: entry.positionMs);
+    if (savedAt <= Duration.zero || savedAt >= duration) return;
+    if (ResumeStore.isNearEnd(entry)) {
       // Hold the first frame while the viewer decides.
       await controller.pause();
       if (!mounted) return;
-      final savedAt = Duration(milliseconds: entry.positionMs);
       final replay = await _askReplayOrResume(savedAt);
-      if (!mounted) return;
+      if (!mounted || !identical(controller, _controller)) return;
 
       if (replay) {
         VideoLogger.log(
@@ -953,27 +968,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           'Replay chosen: zeroing the synced time',
         );
         await ResumeStore.remove(entry.key);
-        await CloudAccount.instance.flushNow();
-        await _resetServerProgress();
+        unawaited(CloudAccount.instance.flushNow());
+        unawaited(_resetServerProgress());
         await controller.seekTo(Duration.zero);
-        await controller.play();
         return;
       }
-      // Continue from the saved point (also when the dialog was dismissed).
-      await controller.seekTo(savedAt);
-      await controller.play();
-      return;
     }
-
-    final saved = await ResumeStore.resumeFor(
-      title: title,
-      season: season,
-      episode: episode,
-    );
-    if (!mounted || saved == null) return;
-
-    VideoLogger.log(PlayerOp.playback, 'Resume at ${saved.inSeconds}s');
-    await controller.seekTo(saved);
+    VideoLogger.log(PlayerOp.playback, 'Resume at ${savedAt.inSeconds}s');
+    await controller.seekTo(savedAt);
   }
 
   /// Tells the server the viewer restarted this title from zero, so a replay
@@ -1014,7 +1016,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (!_firstFrameLogged && controller.value.position > Duration.zero) {
       _firstFrameLogged = true;
       VideoLogger.log(PlayerOp.playback, 'First frame rendered');
-      _applyResume();
     }
 
     // Keep the resume point fresh while watching (internally throttled to
@@ -1037,17 +1038,26 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     }
 
     // Next episode & Autoplay
-    if (_watchData?.hasNextEpisode == true && _watchData?.nextEpisodeShowTime != null) {
-      final shouldShow = posSeconds >= _watchData!.nextEpisodeShowTime!;
+    if (_nextEpisodeUrl != null && controller.value.duration > Duration.zero) {
+      final cue = _watchData?.nextEpisodeShowTime;
+      final shouldShow = cue != null && cue.isFinite && cue > 0 &&
+              cue <= controller.value.duration.inMilliseconds / 1000
+          ? posSeconds >= cue
+          : controller.value.duration - controller.value.position <=
+              const Duration(seconds: 30);
       if (shouldShow != _showNextEpisode) {
         _showNextEpisode = shouldShow;
         needsRebuild = true;
         if (shouldShow) {
           _nextEpAnimController.forward();
-          if (_watchData!.hasAutoplay && !_autoplayCancelled) _startAutoplayCountdown();
+          if (_watchData?.hasAutoplay == true && cue != null &&
+              posSeconds >= cue && !_autoplayCancelled) {
+            _startAutoplayCountdown();
+          }
         } else {
           _nextEpAnimController.reverse();
           _cancelAutoplayTimer();
+          _showAutoplay = false;
         }
       }
     }
@@ -1059,6 +1069,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (_watchData?.hasAutoplay == true && !_autoplayCancelled) {
       _playNextEpisode();
     } else {
+      _saveAndSyncProgress(forced: true);
       _endedNotifier.value = true;
       _setControlsVisible(true);
     }
@@ -1106,7 +1117,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   // ==============================================================
 
   void _saveAndSyncProgress({bool localOnly = false, bool forced = false}) {
-    if (_isDisposed || _watchData == null || _watchData?.playbackId == null) return;
+    if (_isDisposed || !_resumeApplied || widget.isLocalPage) return;
 
     final controller = _controller;
     if (controller == null) return;
@@ -1135,25 +1146,31 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       _lastSentTime = DateTime.now();
     }
 
-    final String uniqueKey = _watchData?.playbackId ?? '';
+    final playbackId = _watchData?.playbackId;
+    final titleId = _watchData?.watchHistoryTitle;
 
-    final snapshot = WatchProgressSnapshot(
-      key: uniqueKey,
-      playbackId: uniqueKey,
-      titleId: _watchData?.watchHistoryTitle ?? '',
-      type: _watchData?.watchHistoryType ?? '',
-      section: _watchData?.watchHistorySection ?? '',
-      season: _watchData?.watchHistorySeason,
-      episode: _watchData?.watchHistoryEpisode ?? '',
-      position: positionSeconds,
-      percent: percent,
-      updatedAt: DateTime.now().millisecondsSinceEpoch,
-    );
+    if (playbackId != null &&
+        playbackId.isNotEmpty &&
+        titleId != null &&
+        titleId.isNotEmpty) {
+      final snapshot = WatchProgressSnapshot(
+        key: playbackId,
+        playbackId: playbackId,
+        titleId: titleId,
+        type: _watchData?.watchHistoryType ?? '',
+        section: _watchData?.watchHistorySection ?? '',
+        season: _watchData?.watchHistorySeason,
+        episode: _watchData?.watchHistoryEpisode ?? '',
+        position: positionSeconds,
+        percent: percent,
+        updatedAt: DateTime.now().millisecondsSinceEpoch,
+      );
 
-    if (localOnly) {
-      WatchProgressManager().saveLocally(snapshot);
-    } else {
-      WatchProgressManager().sendToServer(snapshot);
+      if (localOnly) {
+        WatchProgressManager().saveLocally(snapshot);
+      } else {
+        unawaited(WatchProgressManager().sendToServer(snapshot));
+      }
     }
 
     // Local continue-watching record: full title + season + episode + time.
@@ -1165,53 +1182,34 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       final position = controller.value.position;
       final duration = controller.value.duration;
 
-      final saveFuture = ResumeStore.save(
-        title: resumeTitle,
-        season: season,
-        episode: episode,
-        posterUrl: posterUrl,
-        watchUrl: widget.watchUrl,
-        isSeries: _seriesHint() ?? true,
-        position: position,
-        duration: duration,
-      );
-
-      // Near the end the title belongs in «تمت مشاهدتها», not in
-      // «متابعة المشاهدة». The rule lives in the store so it can be tested:
-      // 13 minutes or less remaining, and the viewer past the midpoint.
-      final shouldFinish =
-          !_finishedMarked && ResumeStore.isFinishedPosition(position, duration);
-      if (shouldFinish) _finishedMarked = true;
-
-      if (shouldFinish) {
-        final finishFuture = ResumeStore.markFinished(
-          title: resumeTitle,
-          season: season,
-          episode: episode,
-          posterUrl: posterUrl,
-          watchUrl: widget.watchUrl,
-          isSeries: _seriesHint() ?? true,
-        );
-        if (forced) {
-          // Exit/pause must reach the cloud before the app suspends: write
-          // immediately instead of waiting for the debounce or the gap.
-          unawaited(() async {
-            await saveFuture;
-            await finishFuture;
-            await CloudAccount.instance.flushNow();
-          }());
-        } else {
-          unawaited(saveFuture);
-          unawaited(finishFuture);
+      final isSeries = _seriesHint() ?? (episode != null);
+      final finished = ResumeStore.isFinishedPosition(position, duration);
+      final shouldMarkFinished = finished && !_finishedMarked;
+      _finishedMarked = finished;
+      unawaited(() async {
+        if (shouldMarkFinished) {
+          await ResumeStore.markFinished(
+            title: resumeTitle,
+            season: season,
+            episode: episode,
+            posterUrl: posterUrl,
+            watchUrl: widget.watchUrl,
+            isSeries: isSeries,
+          );
+        } else if (!finished) {
+          await ResumeStore.save(
+            title: resumeTitle,
+            season: season,
+            episode: episode,
+            posterUrl: posterUrl,
+            watchUrl: widget.watchUrl,
+            isSeries: isSeries,
+            position: position,
+            duration: duration,
+          );
         }
-      } else if (forced) {
-        unawaited(() async {
-          await saveFuture;
-          await CloudAccount.instance.flushNow();
-        }());
-      } else {
-        unawaited(saveFuture);
-      }
+        if (forced) await CloudAccount.instance.flushNow();
+      }());
     }
 
     if (percent >= 90 && !_smartDownloadTriggered) {
@@ -1237,15 +1235,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// startup path skipped that page, and rows were stored and synced without an
   /// episode.
   int? _resumeEpisodeNumber() {
+    if (_seriesHint() == false) return null;
     final fromWidget = widget.episode;
     if (fromWidget != null && fromWidget > 0) return fromWidget;
 
     final known = _watchData?.watchHistoryEpisode;
-    if (known == null) return null;
+    if (known == null) return _resumeMarkers().episode;
     final direct = int.tryParse(known.toString());
     if (direct != null) return direct;
     final m = RegExp(r'\d+').firstMatch(known.toString());
-    return m == null ? null : int.tryParse(m.group(0)!);
+    return m == null ? _resumeMarkers().episode : int.tryParse(m.group(0)!);
   }
 
   /// Season number of the local record (the page stores it as text).
@@ -1253,16 +1252,23 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// Widget argument first, for the same reason as [_resumeEpisodeNumber]: it is
   /// the season actually chosen in the list.
   int? _resumeSeasonNumber() {
+    if (_seriesHint() == false) return null;
     final fromWidget = widget.season;
     if (fromWidget != null && fromWidget > 0) return fromWidget;
 
     final known = _watchData?.watchHistorySeason;
-    if (known == null) return null;
+    if (known == null) return _resumeMarkers().season;
     final direct = int.tryParse(known.toString());
     if (direct != null) return direct;
     final m = RegExp(r'\d+').firstMatch(known.toString());
-    return m == null ? null : int.tryParse(m.group(0)!);
+    return m == null ? _resumeMarkers().season : int.tryParse(m.group(0)!);
   }
+
+  ({int? season, int? episode}) _resumeMarkers() =>
+      MirrorStreamService.parseEpisodeMarkers(
+        '${widget.subtitle ?? _watchData?.subtitle ?? ''} '
+        '${Uri.tryParse(widget.watchUrl)?.pathSegments.join(' ').replaceAll(RegExp(r'[-–_]'), ' ') ?? ''}',
+      );
 
   // ==============================================================
   // CONTROLS
@@ -1387,45 +1393,60 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     }
   }
 
+  Episode? get _nextFromSeason {
+    final episodes = widget.seasonEpisodes;
+    if (episodes.isEmpty) return null;
+    final current = _resumeEpisodeNumber();
+    if (current != null) {
+      return episodes.where((episode) =>
+        (MirrorStreamService.parseEpisodeMarkers(episode.title).episode ??
+            int.tryParse(episode.title.trim())) == current + 1,
+      ).firstOrNull;
+    }
+    final index = episodes.indexWhere((episode) => episode.watchUrl == widget.watchUrl);
+    return index >= 0 && index + 1 < episodes.length ? episodes[index + 1] : null;
+  }
+
+  String? get _nextEpisodeUrl =>
+      _watchData?.hasNextEpisode == true ? _watchData!.nextEpisodeUrl : _nextFromSeason?.watchUrl;
+
   void _playNextEpisode() {
+    final url = _nextEpisodeUrl;
+    if (url == null || _isTransitioningToNext) return;
     _cancelAutoplayTimer();
     _saveAndSyncProgress(forced: true);
     _controller?.pause();
-
-    if (_watchData?.nextEpisodeUrl != null) {
-      setState(() => _isTransitioningToNext = true);
-
-
-      // Resolve actual next episode title/number from current data
-      String nextSubtitle = 'الحلقة التالية';
-      if (_watchData != null && _watchData!.episodes.isNotEmpty) {
-        try {
-          final nextEp = _watchData!.episodes.firstWhere(
-            (e) => e.watchUrl == _watchData!.nextEpisodeUrl,
-          );
-          nextSubtitle = nextEp.title;
-        } catch (_) {
-          // Fallback to "الحلقة التالية" if not found in current season list
-        }
-      }
-
-      Navigator.pushReplacement(
-        context,
-        PageRouteBuilder(
-          pageBuilder: (context, anim, secondaryAnim) => VideoPlayerPage(
-            service: widget.service,
-            watchUrl: _watchData!.nextEpisodeUrl!,
-            title: widget.title,
-            subtitle: nextSubtitle,
-            isAutoNext: true,
-          ),
-          transitionsBuilder: (context, anim, secondaryAnim, child) {
-            return FadeTransition(opacity: anim, child: child);
-          },
-          transitionDuration: const Duration(milliseconds: 500),
+    setState(() => _isTransitioningToNext = true);
+    final next = [
+      ...widget.seasonEpisodes,
+      ...?_watchData?.episodes,
+    ].where((e) => e.watchUrl == url).firstOrNull;
+    final markers = MirrorStreamService.parseEpisodeMarkers(
+      '${next?.title ?? ''} ${Uri.tryParse(url)?.pathSegments.join(' ').replaceAll(RegExp(r'[-–_]'), ' ') ?? ''}',
+    );
+    final current = _resumeEpisodeNumber();
+    final nextNumber = markers.episode ?? (current == null ? null : current + 1);
+    Navigator.pushReplacement(
+      context,
+      PageRouteBuilder(
+        pageBuilder: (context, anim, secondaryAnim) => VideoPlayerPage(
+          service: widget.service,
+          watchUrl: url,
+          title: _resumeTitle(),
+          subtitle: next?.title ?? 'الحلقة التالية',
+          posterUrl: widget.posterUrl ?? _watchData?.posterUrl,
+          dataType: widget.dataType ?? 'series',
+          season: markers.season ?? _resumeSeasonNumber(),
+          episode: nextNumber,
+          seasonEpisodes: widget.seasonEpisodes,
+          isAutoNext: true,
         ),
-      );
-    }
+        transitionsBuilder: (context, anim, secondaryAnim, child) {
+          return FadeTransition(opacity: anim, child: child);
+        },
+        transitionDuration: const Duration(milliseconds: 500),
+      ),
+    );
   }
 
   void _toggleVolume() {
@@ -1526,8 +1547,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         (uri?.queryParameters.containsKey('episode_id') ?? false) ||
         (uri?.queryParameters.containsKey('season_id') ?? false);
     if (hasEpisodeParam) return true;
-    if (widget.dataType == null) return null;
-    return widget.dataType == 'series' || widget.dataType == 'anime';
+    if (uri?.pathSegments.contains('episodes') == true) return true;
+    return switch (widget.dataType ?? _watchData?.watchHistoryType) {
+      'series' || 'tv' || 'anime' || 'shows' => true,
+      'movie' || 'movies' => false,
+      _ => null,
+    };
   }
   void _onCastServiceChanged() {
     if (mounted) {
@@ -1780,7 +1805,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                   child: _buildAnimatedSlide(
                     controller: _nextEpAnimController,
                     fromLeft: true,
-                    child: _buildNextEpisodeButton(),
+                    child: Semantics(
+                      liveRegion: true,
+                      button: true,
+                      child: _buildNextEpisodeButton(),
+                    ),
                   ),
                 ),
 

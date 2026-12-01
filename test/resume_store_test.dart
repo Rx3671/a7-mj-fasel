@@ -64,6 +64,46 @@ void main() {
       expect(done.watchUrl, 'https://site/watch/abc');
       expect(done.posterUrl, 'p.jpg');
     });
+
+    test('different watch URLs keep separate progress for unlabeled episodes', () async {
+      await Future.wait([
+        save(watched, season: null, ep: null, url: '/watch/one'),
+        save(watched + 60, season: null, ep: null, url: '/watch/two'),
+      ]);
+      expect(await ResumeStore.all(), hasLength(2));
+      expect(
+        await ResumeStore.resumeFor(title: title, watchUrl: 'https://site/watch/two'),
+        const Duration(seconds: watched + 60),
+      );
+    });
+
+    test('old cloud progress cannot undo a removal', () async {
+      await save(watched);
+      final old = (await ResumeStore.all()).single;
+      await ResumeStore.remove(old.key);
+      await ResumeStore.restore(old.toJson());
+      expect(await ResumeStore.all(), isEmpty);
+      expect((await ResumeStore.forSync()).single.positionMs, 0);
+    });
+
+    test('restoring an older completion preserves a newer playback position', () async {
+      final oldCompletion = ResumeEntry(
+        key: ResumeStore.buildKey(title, null, null),
+        title: title,
+        isSeries: false,
+        watchUrl: '/watch/film',
+        positionMs: 0,
+        durationMs: 0,
+        updatedAt: DateTime.now().subtract(const Duration(days: 1)),
+      );
+      await save(watched, season: null, ep: null, isSeries: false);
+      await ResumeStore.restoreFinished(oldCompletion.toJson());
+      expect((await ResumeStore.all()).single.positionMs, watched * 1000);
+      final completed = (await ResumeStore.finished()).single;
+      expect(completed.isSeries, isFalse);
+      expect(completed.watchUrl, '/watch/film');
+      expect(completed.updatedAt.isAtSameMomentAs(oldCompletion.updatedAt), isTrue);
+    });
   });
 
   group('key', () {

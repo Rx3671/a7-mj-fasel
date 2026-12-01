@@ -44,6 +44,7 @@ class ResumeEntry {
       durationMs <= 0 ? 0 : (positionMs / durationMs).clamp(0.0, 1.0);
 
   bool get isFinished => fraction >= 0.95;
+  bool get isFinishedRemoval => durationMs < 0;
 
   Map<String, dynamic> toJson() => {
     'key': key,
@@ -55,7 +56,7 @@ class ResumeEntry {
     'series': isSeries,
     'pos': positionMs,
     'dur': durationMs,
-    'at': updatedAt.toIso8601String(),
+    'at': updatedAt.toUtc().toIso8601String(),
   };
 
   static ResumeEntry? fromJson(Map<String, dynamic>? raw) {
@@ -75,7 +76,8 @@ class ResumeEntry {
       isSeries: raw['series'] as bool? ?? true,
       positionMs: (raw['pos'] as num?)?.toInt() ?? 0,
       durationMs: (raw['dur'] as num?)?.toInt() ?? 0,
-      updatedAt: DateTime.tryParse(raw['at']?.toString() ?? '') ?? DateTime.now(),
+      updatedAt: DateTime.tryParse(raw['at']?.toString() ?? '') ??
+          DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
 }
@@ -94,6 +96,15 @@ class ResumeStore {
 
   static const String _kEntries = 'resume_entries';
   static const String _kEnabled = 'resume_enabled';
+  static final _changes = StreamController<void>.broadcast();
+  static Stream<void> get changes => _changes.stream;
+  static Future<void> _pendingWrite = Future.value();
+
+  static Future<T> _mutate<T>(Future<T> Function() update) {
+    final next = _pendingWrite.then((_) => update());
+    _pendingWrite = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
+  }
 
   /// Below this the stored position is meaningless.
   /// How far into a title the viewer must be before it counts as progress.
@@ -145,6 +156,28 @@ class ResumeStore {
     return '$base|${season ?? 0}|${episode ?? 0}';
   }
 
+  static String? _watchIdentity(String? url) {
+    if (url == null || url.trim().isEmpty) return null;
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.path.isEmpty) return null;
+    final query = uri.queryParameters;
+    final keys = query.keys.toList()..sort();
+    return Uri(
+      path: uri.path.startsWith('/') ? uri.path : '/${uri.path}',
+      queryParameters: {for (final key in keys) key: query[key]!},
+    ).toString();
+  }
+
+  static String _entryKey(
+    String title, int? season, int? episode, String? watchUrl, bool isSeries,
+  ) {
+    final key = buildKey(title, season, episode);
+    final url = _watchIdentity(watchUrl);
+    return isSeries && (season == null || episode == null) && url != null
+        ? '$key|$url'
+        : key;
+  }
+
   /// Whether the feature is on. On by default.
   static Future<bool> isEnabled() async {
     final prefs = await SharedPreferences.getInstance();
@@ -166,20 +199,16 @@ class ResumeStore {
     bool isSeries = true,
     required Duration position,
     required Duration duration,
-  }) async {
+  }) => _mutate(() async {
     if (title.trim().isEmpty || duration.inMilliseconds <= 0) return;
 
-    final key = buildKey(title, season, episode);
+    final key = _entryKey(title, season, episode, watchUrl, isSeries);
     final entries = await _read();
     final existing = entries[key];
 
-    // Under the five-minute mark nothing is recorded, and an entry that already
-    // holds real progress is never replaced by an earlier position — rewinding
-    // and closing must not erase where the viewer actually got to.
-    if (position.inMilliseconds < minMs) {
-      if (existing == null) return;
-      if (existing.positionMs >= minMs) return;
-    }
+    // Ignore startup and seeks into the first minute, including after replay
+    // clears its previous position.
+    if (position.inMilliseconds < minMs) return;
 
     entries[key] = ResumeEntry(
       key: key,
@@ -205,18 +234,22 @@ class ResumeStore {
     }
 
     await _write(entries);
-  }
+  });
 
   /// Position to resume from, or null when nothing usable is stored.
   static Future<Duration?> resumeFor({
     required String title,
     int? season,
     int? episode,
+    String? watchUrl,
+    bool isSeries = true,
   }) async {
     if (!await isEnabled()) return null;
-    final entry = (await _read())[buildKey(title, season, episode)];
+    final entry = await entryFor(
+      title: title, season: season, episode: episode,
+      watchUrl: watchUrl, isSeries: isSeries,
+    );
     if (entry == null) return null;
-    if (entry.positionMs < minMs) return null;
     if (entry.fraction >= maxFraction) return null;
     return Duration(milliseconds: entry.positionMs);
   }
@@ -226,8 +259,35 @@ class ResumeStore {
     required String title,
     int? season,
     int? episode,
+    String? watchUrl,
+    bool isSeries = true,
+    bool includeRemoval = false,
   }) async {
-    final entry = (await _read())[buildKey(title, season, episode)];
+    final entries = await _read();
+    final key = _entryKey(title, season, episode, watchUrl, isSeries);
+    var entry = entries[key];
+    final url = _watchIdentity(watchUrl);
+    if (entry == null && url != null) {
+      for (final candidate in entries.values) {
+        if (candidate.isSeries != isSeries ||
+            _watchIdentity(candidate.watchUrl) != url ||
+            (season != null && candidate.season != null && candidate.season != season) ||
+            (episode != null && candidate.episode != null && candidate.episode != episode)) {
+          continue;
+        }
+        if (entry == null || candidate.updatedAt.isAfter(entry.updatedAt)) {
+          entry = candidate;
+        }
+      }
+    }
+    if (includeRemoval) {
+      final completed = (await _readFinished())[key];
+      if (completed != null && !completed.isFinishedRemoval &&
+          (entry == null || completed.updatedAt.isAfter(entry.updatedAt))) {
+        return completed;
+      }
+      if (entry?.positionMs == 0) return entry;
+    }
     if (entry == null || entry.positionMs < minMs) return null;
     return entry;
   }
@@ -244,11 +304,19 @@ class ResumeStore {
     return list;
   }
 
+  /// Includes removal records so a stale device cannot restore deleted progress.
+  static Future<List<ResumeEntry>> forSync() async {
+    final cutoff = DateTime.now().subtract(resumeRetention);
+    return (await _read()).values
+        .where((entry) => entry.updatedAt.isAfter(cutoff))
+        .toList();
+  }
+
   /// Drops entries past their retention window.
   ///
   /// Run on app start and before the list screens read, so storage stays small
   /// without a background job. Returns how many entries were removed.
-  static Future<int> purgeExpired() async {
+  static Future<int> purgeExpired() => _mutate(() async {
     final now = DateTime.now();
     var removed = 0;
 
@@ -289,25 +357,40 @@ class ResumeStore {
       }
     }
     return removed;
-  }
-  static Future<void> remove(String key, {bool syncCloud = true}) async {
+  });
+  static Future<void> remove(String key, {bool syncCloud = true}) =>
+      _mutate(() => _remove(key, syncCloud: syncCloud));
+
+  static Future<void> _remove(String key, {required bool syncCloud}) async {
     final entries = await _read();
-    if (entries.remove(key) != null) {
-      await _write(entries, syncCloud: syncCloud);
-    }
+    final previous = entries[key];
+    if (previous == null || previous.positionMs == 0) return;
+    entries[key] = ResumeEntry(
+      key: key,
+      title: previous.title,
+      season: previous.season,
+      episode: previous.episode,
+      watchUrl: previous.watchUrl,
+      isSeries: previous.isSeries,
+      positionMs: 0,
+      durationMs: 0,
+      updatedAt: DateTime.now(),
+    );
+    await _write(entries, syncCloud: syncCloud);
   }
 
-  static Future<void> clear() async {
+  static Future<void> clear() => _mutate(() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kEntries);
-  }
+    _changes.add(null);
+  });
 
   /// Drops the finished list as well — used when a different account takes over
   /// the device, so the previous account's titles cannot leak into the new one.
-  static Future<void> clearFinished() async {
+  static Future<void> clearFinished() => _mutate(() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kFinished);
-  }
+  });
 
   // ── Finished ("تمت مشاهدتها") ────────────────────────────────────────────
 
@@ -334,18 +417,16 @@ class ResumeStore {
     String? watchUrl,
     bool isSeries = true,
     bool syncCloud = true,
-  }) async {
+  }) => _mutate(() async {
     if (title.trim().isEmpty) return;
-    final key = buildKey(title, season, episode);
+    final key = _entryKey(title, season, episode, watchUrl, isSeries);
 
-    final existing = await finished();
+    final map = await _readFinished();
     // The unfinished entry is removed right after this, so the playable URL and
     // poster have to be taken from it now — the finished copy outlives it.
     final fromResume = (await _read())[key];
-    final previous = fromResume ??
-        existing.where((e) => e.key == key).firstOrNull;
-    final map = {for (final e in existing) e.key: e.toJson()}
-      ..[key] = ResumeEntry(
+    final previous = fromResume ?? map[key];
+    map[key] = ResumeEntry(
         key: key,
         title: title.trim(),
         season: season,
@@ -356,74 +437,95 @@ class ResumeStore {
         positionMs: 0,
         durationMs: 0,
         updatedAt: DateTime.now(),
-      ).toJson();
-
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kFinished, jsonEncode(map));
-
-    // The finished-list change must reach the cloud even when no resume entry
-    // existed to drop (remove() only writes when it removed something).
-    if (syncCloud) CloudAccount.instance.scheduleDataSync();
-
-    await remove(key, syncCloud: syncCloud);
-  }
+      );
+    await _writeFinished(map);
+    await _remove(key, syncCloud: false);
+    if (syncCloud) CloudAccount.instance.scheduleDataSync(watchlistChanged: false);
+  });
 
   /// Every finished title, newest first.
-  static Future<List<ResumeEntry>> finished() async {
+  static Future<List<ResumeEntry>> finished() async =>
+      (await finishedForSync()).where((entry) => !entry.isFinishedRemoval).toList();
+
+  static Future<List<ResumeEntry>> finishedForSync() async =>
+      (await _readFinished()).values.toList()
+        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
+  static Future<Map<String, ResumeEntry>> _readFinished() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kFinished);
-    if (raw == null || raw.isEmpty) return const [];
+    if (raw == null || raw.isEmpty) return {};
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map) return const [];
-      final list = <ResumeEntry>[];
+      if (decoded is! Map) return {};
+      final entries = <String, ResumeEntry>{};
+      final cutoff = DateTime.now().subtract(finishedRetention);
       decoded.forEach((k, v) {
         if (v is! Map) return;
         final e = ResumeEntry.fromJson(Map<String, dynamic>.from(v));
-        if (e != null) list.add(e);
+        if (e != null && e.updatedAt.isAfter(cutoff)) entries[e.key] = e;
       });
-      final now = DateTime.now();
-      list.retainWhere(
-        (e) => now.difference(e.updatedAt) <= finishedRetention,
-      );
-      list.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      return list;
+      return entries;
     } catch (_) {
-      return const [];
+      return {};
     }
   }
 
-  static Future<void> unmarkFinished(String key) async {
-    final existing = await finished();
-    final map = {for (final e in existing) e.key: e.toJson()}..remove(key);
+  static Future<void> _writeFinished(Map<String, ResumeEntry> entries) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kFinished, jsonEncode(map));
+    await prefs.setString(_kFinished, jsonEncode(
+      entries.map((key, entry) => MapEntry(key, entry.toJson())),
+    ));
   }
 
+  static Future<void> unmarkFinished(String key) => _mutate(() async {
+    final entries = await _readFinished();
+    final previous = entries[key];
+    if (previous == null || previous.isFinishedRemoval) return;
+    entries[key] = ResumeEntry(
+      key: key,
+      title: previous.title,
+      positionMs: 0,
+      durationMs: -1,
+      updatedAt: DateTime.now(),
+    );
+    await _writeFinished(entries);
+    CloudAccount.instance.scheduleDataSync(watchlistChanged: false);
+  });
+
   /// Restores an entry from the cloud, keeping a newer local position.
-  static Future<void> restore(Map<String, dynamic> json) async {
+  static Future<void> restore(Map<String, dynamic> json) => _mutate(() async {
     final entry = ResumeEntry.fromJson(json);
     if (entry == null) return;
     final existing = await _read();
     final current = existing[entry.key];
-    if (current != null && current.updatedAt.isAfter(entry.updatedAt)) return;
+    if (current != null && !entry.updatedAt.isAfter(current.updatedAt)) return;
+    final completed = (await finished()).where((e) => e.key == entry.key).firstOrNull;
+    if (completed != null && completed.updatedAt.isAfter(entry.updatedAt)) return;
     existing[entry.key] = entry;
     // Hydration: restoring from the cloud must not write the same data back.
     await _write(existing, syncCloud: false);
-  }
+  });
 
   /// Restores a finished entry from the cloud.
-  static Future<void> restoreFinished(Map<String, dynamic> json) async {
+  static Future<void> restoreFinished(Map<String, dynamic> json) => _mutate(() async {
     final entry = ResumeEntry.fromJson(json);
     if (entry == null) return;
-    await markFinished(
-      title: entry.title,
-      season: entry.season,
-      episode: entry.episode,
-      posterUrl: entry.posterUrl,
-      syncCloud: false, // hydration must not write back to the cloud
-    );
-  }
+    final completed = await _readFinished();
+    final current = completed[entry.key];
+    if (current == null || entry.updatedAt.isAfter(current.updatedAt)) {
+      completed[entry.key] = entry;
+      await _writeFinished(completed);
+    }
+    final latest = completed[entry.key]!;
+    if (latest.isFinishedRemoval) return;
+    final entries = await _read();
+    final resume = entries[entry.key];
+    if (resume != null && !resume.updatedAt.isAfter(latest.updatedAt)) {
+      entries.remove(entry.key);
+      await _write(entries, syncCloud: false);
+    }
+  });
   static Future<Map<String, ResumeEntry>> _read() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kEntries);
@@ -453,8 +555,9 @@ class ResumeStore {
       _kEntries,
       jsonEncode(entries.map((k, v) => MapEntry(k, v.toJson()))),
     );
+    _changes.add(null);
     // Every local change schedules one coalesced cloud write. Hydration
     // passes syncCloud=false so restoring from the cloud never writes back.
-    if (syncCloud) CloudAccount.instance.scheduleDataSync();
+    if (syncCloud) CloudAccount.instance.scheduleDataSync(watchlistChanged: false);
   }
 }

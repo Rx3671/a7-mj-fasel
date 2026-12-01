@@ -8,7 +8,11 @@ import 'package:fasel_plus/core/widgets/app_loader.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/features/search/search_page.dart';
 import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/features/profile/settings_page.dart';
+import 'package:fasel_plus/features/profile/login_page.dart';
+import 'package:fasel_plus/features/profile/subscription_gate.dart';
+import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/features/home/explore_page.dart';
 import 'package:fasel_plus/features/home/movies_page.dart';
 import 'package:fasel_plus/features/home/series_page.dart';
@@ -35,7 +39,38 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage>
+class _HomePageState extends State<HomePage> {
+  @override
+  Widget build(BuildContext context) {
+    Widget content(BuildContext context) =>
+        _HomeContent(service: widget.service, profile: widget.profile);
+
+    if (!SubscriptionAccess.configured) return content(context);
+    return SubscriptionGate(
+      content: content,
+      onSignOut: (context) async {
+        await LocalAuthPath.signOut();
+        if (!context.mounted) return;
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const LoginPage()),
+          (_) => false,
+        );
+      },
+    );
+  }
+}
+
+class _HomeContent extends StatefulWidget {
+  const _HomeContent({required this.service, required this.profile});
+
+  final FaselService service;
+  final UserProfile profile;
+
+  @override
+  State<_HomeContent> createState() => _HomeContentState();
+}
+
+class _HomeContentState extends State<_HomeContent>
     with
         SingleTickerProviderStateMixin,
         RouteAware,
@@ -46,6 +81,7 @@ class _HomePageState extends State<HomePage>
   final Map<String, List<Movie>> _homeSectionMovies = {};
   List<FeaturedContent> _featuredContent = [];
   int _homeLoadId = 0;
+  StreamSubscription<void>? _resumeSubscription;
 
   // Tabs: 0=Home, 1=Series, 2=Movies, 3=Explore, 4=Settings
   int _selectedTab = 0;
@@ -67,7 +103,11 @@ class _HomePageState extends State<HomePage>
     WidgetsBinding.instance.addObserver(this);
     _currentProfile = widget.profile;
     _initializeData();
+    _resumeSubscription = ResumeStore.changes.listen((_) {
+      unawaited(_loadLocalResume());
+    });
     _loadLocalResume();
+    unawaited(CloudAccount.instance.hydratePlayback());
 
     _moreMenuController = AnimationController(
       vsync: this,
@@ -107,6 +147,7 @@ class _HomePageState extends State<HomePage>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_autoCheckUpdate());
+      unawaited(CloudAccount.instance.hydratePlayback());
     }
   }
 
@@ -130,6 +171,7 @@ class _HomePageState extends State<HomePage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     routeObserver.unsubscribe(this);
+    unawaited(_resumeSubscription?.cancel());
     _moreMenuController?.dispose();
     _moreOverlay?.remove();
     _moreOverlay = null;
@@ -297,13 +339,15 @@ class _HomePageState extends State<HomePage>
   }
 
   // ─── Build Section ────────────────────────────────────────────────
-  Widget _buildSection(SliderSection section) {
-    final isContinueWatching =
-        section.title.contains('متابعة المشاهدة') ||
-        section.title.contains('مشاهدة') ||
-        section.requestKey.contains('continue') ||
-        section.requestKey.contains('watching');
+  bool _isContinueWatching(SliderSection section) =>
+      section.title.contains('متابعة المشاهدة') ||
+      section.title.contains('أكمل المشاهدة') ||
+      section.title.contains('اكمل المشاهدة') ||
+      section.requestKey.contains('continue') ||
+      section.requestKey.contains('watching');
 
+  Widget _buildSection(SliderSection section) {
+    final isContinueWatching = _isContinueWatching(section);
     final movies = _homeSectionMovies[section.requestKey];
     // Continue watching is not just a server list: local resume records are
     // merged into it. Hiding it whenever the *server* row was empty removed the
@@ -383,18 +427,14 @@ class _HomePageState extends State<HomePage>
   ///
   /// A local record without a matching server card is still shown, using its
   /// own title and poster, so a fresh position never disappears.
-  List<Movie> _mergedContinueWatching(List<Movie>? serverMovies) {
-    final rows = <Movie>[...?serverMovies];
-
-    for (final entry in _localResume) {
-      final titleKey = entry.title.trim().toLowerCase();
-      final exists = rows.any(
-        (m) => m.title.trim().toLowerCase() == titleKey,
-      );
-      if (exists) continue;
-      rows.insert(
-        0,
-        Movie(
+  List<({Movie movie, ResumeEntry? resume})> _mergedContinueWatching(
+    List<Movie>? serverMovies,
+  ) {
+    String titleKey(String title) => ResumeStore.buildKey(title, null, null);
+    final localTitles = _localResume.map((entry) => titleKey(entry.title)).toSet();
+    return [
+      for (final entry in _localResume)
+        (resume: entry, movie: Movie(
           title: entry.title,
           imageUrl: entry.posterUrl ?? '',
           // Keep the playable URL: without it the card could only open the
@@ -403,16 +443,17 @@ class _HomePageState extends State<HomePage>
           resumePercentage: entry.fraction,
           dataType: entry.isSeries ? 'series' : 'movie',
           dataEpisode: entry.episode?.toString(),
-        ),
-      );
-    }
-    return rows;
+        )),
+      for (final movie in serverMovies ?? const <Movie>[])
+        if (!localTitles.contains(titleKey(movie.title)))
+          (movie: movie, resume: null),
+    ];
   }
 
   Widget _buildContinueWatchingSection(SliderSection section, List<Movie>? movies) {
     // `loaded` drives the skeleton: the server list is null until it arrives.
-    final loaded = movies != null;
     final rows = _mergedContinueWatching(movies);
+    final loaded = movies != null || rows.isNotEmpty;
     if (rows.isEmpty && loaded) return const SizedBox.shrink();
     final screenW = MediaQuery.sizeOf(context).width;
     final cardWidth = screenW < 600
@@ -452,7 +493,8 @@ class _HomePageState extends State<HomePage>
                       itemBuilder: (_, index) => Padding(
                         padding: const EdgeInsets.only(right: 10),
                         child: ContinueWatchingCard(
-                          movie: rows[index],
+                          movie: rows[index].movie,
+                          resume: rows[index].resume,
                           service: widget.service,
                           profile: _currentProfile,
                           width: cardWidth,
@@ -500,13 +542,15 @@ class _HomePageState extends State<HomePage>
     // top padding = header height ~60 + safe area
     final topPad = MediaQuery.paddingOf(context).top + 60.0;
 
-    if (_isHomeLoading) {
+    final hasResume = _localResume.isNotEmpty;
+    final fallbackResume = hasResume && !_homeSections.any(_isContinueWatching);
+    if (_isHomeLoading && !hasResume) {
       return Padding(
         padding: EdgeInsets.only(top: topPad),
         child: const Center(child: AppLoader()),
       );
     }
-    if (_homeError != null) {
+    if (_homeError != null && !hasResume) {
       return Padding(
         padding: EdgeInsets.only(top: topPad),
         child: Center(
@@ -530,7 +574,7 @@ class _HomePageState extends State<HomePage>
         ),
       );
     }
-    if (_homeSections.isEmpty && _featuredContent.isEmpty) {
+    if (_homeSections.isEmpty && _featuredContent.isEmpty && !hasResume) {
       return Padding(
         padding: EdgeInsets.only(top: topPad),
         child: Center(
@@ -559,11 +603,13 @@ class _HomePageState extends State<HomePage>
     return RefreshIndicator(
       color: Colors.white,
       backgroundColor: Colors.black54,
-      onRefresh: _initializeData,
+        onRefresh: () async {
+          await Future.wait([_initializeData(), CloudAccount.instance.hydratePlayback()]);
+        },
       child: ListView.builder(
         padding: const EdgeInsets.only(bottom: 100),
         physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
-        itemCount: _homeSections.length + 1,
+        itemCount: _homeSections.length + (fallbackResume ? 2 : 1),
         itemBuilder: (context, index) {
           if (index == 0) {
             if (_featuredContent.isEmpty) {
@@ -581,7 +627,13 @@ class _HomePageState extends State<HomePage>
               ],
             );
           }
-          return _buildSection(_homeSections[index - 1]);
+          if (fallbackResume && index == 1) {
+            return _buildContinueWatchingSection(
+              SliderSection(title: 'أكمل المشاهدة', requestKey: 'continue-local'),
+              const [],
+            );
+          }
+          return _buildSection(_homeSections[index - (fallbackResume ? 2 : 1)]);
         },
       ),
     );
