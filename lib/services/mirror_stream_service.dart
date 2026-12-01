@@ -300,7 +300,13 @@ class MirrorStreamService {
         return data;
       }
 
-      final qualities = playback.qualities;
+      // The edge only hands out the plain CDN host; the premium host serves the
+      // same path with its own session and playlist (`master-premium.…`, `200`,
+      // measured) and is what the player is opened on.
+      final qualities = {
+        for (final entry in playback.qualities.entries)
+          entry.key: premiumUrl(entry.value),
+      };
       final preferred = _preferredStreamUrl(qualities);
       AppLogger.info(
         'Mirror',
@@ -458,6 +464,16 @@ class MirrorStreamService {
     return playback?.qualities;
   }
 
+  /// Rewrites the plain CDN host of a minted signature to the premium one.
+  ///
+  /// Only the host is swapped — path, signature, IP and expiry stay byte for
+  /// byte, so the premium edge answers the same link with the same playlist
+  /// (`200`, measured) and nothing else has to be adapted.
+  static String premiumUrl(String url) => url.replaceFirst(
+    '//master.c.scdns.io/',
+    '//master-premium.c.scdns.io/',
+  );
+
   /// Fresh signature for the same item, without repeating the search chain.
   ///
   /// A refused stream (`403`, `CoreMediaErrorDomain -12660`) is a link from an
@@ -495,12 +511,12 @@ class MirrorStreamService {
         if (qualities.isNotEmpty) {
           _lastMintPage = token;
           AppLogger.info('Mirror', 'Re-minted ${qualities.length} qualities on ${Uri.parse(pageUrl).path}');
-          return qualities;
+          return _premium(qualities);
         }
         final buttons = await _mintInWebView(token);
         if (buttons != null && buttons.isNotEmpty) {
           _lastMintPage = token;
-          return buttons;
+          return _premium(buttons);
         }
       }
       if (urls.isEmpty) _fail('renew:no-token');
@@ -513,6 +529,11 @@ class MirrorStreamService {
       episodeNumber: context.episodeNumber,
     );
   }
+
+  /// [premiumUrl] over a whole quality map (see [premiumUrl]).
+  static Map<String, String> _premium(Map<String, String> qualities) => {
+    for (final entry in qualities.entries) entry.key: premiumUrl(entry.value),
+  };
 
   /// The plain-HTTP half of a re-mint. Empty on any refusal.
   Future<Map<String, String>> _mintLegacyToken(String token, String pageUrl) async {
@@ -584,16 +605,72 @@ class MirrorStreamService {
       episodeNumber: episodeNumber,
     );
     if (qualities == null || qualities.isEmpty) return null;
-    return _preferredStreamUrl(qualities);
+    final preferred = _preferredStreamUrl(qualities);
+    return preferred == null ? null : premiumUrl(preferred);
   }
 
   static int seasonNumberForLabel(String label, int index) {
     final digits = RegExp(r'[0-9٠-٩]+').firstMatch(label)?.group(0);
     return _arabicNumber(digits) ??
         parseEpisodeMarkers(label).season ??
+        rtlLabelOrder(label)?.first ??
         _arabicNumber(label.split(' ').last) ??
         index + 1;
   }
+
+  /// Numbers of an Arabic ordinal label in the order they are written.
+  ///
+  /// `الموسم الحادي عشر` means season 11, but reading whole tokens left eleven
+  /// numbers; in RTL text the unit follows the ten directly (`الحادي`=`1`,
+  /// `عشر`=`10`), so the pair reads as 1 then 10 and combines to 11. A bare
+  /// `موسم 6` is read the same way. Null when the label holds no number.
+  static List<int>? rtlLabelOrder(String label) {
+    var text = label;
+    final prefix = RegExp(r'^(?:الموسم|موسم|season)\s+', caseSensitive: false)
+        .firstMatch(text);
+    if (prefix != null) text = text.substring(prefix.end);
+    final numbers = <int>[];
+    for (final token in text.split(RegExp(r'[\s\-–_]+'))) {
+      if (token.isEmpty) continue;
+      final digits = RegExp(r'^[0-9٠-٩]+$').hasMatch(token)
+          ? _arabicNumber(token)
+          : null;
+      if (digits != null) {
+        numbers.add(digits);
+        continue;
+      }
+      final ordinal = ordinalNumbers[token];
+      if (ordinal == null) continue;
+      // The unit is written before its ten; the 1..10 after a ten is the one.
+      final previous = numbers.isEmpty ? 0 : numbers.last;
+      numbers.add(previous >= 10 && previous <= 90 && ordinal <= 10 ? previous ~/ 10 : ordinal);
+    }
+    return numbers.isEmpty ? null : numbers;
+  }
+
+  /// Arabic ordinals, masculine and feminine, as written inside the season
+  /// labels (`الموسم السادس`, `الحلقة الأولـى`).
+  static const Map<String, int> ordinalNumbers = {
+    'الأول': 1, 'الأولـى': 1, 'الاولى': 1, 'الحادي': 1, 'الحادية': 1, 'الحادى': 1,
+    'الثاني': 2, 'الثانية': 2, 'الثانى': 2,
+    'الثالث': 3, 'الثالثة': 3,
+    'الرابع': 4, 'الرابعة': 4,
+    'الخامس': 5, 'الخامسة': 5,
+    'السادس': 6, 'السادسة': 6,
+    'السابع': 7, 'السابعة': 7,
+    'الثامن': 8, 'الثامنة': 8,
+    'التاسع': 9, 'التاسعة': 9,
+    'العاشر': 10, 'العاشرة': 10,
+    'عشر': 11, 'عشرة': 11,
+    'عشرون': 20, 'عشرين': 20, 'العشرون': 20,
+    'ثلاثون': 30, 'ثلاثين': 30, 'الثلاثون': 30,
+    'اربعون': 40, 'أربعون': 40, 'اربعين': 40, 'أربعين': 40,
+    'خمسون': 50, 'خمسين': 50, 'الخمسون': 50,
+    'ستون': 60, 'ستين': 60, 'الستون': 60,
+    'سبعون': 70, 'سبعين': 70, 'السبعون': 70,
+    'ثمانون': 80, 'ثمانين': 80, 'الثمانون': 80,
+    'تسعون': 90, 'تسعين': 90, 'التسعون': 90,
+  };
 
   /// Parses the season/episode numbers out of an Arabic watch-page title.
   ///
@@ -1505,7 +1582,10 @@ class MirrorStreamService {
       final url = _absoluteUrl(match.group(1)!);
       if (!seen.add(url)) continue;
       final label = _cleanText(match.group(2) ?? '');
+      // Bare links are labelled with the number alone ("3"), so the label is
+      // read as an ordinal too instead of only as digits inside markers.
       final number = parseEpisodeMarkers(label).episode ??
+          rtlLabelOrder(label)?.first ??
           _arabicNumber(label) ?? _markersFromUrl(url).episode;
       episodes.add(
         MirrorEpisodeLink(url: url, label: label, number: number),
@@ -1548,8 +1628,14 @@ class MirrorStreamService {
     for (final season in seasons) {
       if (season.number == number) return season;
     }
-    if (seasons.every((s) => s.number == null) && number >= 1 && number <= seasons.length) return seasons[number - 1];
-    return null;
+    // The tiles are listed newest first, so position is not the season number
+    // and the first/second season are exactly the ones it cannot reach.
+    final byPosition = number >= 1 && number <= seasons.length ? seasons[number - 1] : null;
+    for (final season in seasons) {
+      final rtl = rtlLabelOrder(season.label);
+      if (rtl != null && rtl.first == number) return season;
+    }
+    return byPosition;
   }
 
   // ── Context extraction ──────────────────────────────────────────────────────

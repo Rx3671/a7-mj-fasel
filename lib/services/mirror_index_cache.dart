@@ -92,10 +92,16 @@ class MirrorIndexCache {
     });
   }
 
+  /// Drops both buckets. Best effort like the rest: without storage the index
+  /// is empty on its own, so a failed clear costs nothing.
   Future<void> clear() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kSearch);
-    await prefs.remove(_kEpisodes);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kSearch);
+      await prefs.remove(_kEpisodes);
+    } catch (e) {
+      debugPrint('[MirrorIndex] clear failed: $e');
+    }
   }
 
   Future<int> size() async =>

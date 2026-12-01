@@ -170,7 +170,9 @@ class DownloadManager extends ChangeNotifier {
       title: title,
       subtitle: subtitle,
       qualityLabel: qualityLabel,
-      downloadUrl: downloadUrl,
+      // Options scraped from the mirror still carry the plain CDN host; the
+      // premium edge answers the same signature, so downloads use it too.
+      downloadUrl: MirrorStreamService.premiumUrl(downloadUrl),
       posterUrl: posterUrl,
       state: DownloadState.queued,
     );
