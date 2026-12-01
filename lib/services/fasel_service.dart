@@ -772,8 +772,8 @@ class FaselService extends BaseService {
 
   /// Headers the native player must send for a stream it is opening.
   ///
-  Future<Map<String, String>> streamRequestHeaders(Uri page) =>
-      _mirror.streamRequestHeaders(page);
+  Future<Map<String, String>> streamRequestHeaders(Uri page, {String? referer}) =>
+      _mirror.streamRequestHeaders(page, referer: referer);
 
 
   /// Invalidate cached watch data for a specific URL.

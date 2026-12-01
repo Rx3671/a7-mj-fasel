@@ -341,14 +341,40 @@ class MirrorStreamService {
   /// True while the host is rate-limiting/challenging this client.
   bool get isCoolingDown => _isCoolingDown;
 
-  /// Browser user agent for playback of a freshly resolved stream.
-  Future<Map<String, String>> streamRequestHeaders(Uri page) async {
+  /// Episode/movie page that minted the most recent signature.
+  String? _lastMintPage;
+
+  /// Identity headers the native player must send for a stream it opens.
+  ///
+  /// The signed URL is bound to this client: the signature carries the IP and
+  /// expires six hours after minting (`403` the moment the IP differs, measured).
+  /// The player therefore has to look like the client the link was minted for —
+  /// same playback User-Agent, same session cookie, and the minting page as
+  /// Referer. AVPlayer's own identity (`AppleCoreMedia/…`, no Referer, no
+  /// cookie) is what produced `-12660 / HTTP 403`.
+  Future<Map<String, String>> streamRequestHeaders(
+    Uri page, {
+    String? referer,
+  }) async {
     await _loadSessionOverrides();
-    return faselMediaHeaders(_userAgent.isNotEmpty ? _userAgent : BaseService.userAgent, page);
+    return faselMediaHeaders(
+      _userAgent.isNotEmpty ? _userAgent : BaseService.userAgent,
+      page,
+      referer: referer,
+      cookie: _cookie,
+    );
   }
 
-  Future<Map<String, String>?> resolveQualities({
-    required String title,
+  /// Player page that minted the most recent signature, or null.
+  ///
+  /// Used by callers that only hold the URL (a saved download): the page is the
+  /// only valid Referer for a link minted on it.
+  Future<String?> mintPageFor(String streamUrl) async {
+    if (streamUrl.isEmpty || _lastMintPage == null) return null;
+    return _lastMintPage;
+  }
+
+  Future<Map<String, String>?> resolveQualities({    required String title,
     required bool isSeries,
     int? seasonNumber,
     int? episodeNumber,
@@ -589,6 +615,7 @@ class MirrorStreamService {
     if (html != null) {
       final parsed = await _parseQualitiesOffThread(html);
       if (parsed.isNotEmpty) {
+        _lastMintPage = tokens.first;
         return (qualities: parsed, playerPage: tokens.first);
       }
     }

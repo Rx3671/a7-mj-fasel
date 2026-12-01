@@ -536,8 +536,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   /// Bind each native asset to the page that supplied its current playlist.
   Future<Map<String, String>> _headersForPlayback() {
-    final page = Uri.parse(BaseService.baseUrl).resolve(_watchData?.streamReferer ?? widget.watchUrl);
-    return widget.service.streamRequestHeaders(page);
+    final raw = _watchData?.streamReferer ?? widget.watchUrl;
+    final page = Uri.parse(BaseService.baseUrl).resolve(raw);
+    return widget.service.streamRequestHeaders(page, referer: raw);
   }
 
   /// Single listener for the current controller. Mirrors engine state into the

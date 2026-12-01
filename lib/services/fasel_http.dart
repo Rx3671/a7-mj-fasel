@@ -22,14 +22,29 @@ Future<String?> resolveFaselDestination(
   return null;
 }
 
-Map<String, String> faselMediaHeaders(String userAgent, Uri page) => {
+/// Headers for a **media** request (playlist, variant, segment).
+///
+/// The signature in a stream URL carries the client IP and dies six hours after
+/// minting, so the CDN only answers the client it was minted for: correct IP
+/// `200`, one altered octet `403` (measured). Two headers decide that identity —
+/// the playback User-Agent and the `cf_clearance` session.
+///
+/// [referer] must be the page that minted the link, not its origin: the CDN
+/// refuses a link whose Referer is only the host root (measured `403`), and
+/// accepts the minting page. It also satisfies a CDN that only checks the
+/// Referer domain.
+Map<String, String> faselMediaHeaders(
+  String userAgent,
+  Uri page, {
+  String? referer,
+  String? cookie,
+}) => {
   'user-agent': userAgent,
   'accept': '*/*',
   'accept-language': 'ar;q=0.8',
   'cache-control': 'no-cache',
   'pragma': 'no-cache',
-  if (page.scheme == 'https' && page.host.isNotEmpty) ...{
-    'referer': '${page.origin}/',
-    'origin': page.origin,
-  },
+  if (cookie != null && cookie.isNotEmpty) 'cookie': cookie,
+  if (referer != null && referer.isNotEmpty) 'referer': referer,
+  if (page.scheme == 'https' && page.host.isNotEmpty) 'origin': page.origin,
 };

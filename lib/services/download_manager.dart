@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fasel_plus/core/utils/app_paths.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fasel_plus/services/base_service.dart';
+import 'package:fasel_plus/services/mirror_stream_service.dart';
 
 enum DownloadState { queued, downloading, completed, failed, cancelled, paused }
 
@@ -80,6 +81,18 @@ class DownloadManager extends ChangeNotifier {
 
   final Map<String, DownloadTask> _tasks = {};
   final Map<String, CancelToken> _cancelTokens = {};
+
+  /// Minting page per stream URL: the Referer the CDN expects. Cached because
+  /// resuming and retrying the same part would otherwise re-ask for it.
+  final Map<String, String> _mintPages = {};
+
+  Future<String?> _mintPage(DownloadTask task) async {
+    final cached = _mintPages[task.id];
+    if (cached != null) return cached;
+    final page = await MirrorStreamService().mintPageFor(task.downloadUrl);
+    if (page != null && page.isNotEmpty) _mintPages[task.id] = page;
+    return page;
+  }
 
   static const String _prefsKey = 'fasel_downloads_v1';
   bool _initialized = false;
@@ -203,14 +216,25 @@ class DownloadManager extends ChangeNotifier {
 
       final isResuming = downloadedBytes > 0;
 
+      final uri = Uri.tryParse(task.downloadUrl);
+      // A stream URL is authorised by the client that minted it (IP-bound), so
+      // it is fetched with the playback identity: same User-Agent, same
+      // session, and the minting page as Referer.
+      final referer = uri == null ? null : await _mintPage(task);
+      final streamHeaders = uri == null
+          ? const <String, String>{}
+          : await MirrorStreamService().streamRequestHeaders(
+              uri,
+              referer: referer,
+            );
+
       final response = await BaseService().dio.get<ResponseBody>(
         task.downloadUrl,
         options: Options(
           responseType: ResponseType.stream,
           followRedirects: true,
           headers: {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-            'Referer': BaseService.baseUrl,
+            ...streamHeaders,
             if (isResuming) 'Range': 'bytes=$downloadedBytes-',
           },
         ),
