@@ -22,14 +22,49 @@ void main() {
     int? season = 1,
     int? ep = 2,
     String? poster,
+    String? url,
+    bool isSeries = true,
   }) => ResumeStore.save(
     title: title,
     season: season,
     episode: ep,
     posterUrl: poster,
+    watchUrl: url,
+    isSeries: isSeries,
     position: Duration(seconds: seconds),
     duration: Duration(seconds: total),
   );
+
+  // Without the playable URL the home card cannot resume; it could only open the
+  // details page, and a film was reopened as an episode.
+  group('playable identity', () {
+    test('keeps the watch URL and the series flag', () async {
+      await save(watched, url: 'https://site/watch/abc?episode_id=7');
+      final entry = (await ResumeStore.all()).single;
+      expect(entry.watchUrl, 'https://site/watch/abc?episode_id=7');
+      expect(entry.isSeries, isTrue);
+    });
+
+    test('records a film as a film', () async {
+      await save(watched, season: null, ep: null, isSeries: false);
+      final entry = (await ResumeStore.all()).single;
+      expect(entry.isSeries, isFalse);
+    });
+
+    test('a later save without a URL keeps the stored one', () async {
+      await save(watched, url: 'https://site/watch/abc');
+      await save(watched + 60);
+      expect((await ResumeStore.all()).single.watchUrl, 'https://site/watch/abc');
+    });
+
+    test('the finished copy keeps the URL too', () async {
+      await save(watched, url: 'https://site/watch/abc', poster: 'p.jpg');
+      await ResumeStore.markFinished(title: title, season: 1, episode: 2);
+      final done = (await ResumeStore.finished()).single;
+      expect(done.watchUrl, 'https://site/watch/abc');
+      expect(done.posterUrl, 'p.jpg');
+    });
+  });
 
   group('key', () {
     test('is stable for the same title, season and episode', () {

@@ -74,7 +74,7 @@ class ContinueWatchingCard extends StatelessWidget {
     final isWatchUrl = url.contains('/watch/');
     final uri = Uri.tryParse(url.startsWith('http') ? url : 'https://x.com$url');
     final hasEpisodeId = uri?.queryParameters.containsKey('episode_id') ?? false;
-    final shouldPlay = (isWatchUrl && hasPlayback) || (isWatchUrl && hasEpisodeId);
+    final shouldPlay = isWatchUrl || hasPlayback || hasEpisodeId;
 
     if (shouldPlay) {
       Navigator.push(

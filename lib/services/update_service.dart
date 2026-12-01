@@ -72,6 +72,10 @@ class UpdateService {
   static const String _kLastCheck = 'update_last_check_at';
   static const String _kLastNotifiedBuild = 'update_last_notified_build';
   static const String _kForcedManifest = 'update_forced_manifest';
+  static const String _kForcedAt = 'update_forced_at';
+
+  /// How long a cached forced manifest may be shown without re-confirming it.
+  static const Duration forcedCacheFresh = Duration(hours: 1);
 
   int? _currentBuild;
 
@@ -132,39 +136,69 @@ class UpdateService {
   /// Automatic check for app launch / resume.
   ///
   /// Returns the manifest only when a newer build exists AND (for optional
-  /// updates) this build has not been shown before. A forced update is
-  /// returned on every call: its manifest is cached locally while active, so
-  /// the re-show costs no extra read. Null in every other case.
+  /// updates) this build has not been shown before. A forced update is returned
+  /// on every call while it is active. Null in every other case.
   Future<AppUpdateInfo?> autoCheck() async {
     final prefs = await SharedPreferences.getInstance();
 
-    // A forced update stays active across launches without re-reading: the
-    // admin page can leave it on for days and it still greets every open.
-    final rawForced = prefs.getString(_kForcedManifest);
-    if (rawForced != null) {
-      final forcedManifest = _decodeManifest(rawForced);
-      if (forcedManifest != null &&
-          forcedManifest.build > await currentBuild()) {
-        return forcedManifest;
-      }
-      // The app caught up while the cached manifest lingered: drop it.
-      await prefs.remove(_kForcedManifest);
-    }
+    final cachedForced = await _activeForcedManifest(prefs);
+    if (cachedForced != null) return cachedForced;
 
     final last = prefs.getInt(_kLastCheck) ?? 0;
     final now = DateTime.now().millisecondsSinceEpoch;
     if (now - last < autoCheckInterval.inMilliseconds) return null;
+    // Written before the read so two launches in a row cannot both fetch.
     await prefs.setInt(_kLastCheck, now);
 
     final manifest = await fetchManifest();
-    if (manifest == null) return null;
+    // The admin is the authority. A document that is gone, or carries
+    // `enabled: false`, invalidates a cached forced manifest immediately instead
+    // of letting the copy outlive the switch.
+    if (manifest == null) {
+      await prefs.remove(_kForcedManifest);
+      return null;
+    }
+    await prefs.remove(_kForcedManifest);
     if (manifest.build <= await currentBuild()) return null;
     if (manifest.forced) {
       await prefs.setString(_kForcedManifest, jsonEncode(manifest.toJson()));
+      await prefs.setInt(_kForcedAt, DateTime.now().millisecondsSinceEpoch);
       return manifest;
     }
     if (prefs.getInt(_kLastNotifiedBuild) == manifest.build) return null;
     return manifest;
+  }
+
+  /// Cached forced manifest while it is still newer than this build.
+  ///
+  /// Returned without a read only inside [forcedCacheFresh]; outside that window
+  /// the guard is confirmed against Firestore first, so turning the banner off in
+  /// the admin page takes effect on the next launch rather than after the
+  /// throttle.
+  Future<AppUpdateInfo?> _activeForcedManifest(
+    SharedPreferences prefs,
+  ) async {
+    final raw = prefs.getString(_kForcedManifest);
+    if (raw == null) return null;
+
+    final savedAt = prefs.getInt(_kForcedAt) ?? 0;
+    final fresh = DateTime.now().millisecondsSinceEpoch - savedAt <
+        forcedCacheFresh.inMilliseconds;
+    if (!fresh) {
+      final manifest = await fetchManifest();
+      if (manifest == null || !manifest.forced) {
+        await prefs.remove(_kForcedManifest);
+        await prefs.remove(_kForcedAt);
+        return null;
+      }
+    }
+
+    final cached = _decodeManifest(raw);
+    if (cached != null && cached.build > await currentBuild()) return cached;
+    // The app caught up while the cached manifest lingered: drop it.
+    await prefs.remove(_kForcedManifest);
+    await prefs.remove(_kForcedAt);
+    return null;
   }
 
   /// Manual check from the settings page. Never throttled: always performs
@@ -175,8 +209,16 @@ class UpdateService {
     if (manifest == null) return null;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(_kLastCheck, DateTime.now().millisecondsSinceEpoch);
-    if (manifest.forced && manifest.build > await currentBuild()) {
+    // A non-forced result must also clear a cached forced copy, otherwise the
+    // manual check would still disagree with the admin page.
+    if (!manifest.forced) {
+      await prefs.remove(_kForcedManifest);
+      await prefs.remove(_kForcedAt);
+      return manifest;
+    }
+    if (manifest.build > await currentBuild()) {
       await prefs.setString(_kForcedManifest, jsonEncode(manifest.toJson()));
+      await prefs.setInt(_kForcedAt, DateTime.now().millisecondsSinceEpoch);
     }
     return manifest;
   }

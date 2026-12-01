@@ -19,6 +19,8 @@ class ResumeEntry {
     this.season,
     this.episode,
     this.posterUrl,
+    this.watchUrl,
+    this.isSeries = true,
   });
 
   /// Stable identity: normalized title + season + episode.
@@ -27,6 +29,13 @@ class ResumeEntry {
   final int? season;
   final int? episode;
   final String? posterUrl;
+
+  /// Where the item is played. Without it the home card can only open the
+  /// details page instead of resuming the exact episode.
+  final String? watchUrl;
+
+  /// Series vs film, so a resumed film is not opened as an episode.
+  final bool isSeries;
   final int positionMs;
   final int durationMs;
   final DateTime updatedAt;
@@ -42,6 +51,8 @@ class ResumeEntry {
     'season': season,
     'episode': episode,
     'poster': posterUrl,
+    'url': watchUrl,
+    'series': isSeries,
     'pos': positionMs,
     'dur': durationMs,
     'at': updatedAt.toIso8601String(),
@@ -58,6 +69,10 @@ class ResumeEntry {
       season: (raw['season'] as num?)?.toInt(),
       episode: (raw['episode'] as num?)?.toInt(),
       posterUrl: raw['poster']?.toString(),
+      watchUrl: raw['url']?.toString(),
+      // Absent in records written before the field existed: those were all
+      // series episodes.
+      isSeries: raw['series'] as bool? ?? true,
       positionMs: (raw['pos'] as num?)?.toInt() ?? 0,
       durationMs: (raw['dur'] as num?)?.toInt() ?? 0,
       updatedAt: DateTime.tryParse(raw['at']?.toString() ?? '') ?? DateTime.now(),
@@ -147,6 +162,8 @@ class ResumeStore {
     int? season,
     int? episode,
     String? posterUrl,
+    String? watchUrl,
+    bool isSeries = true,
     required Duration position,
     required Duration duration,
   }) async {
@@ -169,7 +186,9 @@ class ResumeStore {
       title: title.trim(),
       season: season,
       episode: episode,
-      posterUrl: posterUrl,
+      posterUrl: posterUrl ?? existing?.posterUrl,
+      watchUrl: watchUrl ?? existing?.watchUrl,
+      isSeries: isSeries,
       positionMs: position.inMilliseconds,
       durationMs: duration.inMilliseconds,
       updatedAt: DateTime.now(),
@@ -312,19 +331,28 @@ class ResumeStore {
     int? season,
     int? episode,
     String? posterUrl,
+    String? watchUrl,
+    bool isSeries = true,
     bool syncCloud = true,
   }) async {
     if (title.trim().isEmpty) return;
     final key = buildKey(title, season, episode);
 
     final existing = await finished();
+    // The unfinished entry is removed right after this, so the playable URL and
+    // poster have to be taken from it now — the finished copy outlives it.
+    final fromResume = (await _read())[key];
+    final previous = fromResume ??
+        existing.where((e) => e.key == key).firstOrNull;
     final map = {for (final e in existing) e.key: e.toJson()}
       ..[key] = ResumeEntry(
         key: key,
         title: title.trim(),
         season: season,
         episode: episode,
-        posterUrl: posterUrl,
+        posterUrl: posterUrl ?? previous?.posterUrl,
+        watchUrl: watchUrl ?? previous?.watchUrl,
+        isSeries: isSeries,
         positionMs: 0,
         durationMs: 0,
         updatedAt: DateTime.now(),

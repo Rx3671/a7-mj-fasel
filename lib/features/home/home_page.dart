@@ -298,14 +298,19 @@ class _HomePageState extends State<HomePage>
 
   // ─── Build Section ────────────────────────────────────────────────
   Widget _buildSection(SliderSection section) {
-    final movies = _homeSectionMovies[section.requestKey];
-    if (movies != null && movies.isEmpty) return const SizedBox.shrink();
-
     final isContinueWatching =
         section.title.contains('متابعة المشاهدة') ||
         section.title.contains('مشاهدة') ||
         section.requestKey.contains('continue') ||
         section.requestKey.contains('watching');
+
+    final movies = _homeSectionMovies[section.requestKey];
+    // Continue watching is not just a server list: local resume records are
+    // merged into it. Hiding it whenever the *server* row was empty removed the
+    // whole section even though this device had positions to offer.
+    if (movies != null && movies.isEmpty && !isContinueWatching) {
+      return const SizedBox.shrink();
+    }
 
     if (isContinueWatching) {
       return _buildContinueWatchingSection(section, movies);
@@ -392,9 +397,12 @@ class _HomePageState extends State<HomePage>
         Movie(
           title: entry.title,
           imageUrl: entry.posterUrl ?? '',
-          contentUrl: '',
+          // Keep the playable URL: without it the card could only open the
+          // details page instead of resuming the exact position.
+          contentUrl: entry.watchUrl ?? '',
           resumePercentage: entry.fraction,
-          dataType: 'series',
+          dataType: entry.isSeries ? 'series' : 'movie',
+          dataEpisode: entry.episode?.toString(),
         ),
       );
     }

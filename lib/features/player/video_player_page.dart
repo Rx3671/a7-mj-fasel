@@ -1110,6 +1110,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         season: season,
         episode: episode,
         posterUrl: posterUrl,
+        watchUrl: widget.watchUrl,
+        isSeries: _seriesHint() ?? true,
         position: position,
         duration: duration,
       );
@@ -1127,6 +1129,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           season: season,
           episode: episode,
           posterUrl: posterUrl,
+          watchUrl: widget.watchUrl,
+          isSeries: _seriesHint() ?? true,
         );
         if (forced) {
           // Exit/pause must reach the cloud before the app suspends: write
@@ -1165,9 +1169,17 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     return _watchData?.title.trim();
   }
 
-  /// Episode number of the local record; the page knows it as the history
-  /// episode, otherwise the numeric part of the subtitle.
+  /// Episode number of the local record.
+  ///
+  /// The walk from the episode list already knows it and passes it as a widget
+  /// argument, so that wins. Reading it only from the faselplus page markup
+  /// (`data-episode` on the navigator button) left it null whenever the fast
+  /// startup path skipped that page, and rows were stored and synced without an
+  /// episode.
   int? _resumeEpisodeNumber() {
+    final fromWidget = widget.episode;
+    if (fromWidget != null && fromWidget > 0) return fromWidget;
+
     final known = _watchData?.watchHistoryEpisode;
     if (known == null) return null;
     final direct = int.tryParse(known.toString());
@@ -1177,7 +1189,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   }
 
   /// Season number of the local record (the page stores it as text).
+  ///
+  /// Widget argument first, for the same reason as [_resumeEpisodeNumber]: it is
+  /// the season actually chosen in the list.
   int? _resumeSeasonNumber() {
+    final fromWidget = widget.season;
+    if (fromWidget != null && fromWidget > 0) return fromWidget;
+
     final known = _watchData?.watchHistorySeason;
     if (known == null) return null;
     final direct = int.tryParse(known.toString());
