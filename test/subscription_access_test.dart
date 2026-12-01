@@ -52,12 +52,20 @@ class _Client extends http.BaseClient {
       return _json(request, {
         'sessionToken': 'a' * 43,
         'otherDeviceSignedOut': true,
-        'subscription': {'status': 'required'},
+        'subscription': {
+          'status': 'active',
+          'serverTime': '2026-12-02T00:00:00+00:00',
+          'expiresAt': '2027-01-02T00:00:00+00:00',
+        },
       });
     }
     if (path.endsWith('/subscription') && request.method == 'GET') {
       if (revoked) return _json(request, {'status': 'other_device'}, 409);
-      return _json(request, {'status': 'required'});
+      return _json(request, {
+        'status': 'active',
+        'serverTime': '2026-12-02T00:00:00+00:00',
+        'expiresAt': '2027-01-02T00:00:00+00:00',
+      });
     }
     return _json(request, {'status': 'unavailable'}, 404);
   }
@@ -129,7 +137,8 @@ void main() {
     'stores the session securely and locks on server-side device revocation',
     () async {
       final user = _User('firebase-uid');
-      final store = _MemorySessionStore();
+      final store = _MemorySessionStore()
+        ..values['mj_fasel_code_v1_${user.uid}'] = 'MF-${'B' * 32}';
       final client = _Client();
       final access = SubscriptionAccess(
         client: client,
@@ -145,7 +154,7 @@ void main() {
       ]);
       final session = sessions.first;
       expect(sessions, hasLength(2));
-      expect(session.status, SubscriptionStatus.required);
+      expect(session.status, SubscriptionStatus.active);
       expect(session.otherDeviceSignedOut, isTrue);
       expect(
         client.requests.where(
@@ -166,7 +175,7 @@ void main() {
       );
 
       final allowed = await access.status(user);
-      expect(allowed.status, SubscriptionStatus.required);
+      expect(allowed.status, SubscriptionStatus.active);
       final statusRequest = client.requests.last;
       expect(
         statusRequest.url.toString(),
@@ -177,7 +186,8 @@ void main() {
         statusRequest.headers['X-MJ-Device-ID'],
         store.values['mj_fasel_device_v1'],
       );
-      expect(statusRequest.headers['Authorization'], 'Bearer firebase-token');
+      expect(statusRequest.headers['X-MJ-Email'], 'member@example.test');
+      expect(statusRequest.headers.containsKey('Authorization'), isFalse);
 
       client.revoked = true;
       expect(

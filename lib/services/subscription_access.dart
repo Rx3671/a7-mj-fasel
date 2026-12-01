@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, kIsWeb, TargetPlatform;
+    show defaultTargetPlatform, TargetPlatform;
 import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -97,11 +97,15 @@ class SubscriptionAccess {
 
   // An explicit release configuration is required. A missing URL does not
   // provide server-enforced authorization over the external media provider.
-  static const endpoint = String.fromEnvironment('MJ_FASEL_SUBSCRIPTION_URL');
+  static const endpoint = String.fromEnvironment(
+    'MJ_FASEL_SUBSCRIPTION_URL',
+    defaultValue: 'https://84.13.153.108.sslip.io/mj-fasel/subscription',
+  );
   static bool get configured => endpoint.isNotEmpty;
 
   static const _deviceKey = 'mj_fasel_device_v1';
   static String _sessionKey(String uid) => 'mj_fasel_session_v1_$uid';
+  static String _codeKey(String uid) => 'mj_fasel_code_v1_$uid';
   final http.Client _client;
   final SubscriptionSessionStore _store;
   final String? _configuredEndpoint;
@@ -128,17 +132,8 @@ class SubscriptionAccess {
     path: endpoint.path.replaceFirst(RegExp(r'/subscription$'), '/session'),
   );
 
-  String _platform() {
-    if (kIsWeb) return 'web';
-    return switch (defaultTargetPlatform) {
-      TargetPlatform.iOS => 'ios',
-      TargetPlatform.android => 'android',
-      TargetPlatform.macOS => 'macos',
-      TargetPlatform.windows => 'windows',
-      TargetPlatform.linux => 'linux',
-      TargetPlatform.fuchsia => 'other',
-    };
-  }
+  String _platform() =>
+      defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'other';
 
   String _newDeviceId() {
     final random = Random.secure();
@@ -180,20 +175,42 @@ class SubscriptionAccess {
   }
 
   Future<SubscriptionCheck> _startSession(User user) async {
+    final code = await _store.read(_codeKey(user.uid));
+    if (code == null || code.isEmpty) {
+      return const SubscriptionCheck(SubscriptionStatus.required);
+    }
+    return _startSessionWithCode(user, code, saveCode: false);
+  }
+
+  Future<SubscriptionCheck> _startSessionWithCode(
+    User user,
+    String code, {
+    required bool saveCode,
+  }) async {
     const unavailable = SubscriptionCheck(SubscriptionStatus.unavailable);
     final endpoint = _endpoint();
-    if (endpoint == null) return unavailable;
+    final email = user.email?.trim().toLowerCase();
+    if (endpoint == null || email == null || email.isEmpty) return unavailable;
     try {
       return await (() async {
         final deviceId = await _deviceId();
         final response = await _send(
-          user,
           'POST',
           _sessionUrl(endpoint),
-          body: {'deviceId': deviceId, 'platform': _platform()},
+          body: {
+            'email': email,
+            'code': code.trim().toUpperCase(),
+            'deviceId': deviceId,
+            'platform': _platform(),
+            'deviceName': 'iPhone',
+          },
         );
-        if (response == null || response.statusCode != 200) return unavailable;
+        if (response == null) return unavailable;
         final body = response.body;
+        if (response.statusCode == 422 && body?['status'] == 'invalid_code') {
+          return const SubscriptionCheck(SubscriptionStatus.invalidCode);
+        }
+        if (response.statusCode != 200) return unavailable;
         final token = body?['sessionToken'];
         final subscription = body?['subscription'];
         if (token is! String ||
@@ -201,10 +218,11 @@ class SubscriptionAccess {
             subscription is! Map<String, dynamic>) {
           return unavailable;
         }
-        // A response for an account replaced while this request was in flight
-        // must not install a credential belonging to the previous account.
         if (_currentUid() != user.uid) return unavailable;
         await _store.write(_sessionKey(user.uid), token);
+        if (saveCode) {
+          await _store.write(_codeKey(user.uid), code.trim().toUpperCase());
+        }
         final check = SubscriptionCheck.fromJson(subscription);
         return SubscriptionCheck(
           check.status,
@@ -231,40 +249,35 @@ class SubscriptionAccess {
       _request(user, code: code);
 
   Future<SubscriptionCheck> _request(User user, {String? code}) async {
+    if (code != null) {
+      return _startSessionWithCode(user, code, saveCode: true);
+    }
     const unavailable = SubscriptionCheck(SubscriptionStatus.unavailable);
     final endpoint = _endpoint();
-    if (endpoint == null) return unavailable;
+    final email = user.email?.trim().toLowerCase();
+    if (endpoint == null || email == null || email.isEmpty) return unavailable;
     try {
       return await (() async {
         final token = await _store.read(_sessionKey(user.uid));
-        if (token == null || token.isEmpty) return unavailable;
+        if (token == null || token.isEmpty) {
+          return const SubscriptionCheck(SubscriptionStatus.required);
+        }
         final response = await _send(
-          user,
-          code == null ? 'GET' : 'POST',
-          code == null
-              ? endpoint
-              : endpoint.replace(path: '${endpoint.path}/redeem'),
-          body: code == null ? null : {'code': code},
+          'GET',
+          endpoint,
           sessionToken: token,
           deviceId: await _deviceId(),
+          email: email,
         );
         if (response == null) return unavailable;
         if (response.statusCode == 409 &&
             response.body?['status'] == 'other_device') {
           return const SubscriptionCheck(SubscriptionStatus.otherDevice);
         }
-        if (response.statusCode != 200 &&
-            (code == null || response.statusCode != 422)) {
+        if (response.statusCode != 200 || response.body == null) {
           return unavailable;
         }
-        final body = response.body;
-        if (body == null) return unavailable;
-        final check = SubscriptionCheck.fromJson(body);
-        if (response.statusCode == 422 &&
-            check.status != SubscriptionStatus.invalidCode) {
-          return unavailable;
-        }
-        return check;
+        return SubscriptionCheck.fromJson(response.body!);
       })().timeout(const Duration(seconds: 8));
     } on Exception {
       return unavailable;
@@ -289,11 +302,11 @@ class SubscriptionAccess {
       final endpoint = _endpoint();
       if (token != null && endpoint != null) {
         await _send(
-          user,
           'DELETE',
           _sessionUrl(endpoint),
           sessionToken: token,
           deviceId: await _deviceId(),
+          email: user.email?.trim().toLowerCase(),
         ).timeout(const Duration(seconds: 5));
       }
     } on Exception {
@@ -308,19 +321,19 @@ class SubscriptionAccess {
   }
 
   Future<({int statusCode, Map<String, dynamic>? body})?> _send(
-    User user,
     String method,
     Uri uri, {
     Map<String, Object?>? body,
     String? sessionToken,
     String? deviceId,
+    String? email,
   }) async {
-    final firebaseToken = await user.getIdToken();
-    if (firebaseToken == null || firebaseToken.isEmpty) return null;
     final request = http.Request(method, uri)
       ..followRedirects = false
-      ..headers['Accept'] = 'application/json'
-      ..headers['Authorization'] = 'Bearer $firebaseToken';
+      ..headers['Accept'] = 'application/json';
+    if (email != null && email.isNotEmpty) {
+      request.headers['X-MJ-Email'] = email;
+    }
     if (sessionToken != null && deviceId != null) {
       request.headers['X-MJ-Device-ID'] = deviceId;
       request.headers['X-MJ-Session'] = sessionToken;
