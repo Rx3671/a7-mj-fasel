@@ -389,6 +389,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                           _showControls = false;
                         });
                       }),
+                      // Stream frame mode beside the lock: original stays the
+                      // default, this only cycles cover/stretch on request.
+                      _buildIconBtn(_videoFitMode.icon, _cycleVideoFit),
                     ],
                   ),
                   Row(

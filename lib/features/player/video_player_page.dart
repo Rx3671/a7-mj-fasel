@@ -18,6 +18,7 @@ import 'package:fasel_plus/core/utils/html_parser.dart';
 import 'package:fasel_plus/core/widgets/app_back_button.dart';
 import 'package:fasel_plus/features/profile/downloads_page.dart';
 import 'package:fasel_plus/features/player/playback_recovery.dart';
+import 'package:fasel_plus/features/player/video_fit_mode.dart';
 import 'package:fasel_plus/features/profile/subscription_gate.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
@@ -153,6 +154,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   // Locked controls
   bool _isLocked = false;
+
+  /// How the stream fills the player. `original` is the default so the episode
+  /// keeps its real frame instead of being stretched over the whole screen.
+  VideoFitMode _videoFitMode = VideoFitMode.original;
 
   // Playback speed
   double _playbackSpeed = 1.0;
@@ -1490,6 +1495,18 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _setControlsVisible(!_showControls);
   }
 
+  /// Cycles the stream frame: original → cover → stretch → original.
+  void _cycleVideoFit() {
+    final next = _videoFitMode.next;
+    setState(() => _videoFitMode = next);
+    _startHideControlsTimer();
+    TopNotification.show(
+      context,
+      message: 'وضع العرض: ${next.label}',
+      type: NotificationType.info,
+    );
+  }
+
   void _togglePlayPause() {
     if (CastService().isCasting) {
       final isPlaying = _playingNotifier.value;
@@ -1878,11 +1895,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
             children: [
               // === Video Layer ===
               if (!_isLoading && !_hasError && _controller != null)
-                Center(
-                  child: CastService().isCasting
-                      ? _buildCastingScreen()
-                      : VideoPlayer(_controller!),
-                ),
+                if (CastService().isCasting)
+                  // The cast screen is UI, not the stream: it must keep filling
+                  // the surface instead of inheriting the video frame ratio.
+                  Center(child: _buildCastingScreen())
+                else
+                  VideoFitFrame(
+                    mode: _videoFitMode,
+                    aspectRatio: _controller!.value.aspectRatio,
+                    child: VideoPlayer(_controller!),
+                  ),
 
               // === Gesture Zones ===
               if (!_isLoading && !_hasError) ..._buildGestureZones(),
