@@ -973,7 +973,11 @@ class _AnimatedDetailsTitle extends StatelessWidget {
 
     return Text(
       text,
-      textAlign: TextAlign.right,
+      // The details header is an LTR block (poster on the left, text column on
+      // the right); the title follows that direction instead of flipping each
+      // mixed Arabic/Latin name.
+      textDirection: TextDirection.ltr,
+      textAlign: TextAlign.left,
       maxLines: 2,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(

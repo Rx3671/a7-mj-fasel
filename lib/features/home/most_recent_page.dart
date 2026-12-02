@@ -6,7 +6,7 @@ import 'package:fasel_plus/core/widgets/app_loader.dart';
 import 'package:fasel_plus/features/details/details_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/services.dart';
-import 'package:fasel_plus/features/player/video_player_page.dart';
+import 'package:fasel_plus/core/widgets/shared_movie_card.dart';
 import 'package:fasel_plus/core/widgets/app_back_button.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fasel_plus/core/extensions/layout_extension.dart';
@@ -273,7 +273,11 @@ class _MostRecentPageState extends State<MostRecentPage> {
         bottom: context.dp(80.0),
       ),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: AppSizes.posterColumns(context, horizontalPadding: context.dp(16.0), spacing: context.gridSpacing),
+        crossAxisCount: AppSizes.posterColumns(
+          context,
+          horizontalPadding: context.dp(16.0),
+          spacing: context.gridSpacing,
+        ),
         childAspectRatio: AppSizes.posterAspectRatio,
         crossAxisSpacing: context.gridSpacing,
         mainAxisSpacing: context.gridSpacing,
@@ -294,13 +298,9 @@ class _MostRecentPageState extends State<MostRecentPage> {
               Navigator.push(
                 context,
                 CupertinoPageRoute(
-                  builder: (_) => VideoPlayerPage(
+                  builder: (_) => SharedMovieCard.playerFor(
                     service: widget.service,
-                    watchUrl: movie.contentUrl,
-                    title: movie.title,
-                    posterUrl: movie.imageUrl,
-                    dataType: movie.dataType,
-                    fallbackMovie: movie,
+                    movie: movie,
                   ),
                 ),
               );

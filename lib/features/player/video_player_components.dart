@@ -123,7 +123,6 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 const SizedBox(width: 10),
                 _buildActionButton(
                   onTap: () {
-                    _autoRetryCount = 0;
                     widget.service.invalidateWatchPageCache(widget.watchUrl);
                     _loadVideo();
                   },

@@ -14,6 +14,8 @@ import 'package:fasel_plus/services/fasel_http.dart';
 import 'package:fasel_plus/services/mirror_quality_extractor.dart';
 import 'package:fasel_plus/services/network_client.dart';
 import 'package:fasel_plus/services/mirror_index_cache.dart';
+import 'package:fasel_plus/services/mirror_http_policy.dart';
+import 'package:fasel_plus/services/mirror_mint_registry.dart';
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
 import 'package:html/parser.dart' as html_parser;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -53,7 +55,11 @@ class MirrorSeasonLink {
   const MirrorSeasonLink({required this.url, required this.label, this.number});
 }
 
-typedef _MirrorPlayback = ({Map<String, String> qualities, String playerPage});
+typedef _MirrorPlayback = ({
+  Map<String, String> qualities,
+  String contentPage,
+  String playerPage,
+});
 
 /// Resolves playable HLS streams from the FaselHD-style mirror host while
 /// `faselplus.ac` remains the metadata source (posters, titles, history).
@@ -150,6 +156,7 @@ class MirrorStreamService {
   final BoundedCache<String, List<String>> _playerTokenCache = BoundedCache(
     maxSize: 120,
   );
+  final MirrorMintRegistry _mintRegistry = MirrorMintRegistry();
 
   /// How long to stop calling the mirror after a bot-check challenge.
   static const Duration _challengeCooldown = Duration(minutes: 10);
@@ -223,7 +230,10 @@ class MirrorStreamService {
   }
 
   void _startCooldown(int status, String body) {
-    if (!_looksLikeChallenge(status, body)) return;
+    final challenge = status == 200
+        ? mirrorChallengePage(200, body)
+        : _looksLikeChallenge(status, body);
+    if (!challenge) return;
     // The gateway answers `403` with exactly this document for *any* request
     // carrying a query while only its bare root redirects — so the gateway is
     // not the thing that is challenged, and cooling it down would skip the
@@ -297,13 +307,8 @@ class MirrorStreamService {
         return data;
       }
 
-      // The edge only hands out the plain CDN host; the premium host serves the
-      // same path with its own session and playlist (`master-premium.…`, `200`,
-      // measured) and is what the player is opened on.
-      final qualities = {
-        for (final entry in playback.qualities.entries)
-          entry.key: premiumUrl(entry.value),
-      };
+      // Preserve the signed URLs exactly as the player page supplied them.
+      final qualities = playback.qualities;
       final preferred = _preferredStreamUrl(qualities);
       AppLogger.info(
         'Mirror',
@@ -342,13 +347,15 @@ class MirrorStreamService {
     }
   }
 
-  /// Solves the Cloudflare challenge in the hidden WebView and adopts its
-  /// cookies.
+  /// Solves the Cloudflare challenge in the hidden WebView and adopts the
+  /// clearance of the *same* rendered document.
   ///
-  /// The bridge could already do both halves of this ([HiddenWebViewBridge
-  /// .grabHtml] to clear the challenge, [HiddenWebViewBridge.cookieHeader] to read
-  /// the result) but nothing wired them together, so a single challenge disabled
-  /// the HTTP path for ten minutes and the WebView fallback ran every time.
+  /// Cookie and User-Agent are bound to each other: harvesting them with two
+  /// separate navigations mixed one page's clearance with another page's
+  /// identity, so the HTTP path kept being refused. [HiddenWebViewBridge
+  /// .grabDocument] returns both (plus the final URL and the rendered HTML)
+  /// under one navigation lock, and that document must really be the final
+  /// content host — a gateway redirect or its wait page proves nothing.
   Future<bool> _recoverFromChallenge() async {
     final bridge = HiddenWebViewBridge.instance;
     if (!HiddenWebViewBridge.isSupported) {
@@ -357,22 +364,42 @@ class MirrorStreamService {
     }
     final stopwatch = Stopwatch()..start();
     try {
-      // Bounded: this runs on the playback critical path, and an unbounded wait
-      // is what leaves the player sitting on its loading screen. If the challenge
-      // is not cleared quickly, the normal WebView resolution below still runs.
-      // Loading the host is what lets Cloudflare issue cf_clearance.
-      await bridge
-          .grabHtml('$_base/', referer: '$_base/')
-          .timeout(const Duration(seconds: 12), onTimeout: () => null);
-      final cookie = await bridge
-          .cookieHeader('$_base/')
-          .timeout(const Duration(seconds: 8), onTimeout: () => '');
-      if (cookie.isEmpty) {
+      final document = await bridge
+          .grabDocument(
+            '$_base/',
+            referer: '$_base/',
+            includeCookies: true,
+            requireContentHost: true,
+          )
+          .timeout(const Duration(seconds: 20), onTimeout: () => null);
+      if (document == null) {
+        _fail('webview:challenge-unresolved');
+        return false;
+      }
+      if (!mirrorContentDocumentReady(document.url, document.html)) {
+        _fail('webview:content-host-unconfirmed');
+        AppLogger.warning(
+          'Mirror',
+          'Rendered recovery document is not the content host '
+              '(${document.url.host})',
+        );
+        return false;
+      }
+      if (document.cookie.trim().isEmpty) {
         _fail('webview:no-cookie');
         return false;
       }
-      useBrowserSession(cookie: cookie);
-      await _persistClearance(cookie);
+      // Adopt the host the browser landed on, not the seed that redirected.
+      if (document.url.host.isNotEmpty &&
+          document.url.host != Uri.tryParse(_base)?.host) {
+        _base = document.url.origin;
+        _discoveryDone = true;
+      }
+      useBrowserSession(
+        cookie: document.cookie,
+        userAgent: document.userAgent,
+      );
+      await _persistClearance(document.cookie);
       AppLogger.warning(
         'Mirror',
         'Clearance recovered through WebView in '
@@ -406,6 +433,7 @@ class MirrorStreamService {
     if (normalizedCookie.isEmpty) return;
     _cookieOverride = normalizedCookie;
     final normalizedAgent = userAgent?.trim();
+    final previousAgent = _userAgentOverride;
     if (normalizedAgent != null && normalizedAgent.isNotEmpty) {
       _userAgentOverride = normalizedAgent;
     }
@@ -413,11 +441,11 @@ class MirrorStreamService {
     _challengeUntil = null;
     _searchCache.clear();
     _playerTokenCache.clear();
-    // A clearance only means "this client": persisting it without the matching
-    // User-Agent made every later launch fail the check again.
+    // Compare against the value from *before* this assignment; the earlier
+    // check compared it with itself and never persisted.
     if (normalizedAgent != null &&
         normalizedAgent.isNotEmpty &&
-        normalizedAgent != _userAgentOverride) {
+        normalizedAgent != previousAgent) {
       unawaited(_persistSession(agent: normalizedAgent));
     }
     AppLogger.info('Mirror', 'Browser session accepted, HTTP path re-enabled');
@@ -435,7 +463,10 @@ class MirrorStreamService {
   /// True while the host is rate-limiting/challenging this client.
   bool get isCoolingDown => _isCoolingDown;
 
-  /// Episode/movie page that minted the most recent signature.
+  /// Player document that minted the most recent signature.
+  ///
+  /// Kept as a legacy process-wide view; context and download references are
+  /// stored per title/episode and exact stream URL in [_mintRegistry].
   String? _lastMintPage;
 
   /// Identity headers the native player must send for a stream it opens.
@@ -465,10 +496,8 @@ class MirrorStreamService {
   /// only valid Referer for a link minted on it.
   String? get lastMintPage => _lastMintPage;
 
-  Future<String?> mintPageFor(String streamUrl) async {
-    if (streamUrl.isEmpty || _lastMintPage == null) return null;
-    return _lastMintPage;
-  }
+  Future<String?> mintPageFor(String streamUrl) async =>
+      _mintRegistry.playerPageFor(streamUrl);
 
   Future<Map<String, String>?> resolveQualities({
     required String title,
@@ -485,11 +514,8 @@ class MirrorStreamService {
     return playback?.qualities;
   }
 
-  /// Rewrites the plain CDN host of a minted signature to the premium one.
-  ///
-  /// Only the host is swapped — path, signature, IP and expiry stay byte for
-  /// byte, so the premium edge answers the same link with the same playlist
-  /// (`200`, measured) and nothing else has to be adapted.
+  /// Legacy compatibility helper for callers that explicitly need a premium
+  /// host URL. Stream resolution preserves the mirror's supplied URL unchanged.
   static String premiumUrl(String url) =>
       url.replaceFirst('//master.c.scdns.io/', '//master-premium.c.scdns.io/');
 
@@ -520,42 +546,37 @@ class MirrorStreamService {
     );
     if (context == null) return null;
 
-    // Only pages the mirror itself served can be re-opened; the hint is a
-    // faselplus watch URL and is worth nothing here.
-    final pageUrl = _lastMintPage;
-    if (pageUrl != null && _isGatewayHost(pageUrl) == false) {
-      final urls = await _playerTokens(pageUrl, fresh: true);
-      for (final token in urls.take(_maxPlayerServers)) {
-        final qualities = await _mintLegacyToken(token, pageUrl);
-        if (qualities.isNotEmpty) {
-          _lastMintPage = token;
-          AppLogger.info(
-            'Mirror',
-            'Re-minted ${qualities.length} qualities on ${Uri.parse(pageUrl).path}',
-          );
-          return _premium(qualities);
-        }
-        final buttons = await _mintInWebView(token);
-        if (buttons != null && buttons.isNotEmpty) {
-          _lastMintPage = token;
-          return _premium(buttons);
-        }
-      }
-      if (urls.isEmpty) _fail('renew:no-token');
+    // The player URL belongs to a specific resolution context, but it is not
+    // the document that can mint a replacement token. Re-open the original
+    // movie/episode document associated with this exact title/episode instead.
+    final contextKey = _mintContextKey(
+      context.seriesTitle,
+      context.isSeries,
+      context.seasonNumber,
+      context.episodeNumber,
+    );
+    final renewed = await _mintRegistry.renew(
+      contextKey: contextKey,
+      loadPlayerTokens: (contentPage) =>
+          _playerTokens(contentPage, fresh: true),
+      loadHttpQualities: _mintLegacyToken,
+      loadWebViewQualities: _mintInWebView,
+      maxPlayerServers: _maxPlayerServers,
+    );
+    if (renewed == null) {
+      _fail('renew:no-fresh-player');
+      return null;
     }
 
-    return resolveQualities(
-      title: context.seriesTitle,
-      isSeries: context.isSeries,
-      seasonNumber: context.seasonNumber,
-      episodeNumber: context.episodeNumber,
+    final qualities = renewed.qualities;
+    _lastMintPage = renewed.playerPage;
+    AppLogger.info(
+      'Mirror',
+      'Re-minted ${qualities.length} qualities on '
+          '${Uri.parse(renewed.contentPage).path}',
     );
+    return qualities;
   }
-
-  /// [premiumUrl] over a whole quality map (see [premiumUrl]).
-  static Map<String, String> _premium(Map<String, String> qualities) => {
-    for (final entry in qualities.entries) entry.key: premiumUrl(entry.value),
-  };
 
   /// The plain-HTTP half of a re-mint. Empty on any refusal.
   Future<Map<String, String>> _mintLegacyToken(
@@ -644,7 +665,7 @@ class MirrorStreamService {
     );
     if (qualities == null || qualities.isEmpty) return null;
     final preferred = _preferredStreamUrl(qualities);
-    return preferred == null ? null : premiumUrl(preferred);
+    return preferred;
   }
 
   /// Returns zero for an unnumbered label; an index is not a season ordinal.
@@ -832,6 +853,13 @@ class MirrorStreamService {
       }
     }
 
+    final contextKey = _mintContextKey(
+      query,
+      isSeries,
+      seasonNumber,
+      episodeNumber,
+    );
+
     // Fast path: plain HTTP + the static deobfuscator.
     if (!_isCoolingDown) {
       var viaHttp = await _resolveViaHttp(
@@ -844,7 +872,7 @@ class MirrorStreamService {
       // on the content host). Its second half runs on the WebView, which is the
       // one client that answers a challenge — not worth repeating the HTTP hops
       // here before handing over.
-      if (viaHttp != null) return viaHttp;
+      if (viaHttp != null) return _rememberPlayback(contextKey, viaHttp);
 
       // In automatic mode a failed lookup may mean the content host rotated.
       final previousBase = _base;
@@ -858,18 +886,21 @@ class MirrorStreamService {
           seasonNumber: seasonNumber,
           episodeNumber: episodeNumber,
         );
-        if (viaHttp != null) return viaHttp;
+        if (viaHttp != null) return _rememberPlayback(contextKey, viaHttp);
       }
     }
 
     // Slow but challenge-proof path: render the pages in the hidden WebView,
     // which runs the real Cloudflare JS and hands back the injected buttons.
-    return _resolveViaWebView(
+    final viaWebView = await _resolveViaWebView(
       query: query,
       isSeries: isSeries,
       seasonNumber: seasonNumber,
       episodeNumber: episodeNumber,
     );
+    return viaWebView == null
+        ? null
+        : _rememberPlayback(contextKey, viaWebView);
   }
 
   Future<_MirrorPlayback?> _resolveViaHttp({
@@ -938,8 +969,11 @@ class MirrorStreamService {
     if (html != null) {
       final parsed = await _parseQualitiesOffThread(html);
       if (parsed.isNotEmpty) {
-        _lastMintPage = tokens.first;
-        return (qualities: parsed, playerPage: tokens.first);
+        return (
+          qualities: parsed,
+          contentPage: targetPageUrl,
+          playerPage: tokens.first,
+        );
       }
     }
 
@@ -949,7 +983,11 @@ class MirrorStreamService {
       if (html2 == null) continue;
       final parsed = await _parseQualitiesOffThread(html2);
       if (parsed.isNotEmpty) {
-        return (qualities: parsed, playerPage: token);
+        return (
+          qualities: parsed,
+          contentPage: targetPageUrl,
+          playerPage: token,
+        );
       }
     }
     return null;
@@ -1030,14 +1068,34 @@ class MirrorStreamService {
         String? pageUrl;
         var renderedSearch = false;
         for (final term in searchQueries(query)) {
-          final searchHtml = await bridge.grabHtml(
-            _searchUrl(term),
-            referer: '$_base/',
-            timeout: const Duration(seconds: 8),
-          );
-          if (searchHtml == null) continue;
+          final document = await bridge
+              .grabDocument(
+                _searchUrl(term),
+                referer: '$_base/',
+                timeout: const Duration(seconds: 10),
+                requireContentHost: true,
+              )
+              .timeout(
+                const Duration(seconds: 12),
+                onTimeout: () => null,
+              );
+          if (document == null) continue;
+          // The browser follows the gateway to the real content host. Adopting
+          // that origin is what keeps every later hop (season/episode/player)
+          // on the host that actually serves the cards and player tokens.
+          final landed = document.url;
+          if (landed.host.isNotEmpty && landed.host != Uri.tryParse(_base)?.host) {
+            AppLogger.info(
+              'Mirror',
+              'Rendered search landed on ${landed.origin}; adopting it',
+            );
+            _base = landed.origin;
+            _searchCache.clear();
+            _playerTokenCache.clear();
+            _discoveryDone = true;
+          }
           renderedSearch = true;
-          final results = parseSearchResults(searchHtml, Uri.parse('$_base/'));
+          final results = parseSearchResults(document.html, Uri.parse('$_base/'));
           if (results.isNotEmpty) _searchCache.put(term, results);
           pageUrl = bestSearchMatch(results, query, isSeries: isSeries)?.url;
           if (pageUrl != null) break;
@@ -1117,7 +1175,11 @@ class MirrorStreamService {
           'WebView resolved ${qualities.length} qualities for "$query" '
               '(${stopwatch.elapsedMilliseconds}ms)',
         );
-        return (qualities: qualities, playerPage: token);
+        return (
+          qualities: qualities,
+          contentPage: targetPageUrl,
+          playerPage: token,
+        );
       }
       return null;
     } catch (error, stack) {
@@ -1449,45 +1511,26 @@ class MirrorStreamService {
     return tokens;
   }
 
-  /// Browser identity of the content host, as its own edge sees it.
+  /// The headers plus the session, for a document navigation.
   ///
-  /// The site is served by the Brave/Chrome 158 shape (`sec-ch-ua` is Brave, not
-  /// Chrome) and the `cf_clearance` cookie is bound to it. Client hints are not
-  /// emitted by Dart's `HttpClient` at all, so without them a documented browser
-  /// arrives with an empty hint set — the same half-identity failure the player
-  /// had. `:authority` / `:method` / `:path` / `:scheme` are HTTP/2 pseudo
-  /// headers the client derives from the URL and must not be set by hand.
-  static const Map<String, String> _contentHeaders = {
-    'accept-language': 'ar;q=0.8',
-    'cache-control': 'no-cache',
-    'pragma': 'no-cache',
-    'priority': 'u=0, i',
-    'sec-ch-ua': '"Chromium";v="158", "Not.A/Brand";v="24", "Brave";v="158"',
-    'sec-ch-ua-arch': '"x86"',
-    'sec-ch-ua-bitness': '"64"',
-    'sec-ch-ua-full-version-list':
-        '"Chromium";v="158.0.0.0", "Not.A/Brand";v="24.0.0.0", '
-        '"Brave";v="158.0.0.0"',
-    'sec-ch-ua-mobile': '?0',
-    'sec-ch-ua-model': '""',
-    'sec-ch-ua-platform': '"Windows"',
-    'sec-ch-ua-platform-version': '"19.0.0"',
-    'sec-gpc': '1',
-  };
-
-  /// The headers above plus the session, for a document navigation.
+  /// Identity must match what the client really is. The captured final-host
+  /// navigation (Chrome 158) sends the effective User-Agent and its own
+  /// low-entropy client hints; it never advertises Brave while the request is
+  /// plain Chrome, and the iOS client is Safari. Native Dart cannot synthesize
+  /// `navigator.userAgentData`, so [mirrorDocumentHeaders] sends the honest
+  /// User-Agent and no invented high-entropy hints.
   Map<String, String> _documentHeaders({
     required String accept,
     bool includeCookie = true,
   }) => {
-    'accept': accept,
-    ..._contentHeaders,
+    ...mirrorDocumentHeaders(
+      userAgent: _userAgent.isNotEmpty ? _userAgent : BaseService.userAgent,
+      accept: accept,
+      cookie: includeCookie ? _cookie : null,
+    ),
     'sec-fetch-dest': 'document',
     'sec-fetch-mode': 'navigate',
     'sec-fetch-site': _isGatewayHost(_base) ? 'cross-site' : 'same-origin',
-    'upgrade-insecure-requests': '1',
-    if (includeCookie && _cookie.isNotEmpty) 'Cookie': _cookie,
-    if (_userAgent.isNotEmpty) 'User-Agent': _userAgent,
   };
 
   Future<String?> _get({required String playerUrl, required String referer}) {
@@ -1523,6 +1566,18 @@ class MirrorStreamService {
       } else {
         AppLogger.warning('Mirror', 'HTTP ${response.statusCode} for $url');
       }
+      return null;
+    }
+
+    // A challenge can also arrive as `200` with the wait document. Returning it
+    // as content made the page look like "no results" instead of "blocked".
+    if (mirrorChallengePage(200, response.data)) {
+      _startCooldown(200, response.data);
+      AppLogger.warning(
+        'Mirror',
+        'Wait/challenge document answered 200 for $url (${response.data.length} '
+            'chars) — not treating it as content',
+      );
       return null;
     }
 
@@ -1922,6 +1977,51 @@ class MirrorStreamService {
   // ── Helpers ─────────────────────────────────────────────────────────────────
 
   String _searchQuery(String title) => searchTitleFrom(title);
+
+  static String _mintContextKey(
+    String title,
+    bool isSeries,
+    int? seasonNumber,
+    int? episodeNumber,
+  ) => [
+    isSeries ? 's' : 'm',
+    _normalize(searchTitleFrom(title)),
+    isSeries ? (seasonNumber ?? 0) : 0,
+    isSeries ? (episodeNumber ?? 0) : 0,
+  ].join('|');
+
+  _MirrorPlayback _rememberPlayback(
+    String contextKey,
+    _MirrorPlayback playback,
+  ) {
+    _lastMintPage = playback.playerPage;
+    _rememberMint(
+      contextKey: contextKey,
+      contentPage: playback.contentPage,
+      playerPage: playback.playerPage,
+      qualities: playback.qualities,
+    );
+    return playback;
+  }
+
+  void _rememberMint({
+    required String contextKey,
+    required String contentPage,
+    required String playerPage,
+    required Map<String, String> qualities,
+  }) {
+    final streamUrls = <String>{};
+    for (final url in qualities.values) {
+      if (url.isEmpty) continue;
+      streamUrls.add(url);
+    }
+    _mintRegistry.remember(
+      contextKey: contextKey,
+      contentPage: contentPage,
+      playerPage: playerPage,
+      streamUrls: streamUrls,
+    );
+  }
 
   String? _preferredStreamUrl(Map<String, String> qualities) {
     for (final entry in qualities.entries) {

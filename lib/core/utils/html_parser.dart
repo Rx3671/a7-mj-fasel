@@ -98,17 +98,27 @@ class HtmlParser {
         dataPlayback = removeBtn.attributes['data-playback'];
       }
 
-      // Fallback: only continue-watching cards carry the site's own `data-type`.
-      // Episodes listed in "latest episodes" rows have no remove button, so the
-      // type came out null and the player treated an episode as a film — wrong
-      // title line and, worse, a movie search on the mirror that returns nothing.
+      // Weekly/latest cards need not have a remove button. Keep their explicit
+      // playback metadata too; a /watch/ URL alone can also be a movie.
+      dataType ??=
+          post.attributes['data-type'] ?? aTag?.attributes['data-type'];
+      dataEpisode ??=
+          post.attributes['data-episode'] ??
+          aTag?.attributes['data-episode'] ??
+          post.querySelector('.episode-title, .ep-title')?.text.trim();
       if (dataType == null || dataType.isEmpty) {
-        final lowerLink = (link ?? '').toLowerCase();
-        if (lowerLink.contains('episode_id=') ||
-            lowerLink.contains('season_id=') ||
-            lowerLink.contains('/watch/') ||
-            lowerLink.contains('/episode') ||
-            lowerLink.contains('/series/')) {
+        final uri = Uri.tryParse(link ?? '');
+        final path = uri?.path.toLowerCase() ?? '';
+        final episodeLabel = '$title ${dataEpisode ?? ''}';
+        if ((uri?.queryParameters.containsKey('episode_id') ?? false) ||
+            (uri?.queryParameters.containsKey('season_id') ?? false) ||
+            path.startsWith('/episode/') ||
+            path.startsWith('/episodes/') ||
+            path.startsWith('/series/') ||
+            RegExp(
+              r'الحلقة|الحلقه|الموسم|\bEpisode\s+\d+',
+              caseSensitive: false,
+            ).hasMatch(episodeLabel)) {
           dataType = 'series';
         }
       }

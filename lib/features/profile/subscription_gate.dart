@@ -7,15 +7,54 @@ import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 
+/// Account reads used by the subscription gate; never changes provider login.
+abstract class SubscriptionGateAccount {
+  Future<bool> initialize();
+  User? get currentUser;
+  Stream<User?> get changes;
+  Future<bool> matchesLocalAccount(User user);
+}
+
+class _CloudSubscriptionGateAccount implements SubscriptionGateAccount {
+  @override
+  Future<bool> initialize() => CloudAccount.instance.init();
+
+  @override
+  User? get currentUser => CloudAccount.instance.enabled
+      ? CloudAccount.instance.auth.currentUser
+      : null;
+
+  @override
+  Stream<User?> get changes => CloudAccount.instance.auth.authStateChanges();
+
+  @override
+  Future<bool> matchesLocalAccount(User user) async {
+    final account = await LocalAccountStore.current();
+    return account != null &&
+        user.email?.trim().toLowerCase() == account.email.trim().toLowerCase();
+  }
+}
+
 class SubscriptionGate extends StatefulWidget {
   const SubscriptionGate({
     super.key,
     required this.content,
     required this.onSignOut,
+    this.access,
+    this.account,
   });
+
+  /// True while the gate is blocking. Playback owners pause without tearing the
+  /// page down, so the viewer keeps the exact position and route.
+  static final ValueNotifier<bool> playbackBlocked = ValueNotifier<bool>(false);
 
   final WidgetBuilder content;
   final Future<void> Function(BuildContext context) onSignOut;
+
+  // Injectable boundaries keep lifecycle checks testable without Firebase/native
+  // storage. The gate owns and closes its access instance.
+  final SubscriptionAccess? access;
+  final SubscriptionGateAccount? account;
 
   @override
   State<SubscriptionGate> createState() => _SubscriptionGateState();
@@ -23,11 +62,16 @@ class SubscriptionGate extends StatefulWidget {
 
 class _SubscriptionGateState extends State<SubscriptionGate>
     with WidgetsBindingObserver {
-  final _access = SubscriptionAccess();
+  late final SubscriptionAccess _access;
+  late final SubscriptionGateAccount _account;
   final _code = TextEditingController();
   SubscriptionStatus? _status;
-  Timer? _heartbeat;
   Timer? _deadline;
+  Widget? _content;
+  DialogRoute<void>? _blocker;
+  StateSetter? _refreshBlocker;
+  bool _blockerScheduled = false;
+  bool _wasBackgrounded = false;
   StreamSubscription<User?>? _authChanges;
   bool _checking = false;
   bool _active = false;
@@ -39,75 +83,127 @@ class _SubscriptionGateState extends State<SubscriptionGate>
   @override
   void initState() {
     super.initState();
+    _access = widget.access ?? SubscriptionAccess();
+    _account = widget.account ?? _CloudSubscriptionGateAccount();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_observeAccount());
   }
 
   Future<void> _observeAccount() async {
-    final cloud = CloudAccount.instance;
-    if (!await cloud.init() || !mounted) {
-      if (mounted) _lock(SubscriptionStatus.unavailable);
-      return;
-    }
-    _authChanges = cloud.auth.authStateChanges().listen((user) {
-      if (user == null) {
-        _lock(SubscriptionStatus.unavailable);
-      } else {
-        unawaited(_verify());
+    try {
+      if (!await _account.initialize().timeout(const Duration(seconds: 10)) ||
+          !mounted) {
+        if (mounted) _lock(SubscriptionStatus.unavailable);
+        return;
       }
-    });
+      _authChanges = _account.changes.listen((user) {
+        if (user == null) {
+          _lock(SubscriptionStatus.unavailable);
+        } else {
+          unawaited(_verify());
+        }
+      }, onError: (Object _) => _lock(SubscriptionStatus.unavailable));
+    } on Exception {
+      _lock(SubscriptionStatus.unavailable);
+    }
+  }
+
+  void _update(VoidCallback change) {
+    if (!mounted) return;
+    setState(change);
+    _refreshBlocker?.call(() {});
   }
 
   void _lock(SubscriptionStatus status) {
-    _heartbeat?.cancel();
     _deadline?.cancel();
     if (!mounted) return;
-    final wasActive = _active;
-    final route = ModalRoute.of(context);
-    setState(() {
+    _update(() {
       _active = false;
       _status = status;
     });
-    if (wasActive && route != null && !route.isCurrent && route.isActive) {
-      Navigator.of(
-        context,
-      ).popUntil((candidate) => identical(candidate, route));
-    }
+    SubscriptionGate.playbackBlocked.value = true;
+    // Never pop the viewer's detail/player routes to expose this home gate.
+    // A separate blocker preserves the Navigator stack and all loaded children.
+    if (_content != null) _showBlocker();
+  }
+
+  void _showBlocker() {
+    if (_blocker != null || _blockerScheduled || !mounted) return;
+    _blockerScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _blockerScheduled = false;
+      if (!mounted || _active || _blocker != null) return;
+      final navigator = Navigator.of(context, rootNavigator: true);
+      final route = DialogRoute<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => StatefulBuilder(
+          builder: (context, refresh) {
+            _refreshBlocker = refresh;
+            return _buildLock(context);
+          },
+        ),
+      );
+      _blocker = route;
+      unawaited(
+        navigator.push(route).whenComplete(() {
+          if (identical(_blocker, route)) {
+            _blocker = null;
+            _refreshBlocker = null;
+          }
+        }),
+      );
+    });
+  }
+
+  void _removeBlocker() {
+    final route = _blocker;
+    _blocker = null;
+    _refreshBlocker = null;
+    if (route?.isActive == true) route!.navigator?.removeRoute(route);
   }
 
   Future<void> _verify({String? code}) async {
     if (_checking || !mounted) return;
-    final cloud = CloudAccount.instance;
-    final user = cloud.enabled ? cloud.auth.currentUser : null;
+    final user = _account.currentUser;
     if (user == null) {
       _lock(SubscriptionStatus.unavailable);
       return;
     }
     final elapsed = Stopwatch()..start();
-    setState(() {
+    _update(() {
       _checking = true;
       _error = null;
       if (code != null) _needsSession = false;
     });
 
-    final account = await LocalAccountStore.current();
-    final sameAccount =
-        account != null &&
-        user.email?.trim().toLowerCase() == account.email.trim().toLowerCase();
-    final hasSession = sameAccount && await _access.hasSession(user);
-    final SubscriptionCheck check;
-    if (!sameAccount) {
+    var hasSession = false;
+    SubscriptionCheck check;
+    try {
+      final sameAccount = await _account
+          .matchesLocalAccount(user)
+          .timeout(const Duration(seconds: 3));
+      if (!mounted) return;
+      hasSession =
+          sameAccount &&
+          await _access.hasSession(user).timeout(const Duration(seconds: 3));
+      if (!mounted) return;
+      if (!sameAccount || _account.currentUser?.uid != user.uid) {
+        check = const SubscriptionCheck(SubscriptionStatus.unavailable);
+      } else {
+        final request = code != null
+            ? _access.redeem(user, code)
+            : !hasSession
+            ? _access.startSession(user)
+            : _access.status(user);
+        check = await request.timeout(const Duration(seconds: 10));
+      }
+    } on Exception {
       check = const SubscriptionCheck(SubscriptionStatus.unavailable);
-    } else if (code != null) {
-      check = await _access.redeem(user, code);
-    } else if (!hasSession) {
-      check = await _access.startSession(user);
-    } else {
-      check = await _access.status(user);
     }
     if (!mounted) return;
-    setState(() => _checking = false);
-    if (cloud.auth.currentUser?.uid != user.uid) {
+    _update(() => _checking = false);
+    if (_account.currentUser?.uid != user.uid) {
       _lock(SubscriptionStatus.unavailable);
       unawaited(_verify());
       return;
@@ -116,9 +212,9 @@ class _SubscriptionGateState extends State<SubscriptionGate>
     if (check.status == SubscriptionStatus.required ||
         check.status == SubscriptionStatus.invalidCode ||
         check.status == SubscriptionStatus.active) {
-      setState(() => _needsSession = false);
+      _update(() => _needsSession = false);
     } else if (!hasSession) {
-      setState(() => _needsSession = true);
+      _update(() => _needsSession = true);
     }
     if (check.status == SubscriptionStatus.otherDevice) {
       _lock(SubscriptionStatus.otherDevice);
@@ -148,30 +244,22 @@ class _SubscriptionGateState extends State<SubscriptionGate>
         );
       }
       _code.clear();
-      setState(() {
+      _update(() {
         _active = true;
         _status = SubscriptionStatus.active;
       });
       _deadline?.cancel();
-      _deadline = Timer(remaining, () {
-        _lock(SubscriptionStatus.expired);
-        unawaited(_verify());
-      });
-      _heartbeat?.cancel();
-      if (remaining > const Duration(seconds: 15)) {
-        _heartbeat = Timer.periodic(
-          const Duration(seconds: 15),
-          (_) => unawaited(_verify()),
-        );
-      }
+      _deadline = Timer(remaining, () => _lock(SubscriptionStatus.expired));
+      _removeBlocker();
+      SubscriptionGate.playbackBlocked.value = false;
       return;
     }
     if (check.status == SubscriptionStatus.invalidCode) {
-      setState(() => _error = 'كود الاشتراك غير صالح أو سبق استخدامه.');
+      _update(() => _error = 'كود الاشتراك غير صالح أو سبق استخدامه.');
       return;
     }
     if (code != null && check.status == SubscriptionStatus.unavailable) {
-      setState(
+      _update(
         () => _error = 'تعذّر التحقق من الكود. تحقق من الاتصال وحاول مرة أخرى.',
       );
       return;
@@ -185,23 +273,44 @@ class _SubscriptionGateState extends State<SubscriptionGate>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_verify());
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      _wasBackgrounded = true;
+    } else if (state == AppLifecycleState.resumed && _wasBackgrounded) {
+      _wasBackgrounded = false;
+      unawaited(_verify());
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _heartbeat?.cancel();
     _deadline?.cancel();
+    _removeBlocker();
     unawaited(_authChanges?.cancel());
     _code.dispose();
     _access.close();
+    // The gate is the only writer; a stale block must not outlive it.
+    SubscriptionGate.playbackBlocked.value = false;
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_active) return widget.content(context);
+    // Once admitted, keep the exact child element alive through checks/denials.
+    // Building it again after a transient check used to refetch the home data.
+    if (_active) _content ??= widget.content(context);
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (_content != null) Offstage(offstage: !_active, child: _content!),
+        if (!_active && _content == null) _buildLock(context),
+      ],
+    );
+  }
+
+  Widget _buildLock(BuildContext context) {
     final expired = _status == SubscriptionStatus.expired;
     final needsCode =
         expired ||
@@ -312,19 +421,18 @@ class _SubscriptionGateState extends State<SubscriptionGate>
 
   Future<void> _startSession() async {
     if (_checking || !mounted) return;
-    final cloud = CloudAccount.instance;
-    final user = cloud.enabled ? cloud.auth.currentUser : null;
+    final user = _account.currentUser;
     if (user == null) {
       _lock(SubscriptionStatus.unavailable);
       return;
     }
-    setState(() {
+    _update(() {
       _checking = true;
       _error = null;
     });
     final result = await _access.startSession(user);
     if (!mounted) return;
-    setState(() {
+    _update(() {
       _checking = false;
       _needsSession = result.status == SubscriptionStatus.unavailable;
       _notice = result.otherDeviceSignedOut
@@ -333,7 +441,7 @@ class _SubscriptionGateState extends State<SubscriptionGate>
       _status = result.status;
     });
     if (result.status == SubscriptionStatus.unavailable) {
-      setState(
+      _update(
         () => _error = 'تعذّر إنشاء جلسة آمنة. تحقق من الاتصال وحاول مجددًا.',
       );
       return;
@@ -344,7 +452,7 @@ class _SubscriptionGateState extends State<SubscriptionGate>
   void _redeem() {
     final code = _code.text.trim();
     if (code.isEmpty) {
-      setState(() => _error = 'أدخل كود الاشتراك.');
+      _update(() => _error = 'أدخل كود الاشتراك.');
       return;
     }
     unawaited(_verify(code: code));

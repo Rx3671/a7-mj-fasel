@@ -4,6 +4,7 @@ import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/features/details/details_page.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
+import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/widgets/responsive_widgets.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
@@ -16,6 +17,7 @@ class SharedMovieCard extends StatefulWidget {
   final double? customHeight;
   final VoidCallback? onRemove;
   final bool showTitleOverlay;
+
   /// عند تفعيله يفتح المشغل مباشرةً بدلاً من صفحة التفاصيل
   final bool forcePlayer;
 
@@ -51,6 +53,30 @@ class SharedMovieCard extends StatefulWidget {
     return cleaned.trim().isEmpty ? title : cleaned.trim();
   }
 
+  /// Keep the selected episode's labels intact when opening weekly/recent rows.
+  /// Cleaning the title here used to discard the only season/episode markers
+  /// before the mirror resolver had a chance to read them.
+  static VideoPlayerPage playerFor({
+    required Movie movie,
+    required FaselService service,
+    String? posterUrl,
+  }) {
+    final markers = MirrorStreamService.parseEpisodeMarkers(
+      '${movie.title} ${movie.dataEpisode ?? ''}',
+    );
+    return VideoPlayerPage(
+      service: service,
+      watchUrl: movie.contentUrl,
+      title: movie.title,
+      subtitle: movie.dataEpisode,
+      season: markers.season,
+      episode: markers.episode,
+      posterUrl: posterUrl ?? movie.imageUrl,
+      dataType: movie.dataType,
+      fallbackMovie: movie,
+    );
+  }
+
   @override
   State<SharedMovieCard> createState() => _SharedMovieCardState();
 }
@@ -78,14 +104,16 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
   bool _isPlaceholder(String url) {
     if (url.isEmpty) return true;
     final lower = url.toLowerCase();
-    return lower.contains('no-image') || lower.contains('placeholder') || lower.contains('default');
+    return lower.contains('no-image') ||
+        lower.contains('placeholder') ||
+        lower.contains('default');
   }
 
   Future<void> _resolvePoster() async {
     if (!_isPlaceholder(_imageUrl)) return;
 
     final cleanTitle = SharedMovieCard.cleanSeriesTitle(widget.movie.title);
-    
+
     // Check static memory cache
     if (_resolvedPosterCache.containsKey(cleanTitle)) {
       if (mounted) {
@@ -124,7 +152,9 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
     if (widget.onRemove != null) {
       removeButton = GestureDetector(
         onTap: () async {
-          final success = await widget.service.removeMovieFromHistory(widget.movie);
+          final success = await widget.service.removeMovieFromHistory(
+            widget.movie,
+          );
           if (success && widget.onRemove != null) {
             widget.onRemove!();
           } else if (!success && context.mounted) {
@@ -153,7 +183,8 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
     // Determine subtitle if applicable
     String? subtitleText;
     if (widget.showTitleOverlay) {
-      if (widget.movie.dataType == 'series' || widget.movie.dataType == 'anime') {
+      if (widget.movie.dataType == 'series' ||
+          widget.movie.dataType == 'anime') {
         subtitleText = widget.movie.dataEpisode;
       } else {
         // Fallback for films or elements that show metadata in details
@@ -162,11 +193,17 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
     }
 
     // Calculate width when sizing constraint exists (e.g. inside horizontal lists)
-    final double? targetWidth = widget.customWidth ?? (widget.customHeight != null ? widget.customHeight! / AppSizes.posterAspectRatio : null);
+    final double? targetWidth =
+        widget.customWidth ??
+        (widget.customHeight != null
+            ? widget.customHeight! / AppSizes.posterAspectRatio
+            : null);
 
     Widget card = PosterCard(
       imageUrl: _imageUrl,
-      title: widget.movie.title, // Pass raw title to let PosterCard handle smart badges
+      title: widget
+          .movie
+          .title, // Pass raw title to let PosterCard handle smart badges
       subtitle: subtitleText,
       showTitle: widget.showTitleOverlay,
       ratio: widget.ratio ?? AppSizes.posterAspectRatio,
@@ -174,12 +211,16 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
       overlayButton: removeButton,
       onTap: () {
         final url = widget.movie.contentUrl;
-        final uri = Uri.tryParse(url.startsWith('http') ? url : 'https://x.com$url');
+        final uri = Uri.tryParse(
+          url.startsWith('http') ? url : 'https://x.com$url',
+        );
         final hasPlayback = url.contains('playback=');
-        final hasEpisodeId = uri?.queryParameters.containsKey('episode_id') ?? false;
+        final hasEpisodeId =
+            uri?.queryParameters.containsKey('episode_id') ?? false;
         final isWatchUrl = url.contains('/watch/');
 
-        final shouldPlayDirectly = widget.forcePlayer ||
+        final shouldPlayDirectly =
+            widget.forcePlayer ||
             (isWatchUrl && hasPlayback) ||
             (isWatchUrl && hasEpisodeId);
 
@@ -187,17 +228,10 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
           Navigator.push(
             context,
             CupertinoPageRoute(
-              builder: (_) => VideoPlayerPage(
+              builder: (_) => SharedMovieCard.playerFor(
+                movie: widget.movie,
                 service: widget.service,
-                watchUrl: url,
-                title: SharedMovieCard.cleanSeriesTitle(widget.movie.title),
-                subtitle:
-                    (widget.movie.dataType == 'series' || widget.movie.dataType == 'anime')
-                    ? widget.movie.dataEpisode
-                    : null,
                 posterUrl: _imageUrl,
-                dataType: widget.movie.dataType,
-                fallbackMovie: widget.movie,
               ),
             ),
           );
@@ -222,19 +256,9 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
     );
 
     if (targetWidth != null) {
-      card = SizedBox(
-        width: targetWidth,
-        child: card,
-      );
+      card = SizedBox(width: targetWidth, child: card);
     }
 
     return card;
   }
 }
-
-
-
-
-
-
-

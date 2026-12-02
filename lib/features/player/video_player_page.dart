@@ -17,6 +17,8 @@ import 'package:fasel_plus/core/utils/video_logger.dart';
 import 'package:fasel_plus/core/utils/html_parser.dart';
 import 'package:fasel_plus/core/widgets/app_back_button.dart';
 import 'package:fasel_plus/features/profile/downloads_page.dart';
+import 'package:fasel_plus/features/player/playback_recovery.dart';
+import 'package:fasel_plus/features/profile/subscription_gate.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
@@ -97,11 +99,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   // Stale async guard: increments on every _loadVideo call
   int _loadId = 0;
   int _playerInitId = 0; // Guard for double initialization
-
-  /// Silent retries used when the very first load finishes without a stream
-  /// (faselplus' first request can fail while the retry succeeds).
-  int _autoRetryCount = 0;
-  static const int _maxAutoRetries = 2;
 
   /// Guards against stacking two copies of the episodes sheet.
   bool _episodesSheetOpen = false;
@@ -219,8 +216,19 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       (_) => _saveAndSyncProgress(localOnly: true),
     );
     WidgetsBinding.instance.addObserver(this);
+    SubscriptionGate.playbackBlocked.addListener(_onSubscriptionBlocked);
 
     _loadVideo();
+  }
+
+  /// The subscription gate locked while this page is still mounted (for example
+  /// the check failed after a resume). Pause in place and keep the position: the
+  /// page must not be popped or rebuilt.
+  void _onSubscriptionBlocked() {
+    if (!SubscriptionGate.playbackBlocked.value || _isDisposed) return;
+    _saveAndSyncProgress(forced: true);
+    _stallTimer?.cancel();
+    unawaited(_controller?.pause());
   }
 
   @override
@@ -237,7 +245,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         !_hasError &&
         _controller != null) {
       // A still-starting stream gets a fresh full budget after returning.
-      _startStallWatchdog(_playerInitId);
+      _startStallWatchdog(_playerInitId, _playbackRecovery.generation);
     }
   }
 
@@ -263,14 +271,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// so the playlist and each segment are fetched as the client that owns the
   /// signature and the clearance cookie.
 
-  /// Guards the one-shot signature re-mint. A signature is bound to an IP and
-  /// expires six hours after minting, so a `403` usually means "stale link",
-  /// not "gone": re-minting once is the recovery, and a second failure is real.
-  bool _signatureRenewed = false;
-
-  /// True while a fresh signature is being requested, so one refusal cannot
-  /// start a second re-mint.
-  bool _renewing = false;
+  /// Tracks bounded URL fallback, one renewal and buffering-stall grace per load.
+  final PlaybackRecovery _playbackRecovery = PlaybackRecovery();
 
   /// Guards the one-shot "ended" reaction so a completed stream only fires once.
   bool _completedHandled = false;
@@ -281,11 +283,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   bool _resumeApplied = false;
 
-
   // VIDEO LOADING
   // ==============================================================
 
-  Future<void> _loadVideo() async {
+  Future<void> _loadVideo({bool isAutoRetry = false}) async {
     _loadStopwatch.reset();
     _loadStopwatch.start();
     VideoLogger.log(PlayerOp.init, 'Loading Video Flow Started (t=0ms)');
@@ -294,7 +295,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       'Hint: s=${widget.season} e=${widget.episode} type=${widget.dataType}',
     );
     final currentLoadId = ++_loadId;
-
+    if (!isAutoRetry) _playbackRecovery.resetAutomaticRetries();
+    _playbackRecovery.startLoad();
 
     // Cancel timers from previous load
     _hideControlsTimer?.cancel();
@@ -333,8 +335,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _smartDownloadTriggered = false;
     _currentResolvedStreamUrl = null;
     _masterFallbackTried = false;
-    _signatureRenewed = false;
-    _renewing = false;
 
     try {
       setState(() {
@@ -404,19 +404,24 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                 data.qualities != null &&
                 data.qualities!.isNotEmpty) {
               fallbackStream =
+                  data.qualities!['auto'] ??
                   data.qualities!['تلقائي'] ??
                   data.qualities!['1080p'] ??
                   data.qualities!.values.first;
-              debugPrint(
-                'Fallback stream chosen from qualities: $fallbackStream',
+              final selectedQuality = data.qualities!.entries
+                  .where((entry) => entry.value == fallbackStream)
+                  .firstOrNull;
+              if (selectedQuality != null) {
+                _currentQualityLabel = selectedQuality.key;
+              }
+              VideoLogger.log(
+                PlayerOp.network,
+                'Fallback stream selected from available qualities',
               );
             }
 
             if (fallbackStream != null && fallbackStream.isNotEmpty) {
-              VideoLogger.log(
-                PlayerOp.network,
-                'Fallback stream chosen: $fallbackStream',
-              );
+              VideoLogger.log(PlayerOp.network, 'Starting resolved stream');
               _initializePlayer(fallbackStream, currentLoadId);
             } else if (!_scheduleAutoRetry(currentLoadId)) {
               setState(() {
@@ -450,16 +455,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// tapping "إعادة المحاولة" used to work while the first open did not.
   /// Returns `true` when a retry was scheduled (caller should not show an error).
   bool _scheduleAutoRetry(int loadId) {
-    if (_autoRetryCount >= _maxAutoRetries) return false;
-    _autoRetryCount++;
+    if (!_playbackRecovery.tryScheduleAutomaticRetry()) return false;
     VideoLogger.log(
       PlayerOp.network,
-      'Auto-retry $_autoRetryCount/$_maxAutoRetries after failed load',
+      'Auto-retry ${_playbackRecovery.automaticRetriesUsed}/'
+      '${PlaybackRecovery.maxAutomaticRetries} after failed load',
     );
     Future.delayed(const Duration(milliseconds: 700), () {
       if (!mounted || loadId != _loadId) return;
       widget.service.invalidateWatchPageCache(widget.watchUrl);
-      _loadVideo();
+      _loadVideo(isAutoRetry: true);
     });
     return true;
   }
@@ -558,6 +563,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     final controller = _controller;
     if (controller == null || !mounted) return;
     final value = controller.value;
+    _playbackRecovery.observePlaybackPosition(
+      position: value.position,
+      isPlaying: value.isPlaying && !_isLoading,
+      generation: _playbackRecovery.generation,
+    );
 
     // Position (throttled to ~10 ticks/s; AVPlayer polls at 100 ms).
     final now = DateTime.now();
@@ -592,14 +602,19 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   void _handlePlaybackError(String? message) {
     if (_errorHandled) return;
     _lastPlayerError = message;
-    VideoLogger.error('Player error: $message');
+    VideoLogger.error(
+      _isAuthorizationFailure(message)
+          ? 'Player authorization was refused'
+          : 'Player reported a media error',
+    );
     if (!mounted) return;
     // Already re-minted and refused again: try another quality, then report.
-    if (_renewSignature(message)) {
-      _errorHandled = true;
-      if (_signatureRenewed && !_renewing) {
-        unawaited(_openNextQuality(message));
-      }
+    if (_renewSignature(
+      message,
+      loadId: _loadId,
+      initId: _playerInitId,
+      recoveryGeneration: _playbackRecovery.generation,
+    )) {
       return;
     }
     // Ignore transient mid-play errors once frames are already advancing.
@@ -613,12 +628,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       final master = _watchData?.streamUrl ?? _watchData?.qualities?['تلقائي'];
       if (master != null &&
           master.isNotEmpty &&
-          master != _currentResolvedStreamUrl) {
+          master != _currentResolvedStreamUrl &&
+          !_playbackRecovery.wasAttempted(
+            master,
+            _playbackRecovery.generation,
+          )) {
         _masterFallbackTried = true;
         _errorHandled = true;
         VideoLogger.log(
           PlayerOp.network,
-          'Stream failed, retrying master/auto: $master',
+          'Stream failed; trying an unvisited master/auto URL',
         );
         unawaited(_initializePlayer(master, _loadId));
         return;
@@ -644,18 +663,26 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   /// Handles a stream that failed to open at all ([VideoPlayerController.initialize]
   /// throwing), which is the common "cannot play" path on iOS.
-  void _handleOpenFailure(Object error) {
+  void _handleOpenFailure(
+    Object error, {
+    required int loadId,
+    required int initId,
+    required int recoveryGeneration,
+  }) {
     // The same failure reaches the controller listener first (value.hasError),
     // which already handled it. Avoid reacting twice to one failed open.
     if (_errorHandled || _hasError) return;
 
     _lastPlayerError = error.toString();
-    VideoLogger.error('Player open failed', error);
+    VideoLogger.error('Player open failed (${error.runtimeType})');
 
     // A refused signature: re-mint once rather than retrying the same URL.
-    if (_renewSignature(_lastPlayerError)) {
-      _errorHandled = true;
-      if (_signatureRenewed && !_renewing) unawaited(_openNextQuality(_lastPlayerError));
+    if (_renewSignature(
+      _lastPlayerError,
+      loadId: loadId,
+      initId: initId,
+      recoveryGeneration: recoveryGeneration,
+    )) {
       return;
     }
 
@@ -664,11 +691,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       final master = _watchData?.streamUrl ?? _watchData?.qualities?['تلقائي'];
       if (master != null &&
           master.isNotEmpty &&
-          master != _currentResolvedStreamUrl) {
+          master != _currentResolvedStreamUrl &&
+          !_playbackRecovery.wasAttempted(
+            master,
+            _playbackRecovery.generation,
+          )) {
         _masterFallbackTried = true;
         VideoLogger.log(
           PlayerOp.network,
-          'Stream failed to open, retrying master/auto: $master',
+          'Stream failed to open; trying an unvisited master/auto URL',
         );
         unawaited(_initializePlayer(master, _loadId));
         return;
@@ -695,7 +726,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// errors the device really causes.
   String _errorText(String? message) {
     final detail = (message ?? '').trim();
-    if (detail.isEmpty) return 'تعذّر تشغيل الفيديو، تحقّق من اتصالك ثم أعد المحاولة';
+    if (detail.isEmpty) {
+      return 'تعذّر تشغيل الفيديو، تحقّق من اتصالك ثم أعد المحاولة';
+    }
     if (_isAuthorizationFailure(detail)) {
       return 'تعذّر تشغيل الفيديو، تعذّر الوصول إلى الخادم\n$detail';
     }
@@ -715,86 +748,150 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         message.toLowerCase().contains('forbidden');
   }
 
-  /// Re-mints and reopens. Returns false when it does not apply, so the caller
-  /// keeps its normal retry chain.
-  bool _renewSignature(String? message) {
+  /// Handles authorization failures without entering the generic retry chain.
+  /// A single signature renewal is allowed; after it is consumed, recovery moves
+  /// to the next quality whose URL has not been attempted in this load.
+  bool _renewSignature(
+    String? message, {
+    required int loadId,
+    required int initId,
+    required int recoveryGeneration,
+  }) {
     if (!_isAuthorizationFailure(message)) return false;
-    if (!_renewing) {
-      unawaited(_renewAndReopen(message));
+    if (!_isCurrentPlaybackOperation(loadId, initId, recoveryGeneration)) {
       return true;
     }
-    // A re-mint is already running; its answer goes through the counters.
-    return _signatureRenewed;
+
+    _errorHandled = true;
+    if (_playbackRecovery.tryBeginRenewal(recoveryGeneration)) {
+      unawaited(
+        _renewAndReopen(
+          message,
+          loadId: loadId,
+          initId: initId,
+          recoveryGeneration: recoveryGeneration,
+        ),
+      );
+    } else if (!_playbackRecovery.isRenewalInProgress) {
+      unawaited(
+        _openNextQuality(
+          message,
+          loadId: loadId,
+          initId: initId,
+          recoveryGeneration: recoveryGeneration,
+        ),
+      );
+    }
+    return true;
   }
 
-  /// Requests one fresh link for the item and reopens it.
-  ///
-  /// Only the page is asked again ([FaselService.renewStreamData]), not the whole
-  /// chain: re-resolving can stop at an indexed episode page and hand back the
-  /// very link that was refused. A successful re-mint restores the retry budget,
-  /// because the stale link was the fault, not the open.
-  ///
-  /// A fresh link can be refused too — that is what a `403` on every asset means
-  /// — so the caller keeps its chain, which ends at another quality.
-  Future<void> _renewAndReopen(String? failure) async {
-    _renewing = true;
-    VideoLogger.log(PlayerOp.network, 'Authorization refused, re-minting stream');
-    final loadId = _loadId;
+  /// Requests one fresh link and reopens it. Errors are terminal after this
+  /// bounded attempt; a failed refresh must not leave the loading overlay alive.
+  Future<void> _renewAndReopen(
+    String? failure, {
+    required int loadId,
+    required int initId,
+    required int recoveryGeneration,
+  }) async {
+    VideoLogger.log(PlayerOp.network, 'Authorization refused, renewing once');
     try {
-      final data = await widget.service.renewStreamData(
-        watchUrl: widget.watchUrl,
-        title: widget.title,
-        subtitle: widget.subtitle,
-        isSeriesHint: _seriesHint(),
-        seasonHint: _resumeSeasonNumber(),
-        episodeHint: _resumeEpisodeNumber(),
+      final data = await _playbackRecovery.withTimeout(
+        widget.service.renewStreamData(
+          watchUrl: widget.watchUrl,
+          title: widget.title,
+          subtitle: widget.subtitle,
+          isSeriesHint: _seriesHint(),
+          seasonHint: _resumeSeasonNumber(),
+          episodeHint: _resumeEpisodeNumber(),
+        ),
+        PlaybackRecovery.streamRenewalTimeout,
       );
-      if (!mounted || loadId != _loadId) return;
+      if (!_isCurrentPlaybackOperation(loadId, initId, recoveryGeneration)) {
+        return;
+      }
+
+      // Release the in-flight guard before opening the returned URL: if that
+      // URL also gets a 403, the handler must advance to a unique fallback.
+      _playbackRecovery.finishRenewal(recoveryGeneration);
       final url = data?.qualities?[_currentQualityLabel] ?? data?.streamUrl;
       if (data != null) _watchData = data;
       if (url == null || url.isEmpty) {
-        // Nothing usable came back: report with the engine's own words.
-        _stallTimer?.cancel();
-        setState(() {
-          _isLoading = false;
-          _hasError = true;
-          _errorMessage = _errorText(failure);
-        });
+        _failPlayback(
+          failure ?? 'تعذّر تجديد رابط التشغيل',
+          loadId: loadId,
+          initId: initId,
+          recoveryGeneration: recoveryGeneration,
+        );
         return;
       }
-      _signatureRenewed = true;
-      _autoRetryCount = 0;
-      _errorHandled = false;
       await _initializePlayer(url, loadId);
+    } catch (error) {
+      VideoLogger.error('Stream renewal failed (${error.runtimeType})');
+      _failPlayback(
+        failure ?? 'تعذّر تجديد رابط التشغيل',
+        loadId: loadId,
+        initId: initId,
+        recoveryGeneration: recoveryGeneration,
+      );
     } finally {
-      _renewing = false;
+      _playbackRecovery.finishRenewal(recoveryGeneration);
     }
   }
 
-  /// Opens the next quality after a fresh signature was refused as well.
-  ///
-  /// Every link is signed together, so a label the page does not actually serve
-  /// is the remaining candidate; the buttons to switch are offered anyway.
-  Future<void> _openNextQuality(String? failure) async {
-    final qualities = _watchData?.qualities;
-    final next = qualities?.entries
-        .where((e) => e.key != _currentQualityLabel && e.value.isNotEmpty)
-        .firstOrNull;
-    if (next == null) {
-      _stallTimer?.cancel();
-      setState(() {
-        _isLoading = false;
-        _hasError = true;
-        _errorMessage = _errorText(failure);
-      });
+  /// Opens the next not-yet-tried stream URL, irrespective of its quality label.
+  Future<void> _openNextQuality(
+    String? failure, {
+    required int loadId,
+    required int initId,
+    required int recoveryGeneration,
+  }) async {
+    if (!_isCurrentPlaybackOperation(loadId, initId, recoveryGeneration)) {
       return;
     }
-    VideoLogger.log(PlayerOp.network, 'Switching to quality "${next.key}"');
+    final next = _playbackRecovery.nextUntriedQuality(
+      _watchData?.qualities ?? const <String, String>{},
+      recoveryGeneration,
+    );
+    if (next == null) {
+      _failPlayback(
+        failure,
+        loadId: loadId,
+        initId: initId,
+        recoveryGeneration: recoveryGeneration,
+      );
+      return;
+    }
+    VideoLogger.log(PlayerOp.network, 'Trying unvisited quality "${next.key}"');
     _currentQualityLabel = next.key;
-    _signatureRenewed = true;
-    _autoRetryCount = 0;
-    _errorHandled = false;
-    await _initializePlayer(next.value, _loadId);
+    await _initializePlayer(next.value, loadId);
+  }
+
+  bool _isCurrentPlaybackOperation(
+    int loadId,
+    int initId,
+    int recoveryGeneration,
+  ) =>
+      mounted &&
+      loadId == _loadId &&
+      initId == _playerInitId &&
+      _playbackRecovery.isCurrent(recoveryGeneration);
+
+  void _failPlayback(
+    String? message, {
+    required int loadId,
+    required int initId,
+    required int recoveryGeneration,
+  }) {
+    if (!_isCurrentPlaybackOperation(loadId, initId, recoveryGeneration)) {
+      return;
+    }
+    _stallTimer?.cancel();
+    _errorHandled = true;
+    setState(() {
+      _isLoading = false;
+      _hasError = true;
+      _errorMessage = _errorText(message);
+    });
   }
 
   /// Fails a load that produced no frames.
@@ -802,48 +899,56 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// A controller can report a successful initialize() and then never deliver a
   /// frame (unsupported codec, blocked segment host, stalled decrypt). Without
   /// this the player sat on its loading screen indefinitely.
-  void _startStallWatchdog(int initId) {
+  void _startStallWatchdog(int initId, int recoveryGeneration) {
     _stallTimer?.cancel();
     _stallTimer = Timer(const Duration(seconds: 20), () {
-      if (!mounted || initId != _playerInitId) return;
-      final value = _controller?.value;
-      if (value == null) return;
-      if (value.position > Duration.zero) return;
-      if (_hasError) return;
-      // Actively buffering means the stream is still working (a very long or
-      // high-bitrate movie can legitimately need more than one budget). Re-arm
-      // instead of failing a healthy stream.
-      if (value.isBuffering) {
-        _startStallWatchdog(initId);
+      if (initId != _playerInitId ||
+          !_playbackRecovery.isCurrent(recoveryGeneration) ||
+          !mounted) {
         return;
       }
-      final detail = _lastPlayerError;
-      VideoLogger.error(
-        'No frame after 20s; last engine error: ${detail ?? 'none'}',
+      final value = _controller?.value;
+      if (value == null || value.position > Duration.zero || _hasError) return;
+      if (_playbackRecovery.shouldExtendBufferingStall(
+        position: value.position,
+        isBuffering: value.isBuffering,
+        generation: recoveryGeneration,
+      )) {
+        _startStallWatchdog(initId, recoveryGeneration);
+        return;
+      }
+
+      final detail = _lastPlayerError ?? 'انتهت مهلة انتظار بيانات الفيديو';
+      VideoLogger.error('Playback stalled before the first frame');
+      _failPlayback(
+        detail,
+        loadId: _loadId,
+        initId: initId,
+        recoveryGeneration: recoveryGeneration,
       );
-      setState(() {
-        _isLoading = false;
-        _hasError = true;
-        _errorMessage = _errorText(detail);
-      });
     });
   }
+
   Future<void> _initializePlayer(String streamUrl, int loadIdRef) async {
+    if (!mounted || loadIdRef != _loadId) return;
+    final recoveryGeneration = _playbackRecovery.generation;
     final resolvedUrl = streamUrl;
+    _playbackRecovery.recordAttempt(resolvedUrl, recoveryGeneration);
 
     // Remember the URL actually being opened, so the master/auto fallback can
     // tell a bypassed specific-quality URL apart from the master itself.
     _currentResolvedStreamUrl = resolvedUrl;
 
-    VideoLogger.log(PlayerOp.init, 'Player INIT Process for: $resolvedUrl');
+    VideoLogger.log(PlayerOp.init, 'Initializing playback controller');
     final currentInitId = ++_playerInitId;
     _firstFrameLogged = false;
     _resumeApplied = false;
     _completedHandled = false;
     _errorHandled = false;
-    // A fresh load may belong to another title, so allow one new recovery.
+    // A fresh load may belong to another title, so allow one new metadata lookup.
     _seriesMetadataTried = false;
     _finishedMarked = false;
+    VideoPlayerController? controller;
 
     try {
       // Release the previous controller (if any) before creating the new one.
@@ -852,22 +957,34 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       // The header session must exist before the asset is created: the native
       // player takes its headers at construction time.
       final headers = await _headersForPlayback();
-      if (loadIdRef != _loadId || currentInitId != _playerInitId || !mounted) return;
-
-      final controller = _createController(resolvedUrl, headers);
-      _controller = controller;
-      controller.addListener(_onControllerChanged);
-
-      await controller.initialize();
-
-      if (loadIdRef != _loadId || currentInitId != _playerInitId || !mounted) {
+      if (!_isCurrentPlaybackOperation(
+        loadIdRef,
+        currentInitId,
+        recoveryGeneration,
+      )) {
         return;
       }
 
-      // The stream opened: reset the bounded silent-retry budget so the next
-      // item starts fresh.
-      _autoRetryCount = 0;
+      controller = _createController(resolvedUrl, headers);
+      _controller = controller;
+      controller.addListener(_onControllerChanged);
 
+      await _playbackRecovery.withTimeout(
+        controller.initialize(),
+        PlaybackRecovery.playerInitializationTimeout,
+      );
+
+      if (!_isCurrentPlaybackOperation(
+        loadIdRef,
+        currentInitId,
+        recoveryGeneration,
+      )) {
+        _disposeController(controller);
+        return;
+      }
+
+      // Preserve the automatic retry budget through controller replacements;
+      // it resets only for a new user load or observed playback progress.
       // Apply initial state (resume, speed, etc.)
       final changingQuality = _isChangingQuality;
       if (changingQuality) {
@@ -876,20 +993,61 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           await controller.seekTo(
             Duration(milliseconds: (_seekPosition * durationMs).round()),
           );
+          if (!_isCurrentPlaybackOperation(
+            loadIdRef,
+            currentInitId,
+            recoveryGeneration,
+          )) {
+            _disposeController(controller);
+            return;
+          }
         }
         _isChangingQuality = false;
       }
       if (!changingQuality && !widget.isLocalPage) await _applyResume();
-      if (!mounted || !identical(controller, _controller)) return;
+      if (!_isCurrentPlaybackOperation(
+            loadIdRef,
+            currentInitId,
+            recoveryGeneration,
+          ) ||
+          !identical(controller, _controller)) {
+        _disposeController(controller);
+        return;
+      }
       _resumeApplied = true;
-      
+
       // Sync speed
       if (_playbackSpeed != 1.0) {
         await _applyPlaybackSpeed(_playbackSpeed);
+        if (!_isCurrentPlaybackOperation(
+          loadIdRef,
+          currentInitId,
+          recoveryGeneration,
+        )) {
+          _disposeController(controller);
+          return;
+        }
       }
 
-      // Start playback.
-      await controller.play();
+      // Resume detection from the current seek position and reset the retry
+      // budget only when a subsequent position update proves playback advanced.
+      _playbackRecovery.observePlaybackPosition(
+        position: controller.value.position,
+        isPlaying: false,
+        generation: recoveryGeneration,
+      );
+      await _playbackRecovery.withTimeout(
+        controller.play(),
+        PlaybackRecovery.playerInitializationTimeout,
+      );
+      if (!_isCurrentPlaybackOperation(
+        loadIdRef,
+        currentInitId,
+        recoveryGeneration,
+      )) {
+        _disposeController(controller);
+        return;
+      }
 
       VideoLogger.log(
         PlayerOp.playback,
@@ -899,17 +1057,31 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       if (mounted) {
         setState(() => _isLoading = false);
         _startHideControlsTimer();
-        _startStallWatchdog(currentInitId);
+        _startStallWatchdog(currentInitId, recoveryGeneration);
       }
     } catch (e, stack) {
-      VideoLogger.error('Video initialization failed', e, stack);
-      if (loadIdRef != _loadId || currentInitId != _playerInitId || !mounted) {
+      VideoLogger.error(
+        'Video initialization failed (${e.runtimeType})',
+        null,
+        stack,
+      );
+      if (!_isCurrentPlaybackOperation(
+        loadIdRef,
+        currentInitId,
+        recoveryGeneration,
+      )) {
+        if (controller != null) _disposeController(controller);
         return;
       }
-      _handleOpenFailure(e);
+      if (controller != null) _disposeController(controller);
+      _handleOpenFailure(
+        e,
+        loadId: loadIdRef,
+        initId: currentInitId,
+        recoveryGeneration: recoveryGeneration,
+      );
     }
   }
-
 
   // ==============================================================
   // LOCAL CONTINUE WATCHING
@@ -946,9 +1118,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     final legacyFraction = _watchData?.resumePercentage;
     final duration = controller.value.duration;
     if (entry == null) {
-      if (legacyFraction != null && legacyFraction > 0.02 && legacyFraction < 0.95) {
+      if (legacyFraction != null &&
+          legacyFraction > 0.02 &&
+          legacyFraction < 0.95) {
         await controller.seekTo(
-          Duration(milliseconds: (legacyFraction * duration.inMilliseconds).round()),
+          Duration(
+            milliseconds: (legacyFraction * duration.inMilliseconds).round(),
+          ),
         );
       }
       return;
@@ -1024,8 +1200,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
     // Skip intro visibility
     if (_watchData?.hasSkipIntro == true) {
-      final shouldShow = posSeconds >= (_watchData!.skipIntroStart ?? 0) &&
-                        posSeconds <= (_watchData!.skipIntroEnd ?? 0);
+      final shouldShow =
+          posSeconds >= (_watchData!.skipIntroStart ?? 0) &&
+          posSeconds <= (_watchData!.skipIntroEnd ?? 0);
       if (shouldShow != _showSkipIntro) {
         _showSkipIntro = shouldShow;
         needsRebuild = true;
@@ -1040,18 +1217,23 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // Next episode & Autoplay
     if (_nextEpisodeUrl != null && controller.value.duration > Duration.zero) {
       final cue = _watchData?.nextEpisodeShowTime;
-      final shouldShow = cue != null && cue.isFinite && cue > 0 &&
+      final shouldShow =
+          cue != null &&
+              cue.isFinite &&
+              cue > 0 &&
               cue <= controller.value.duration.inMilliseconds / 1000
           ? posSeconds >= cue
           : controller.value.duration - controller.value.position <=
-              const Duration(seconds: 30);
+                const Duration(seconds: 30);
       if (shouldShow != _showNextEpisode) {
         _showNextEpisode = shouldShow;
         needsRebuild = true;
         if (shouldShow) {
           _nextEpAnimController.forward();
-          if (_watchData?.hasAutoplay == true && cue != null &&
-              posSeconds >= cue && !_autoplayCancelled) {
+          if (_watchData?.hasAutoplay == true &&
+              cue != null &&
+              posSeconds >= cue &&
+              !_autoplayCancelled) {
             _startAutoplayCountdown();
           }
         } else {
@@ -1264,11 +1446,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     return m == null ? _resumeMarkers().season : int.tryParse(m.group(0)!);
   }
 
-  ({int? season, int? episode}) _resumeMarkers() =>
-      MirrorStreamService.parseEpisodeMarkers(
-        '${widget.subtitle ?? _watchData?.subtitle ?? ''} '
-        '${Uri.tryParse(widget.watchUrl)?.pathSegments.join(' ').replaceAll(RegExp(r'[-–_]'), ' ') ?? ''}',
-      );
+  ({int? season, int? episode})
+  _resumeMarkers() => MirrorStreamService.parseEpisodeMarkers(
+    '${widget.subtitle ?? _watchData?.subtitle ?? ''} '
+    '${Uri.tryParse(widget.watchUrl)?.pathSegments.join(' ').replaceAll(RegExp(r'[-–_]'), ' ') ?? ''}',
+  );
 
   // ==============================================================
   // CONTROLS
@@ -1398,17 +1580,28 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (episodes.isEmpty) return null;
     final current = _resumeEpisodeNumber();
     if (current != null) {
-      return episodes.where((episode) =>
-        (MirrorStreamService.parseEpisodeMarkers(episode.title).episode ??
-            int.tryParse(episode.title.trim())) == current + 1,
-      ).firstOrNull;
+      return episodes
+          .where(
+            (episode) =>
+                (MirrorStreamService.parseEpisodeMarkers(
+                      episode.title,
+                    ).episode ??
+                    int.tryParse(episode.title.trim())) ==
+                current + 1,
+          )
+          .firstOrNull;
     }
-    final index = episodes.indexWhere((episode) => episode.watchUrl == widget.watchUrl);
-    return index >= 0 && index + 1 < episodes.length ? episodes[index + 1] : null;
+    final index = episodes.indexWhere(
+      (episode) => episode.watchUrl == widget.watchUrl,
+    );
+    return index >= 0 && index + 1 < episodes.length
+        ? episodes[index + 1]
+        : null;
   }
 
-  String? get _nextEpisodeUrl =>
-      _watchData?.hasNextEpisode == true ? _watchData!.nextEpisodeUrl : _nextFromSeason?.watchUrl;
+  String? get _nextEpisodeUrl => _watchData?.hasNextEpisode == true
+      ? _watchData!.nextEpisodeUrl
+      : _nextFromSeason?.watchUrl;
 
   void _playNextEpisode() {
     final url = _nextEpisodeUrl;
@@ -1425,7 +1618,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       '${next?.title ?? ''} ${Uri.tryParse(url)?.pathSegments.join(' ').replaceAll(RegExp(r'[-–_]'), ' ') ?? ''}',
     );
     final current = _resumeEpisodeNumber();
-    final nextNumber = markers.episode ?? (current == null ? null : current + 1);
+    final nextNumber =
+        markers.episode ?? (current == null ? null : current + 1);
     Navigator.pushReplacement(
       context,
       PageRouteBuilder(
@@ -1495,6 +1689,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // minutes of progress on exit.
     _saveAndSyncProgress(forced: true);
     _isDisposed = true; // Prevent callbacks from firing from here on
+    SubscriptionGate.playbackBlocked.removeListener(_onSubscriptionBlocked);
     CastService().removeListener(_onCastServiceChanged);
     if (CastService().isCasting) {
       CastService().disconnect();
@@ -1554,6 +1749,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       _ => null,
     };
   }
+
   void _onCastServiceChanged() {
     if (mounted) {
       setState(() {});
@@ -1585,17 +1781,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     }
 
     _controller?.pause();
-    
+
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (context) => const Center(
-        child: AppLoader(size: AppLoader.medium),
-      ),
+      builder: (context) =>
+          const Center(child: AppLoader(size: AppLoader.medium)),
     );
 
     final success = await CastService().connectAndCast(device, streamUrl);
-    
+
     if (mounted) {
       Navigator.pop(context); // Close loading dialog
     }
@@ -1608,7 +1803,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       if (localPos > Duration.zero) {
         CastService().seek(localPos);
       }
-      
+
       TopNotification.show(
         context,
         message: 'تم الاتصال وبدء البث على ${device.name}',
@@ -1688,7 +1883,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                       ? _buildCastingScreen()
                       : VideoPlayer(_controller!),
                 ),
-                
+
               // === Gesture Zones ===
               if (!_isLoading && !_hasError) ..._buildGestureZones(),
 
@@ -1749,7 +1944,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                     ),
                   ),
                 ),
-
 
               // === Lock button (when locked) ===
               if (_isLocked && _showControls)
@@ -1818,7 +2012,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
               // === Top-Level Indicators (Loading/Error) ===
               // Show poster image during loading instead of blank black screen
-              if (_isLoading && (widget.posterUrl != null || _watchData?.posterUrl != null))
+              if (_isLoading &&
+                  (widget.posterUrl != null || _watchData?.posterUrl != null))
                 Positioned.fill(
                   child: Stack(
                     fit: StackFit.expand,
@@ -1826,7 +2021,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                       AppCachedImage(
                         imageUrl: widget.posterUrl ?? _watchData!.posterUrl!,
                         fit: BoxFit.cover,
-                        placeholder: const SizedBox.shrink(), // No loader overlap
+                        placeholder:
+                            const SizedBox.shrink(), // No loader overlap
                       ),
                       Container(color: Colors.black.withValues(alpha: 0.55)),
                     ],
@@ -1964,4 +2160,3 @@ class QualityChangeHUD extends StatelessWidget {
     );
   }
 }
-

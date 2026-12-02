@@ -16,6 +16,7 @@ import 'package:fasel_plus/services/page_service.dart';
 import 'package:fasel_plus/services/watch_progress_manager.dart';
 import 'package:fasel_plus/services/watch_scraper.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
+import 'package:fasel_plus/services/title_watch_redirect_resolver.dart';
 
 /// Main service facade that combines all API functionality.
 /// This provides a unified API while internally delegating to specialized services.
@@ -268,6 +269,107 @@ class FaselService extends BaseService {
   // WATCH PAGE DATA (In-App Player Pipeline)
   // ============================================================
 
+  Future<({
+    String? watchUrl,
+    String? subtitleHint,
+    int? seasonNumber,
+    int? episodeNumber,
+  })?> _resolveTitleWatchRedirect({
+    required String titleUrl,
+    required ContentDetails details,
+    bool? isSeriesHint,
+    int? seasonHint,
+    int? episodeHint,
+  }) async {
+    if (!details.isSeries && isSeriesHint != true) {
+      return (
+        watchUrl: details.watchUrl,
+        subtitleHint: null,
+        seasonNumber: null,
+        episodeNumber: null,
+      );
+    }
+
+    final titleUri = Uri.tryParse(titleUrl);
+    if (titleUri == null) return null;
+
+    final requestedSeasonId = TitleWatchRedirectResolver.requestedSeasonId(
+      titleUri,
+    );
+    final requestedEpisodeId = TitleWatchRedirectResolver.requestedEpisodeId(
+      titleUri,
+    );
+    final seasonId = TitleWatchRedirectResolver.seasonIdFor(
+      seasons: details.seasons,
+      titleUri: titleUri,
+      seasonHint: seasonHint,
+    );
+    if (seasonHint != null && requestedSeasonId == null && seasonId == null) {
+      return null;
+    }
+
+    var episodes = details.episodes;
+    final fetchedSeasonIds = <String>{};
+    String? selectedSeasonId;
+    final shouldFetchSeason =
+        requestedSeasonId != null || seasonHint != null || episodes.isEmpty;
+    if (shouldFetchSeason) {
+      if (seasonId == null) return null;
+      episodes = await fetchSeasonEpisodes(titleUrl, seasonId);
+      fetchedSeasonIds.add(seasonId);
+      selectedSeasonId = seasonId;
+    }
+
+    var selectedEpisode = TitleWatchRedirectResolver.selectEpisode(
+      episodes: episodes,
+      requestedEpisodeId: requestedEpisodeId,
+      episodeHint: episodeHint,
+    );
+
+    // A title page may expose only one season's episodes. If the exact provider
+    // episode ID was not in that list and no season was requested, inspect the
+    // remaining known seasons rather than substituting the first episode.
+    if (selectedEpisode == null &&
+        requestedSeasonId == null &&
+        seasonHint == null &&
+        (requestedEpisodeId != null || episodeHint != null)) {
+      for (final season in details.seasons) {
+        if (!fetchedSeasonIds.add(season.id)) continue;
+        final seasonEpisodes = await fetchSeasonEpisodes(titleUrl, season.id);
+        final candidate = TitleWatchRedirectResolver.selectEpisode(
+          episodes: seasonEpisodes,
+          requestedEpisodeId: requestedEpisodeId,
+          episodeHint: episodeHint,
+        );
+        if (candidate != null) {
+          selectedEpisode = candidate;
+          selectedSeasonId = season.id;
+          break;
+        }
+      }
+    }
+
+    if (selectedEpisode == null) return null;
+    selectedSeasonId ??= TitleWatchRedirectResolver.seasonIdFromWatchUrl(
+      selectedEpisode.watchUrl,
+    );
+    return (
+      watchUrl: selectedEpisode.watchUrl,
+      subtitleHint: selectedEpisode.title,
+      seasonNumber:
+          TitleWatchRedirectResolver.seasonNumberForId(
+            details.seasons,
+            selectedSeasonId,
+          ) ??
+          seasonHint,
+      episodeNumber:
+          TitleWatchRedirectResolver.episodeNumberFromTitle(
+            selectedEpisode.title,
+          ) ??
+          episodeHint,
+    );
+  }
+
   /// Fetches the watch page and extracts video stream URL via a Parallel Pipeline.
   /// Launches HTML fetch and Speculative API fetch simultaneously for maximum speed.
   ///
@@ -287,37 +389,29 @@ class FaselService extends BaseService {
 
     // 1. Resolve Absolute URL
     final absUrl = _toAbsoluteWatchUrl(watchUrl);
-    
+
     // دعم إعادة التوجيه لروابط التفاصيل (/title/) لتشغيلها مباشرة في المشغل
     if (absUrl.contains('/title/')) {
       final details = await fetchDetails(absUrl);
       if (details != null) {
-        final uri = Uri.tryParse(absUrl);
-        final episodeIdFromUrl = uri?.queryParameters['episode_id'];
-        
-        String? targetUrl;
-        if (details.isSeries) {
-          List<Episode> epsList = details.episodes;
-          if (epsList.isEmpty && details.seasons.isNotEmpty) {
-            final targetSeasonId = uri?.queryParameters['season_id'] ?? details.seasons.first.id;
-            epsList = await fetchSeasonEpisodes(absUrl, targetSeasonId);
-          }
-          
-          if (episodeIdFromUrl != null && episodeIdFromUrl.isNotEmpty) {
-            final match = epsList.firstWhere(
-              (e) => e.watchUrl.contains(episodeIdFromUrl) || HtmlParser.extractIdFromUrl(e.watchUrl) == episodeIdFromUrl,
-              orElse: () => epsList.isNotEmpty ? epsList.first : Episode(title: '', watchUrl: ''),
-            );
-            targetUrl = match.watchUrl;
-          } else {
-            targetUrl = epsList.isNotEmpty ? epsList.first.watchUrl : null;
-          }
-        } else {
-          targetUrl = details.watchUrl;
-        }
-        
+        final redirect = await _resolveTitleWatchRedirect(
+          titleUrl: absUrl,
+          details: details,
+          isSeriesHint: isSeriesHint,
+          seasonHint: seasonHint,
+          episodeHint: episodeHint,
+        );
+        final targetUrl = redirect?.watchUrl;
         if (targetUrl != null && targetUrl.isNotEmpty) {
-          final data = await fetchWatchPageData(targetUrl, onStreamReady: onStreamReady);
+          final data = await fetchWatchPageData(
+            targetUrl,
+            onStreamReady: onStreamReady,
+            seriesTitleHint: seriesTitleHint ?? details.title,
+            subtitleHint: subtitleHint ?? redirect?.subtitleHint,
+            isSeriesHint: isSeriesHint ?? details.isSeries,
+            seasonHint: seasonHint ?? redirect?.seasonNumber,
+            episodeHint: episodeHint ?? redirect?.episodeNumber,
+          );
           if (data != null) {
             return data.copyWith(
               seasons: details.seasons,
@@ -480,37 +574,29 @@ class FaselService extends BaseService {
   }) async {
     final totalWatch = Stopwatch()..start();
     final absUrl = _toAbsoluteWatchUrl(watchUrl);
-    
+
     // دعم إعادة التوجيه لروابط التفاصيل (/title/) في تهيئة المشغل السريعة
     if (absUrl.contains('/title/')) {
       final details = await fetchDetails(absUrl);
       if (details != null) {
-        final uri = Uri.tryParse(absUrl);
-        final episodeIdFromUrl = uri?.queryParameters['episode_id'];
-        
-        String? targetUrl;
-        if (details.isSeries) {
-          List<Episode> epsList = details.episodes;
-          if (epsList.isEmpty && details.seasons.isNotEmpty) {
-            final targetSeasonId = uri?.queryParameters['season_id'] ?? details.seasons.first.id;
-            epsList = await fetchSeasonEpisodes(absUrl, targetSeasonId);
-          }
-          
-          if (episodeIdFromUrl != null && episodeIdFromUrl.isNotEmpty) {
-            final match = epsList.firstWhere(
-              (e) => e.watchUrl.contains(episodeIdFromUrl) || HtmlParser.extractIdFromUrl(e.watchUrl) == episodeIdFromUrl,
-              orElse: () => epsList.isNotEmpty ? epsList.first : Episode(title: '', watchUrl: ''),
-            );
-            targetUrl = match.watchUrl;
-          } else {
-            targetUrl = epsList.isNotEmpty ? epsList.first.watchUrl : null;
-          }
-        } else {
-          targetUrl = details.watchUrl;
-        }
-        
+        final redirect = await _resolveTitleWatchRedirect(
+          titleUrl: absUrl,
+          details: details,
+          isSeriesHint: isSeriesHint,
+          seasonHint: seasonHint,
+          episodeHint: episodeHint,
+        );
+        final targetUrl = redirect?.watchUrl;
         if (targetUrl != null && targetUrl.isNotEmpty) {
-          final data = await fetchWatchStartupData(targetUrl, onStreamReady: onStreamReady);
+          final data = await fetchWatchStartupData(
+            targetUrl,
+            onStreamReady: onStreamReady,
+            seriesTitleHint: seriesTitleHint ?? details.title,
+            subtitleHint: subtitleHint ?? redirect?.subtitleHint,
+            isSeriesHint: isSeriesHint ?? details.isSeries,
+            seasonHint: seasonHint ?? redirect?.seasonNumber,
+            episodeHint: episodeHint ?? redirect?.episodeNumber,
+          );
           if (data != null) {
             return data.copyWith(
               seasons: details.seasons,
@@ -813,15 +899,15 @@ class FaselService extends BaseService {
     );
     final url = quality?.values.firstWhere((value) => value.isNotEmpty);
     if (quality == null || url == null) return null;
+    final playerPage = await _mirror.mintPageFor(url);
     return WatchPageData(
       title: title ?? '',
       subtitle: subtitle,
       streamUrl: url,
       qualities: quality,
-      streamReferer: _mirror.lastMintPage,
+      streamReferer: playerPage,
     );
   }
-
 
   /// Invalidate cached watch data for a specific URL.
   void invalidateWatchPageCache(String watchUrl) {

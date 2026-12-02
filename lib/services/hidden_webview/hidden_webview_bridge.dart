@@ -2,12 +2,29 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:fasel_plus/services/base_service.dart';
+import 'package:fasel_plus/services/fasel_http.dart' show isFaselGateway;
+import 'package:fasel_plus/services/mirror_http_policy.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../core/utils/app_logger.dart';
 import 'hidden_webview_js.dart';
+
+@immutable
+class HiddenWebViewDocument {
+  const HiddenWebViewDocument({
+    required this.html,
+    required this.url,
+    required this.userAgent,
+    required this.cookie,
+  });
+
+  final String html;
+  final Uri url;
+  final String userAgent;
+  final String cookie;
+}
 
 /// Headless WebView bridge used to clear Cloudflare's JS challenge and read the
 /// rendered DOM / cookies of protected pages.
@@ -111,6 +128,18 @@ class HiddenWebViewBridge {
     String url, {
     String? referer,
     Duration timeout = _defaultTimeout,
+  }) async => (await grabDocument(
+    url, referer: referer, timeout: timeout,
+  ))?.html;
+
+  /// Captures URL, HTML, effective UA and cookies under one navigation lock.
+  /// Recovery must not combine cookies from one page with another page's UA.
+  Future<HiddenWebViewDocument?> grabDocument(
+    String url, {
+    String? referer,
+    Duration timeout = _defaultTimeout,
+    bool includeCookies = false,
+    bool requireContentHost = false,
   }) async {
     if (!isSupported || _disposed) {
       AppLogger.info(_logTag, 'grabHtml skipped: unsupported platform or disposed.');
@@ -118,7 +147,7 @@ class HiddenWebViewBridge {
     }
     final budget = _clampTimeout(timeout);
     try {
-      final html = await _serialized<String?>(() async {
+      final html = await _serialized<HiddenWebViewDocument?>(() async {
         final deadline = DateTime.now().add(budget);
         final controller = await _ensureHeadless();
         if (controller == null) {
@@ -129,6 +158,8 @@ class HiddenWebViewBridge {
           url,
           referer: referer,
           deadline: deadline,
+          requireContentHost: requireContentHost ||
+              isFaselGateway(Uri.tryParse(url)?.host ?? ''),
         );
         if (probe == null) {
           return null;
@@ -137,17 +168,28 @@ class HiddenWebViewBridge {
         // Clear the promotional dialog first: it covers the episode page and
         // would otherwise be captured as part of the document.
         await _dismissModals(controller, deadline);
-        final outerHtml = await _evaluate(
+        final rawDocument = await _evaluate(
           controller,
-          'document.documentElement ? document.documentElement.outerHTML : null',
+          'JSON.stringify({html: document.documentElement ? '
+              'document.documentElement.outerHTML : "", '
+              'url: location.href, userAgent: navigator.userAgent})',
           _cap(deadline, const Duration(seconds: 8)),
         );
-        if (outerHtml is String && outerHtml.isNotEmpty) {
-          AppLogger.info(
-            _logTag,
-            'grabHtml ok: ${outerHtml.length} chars from "${probe.url}".',
-          );
-          return outerHtml;
+        final decoded = _decodeJsonValue(rawDocument);
+        if (decoded is Map) {
+          final outerHtml = _stringValue(decoded['html']);
+          final finalUrl = Uri.tryParse(_stringValue(decoded['url']));
+          final agent = _stringValue(decoded['userAgent']).trim();
+          if (outerHtml.isNotEmpty && finalUrl != null &&
+              !mirrorChallengePage(200, outerHtml) &&
+              (!requireContentHost || mirrorContentDocumentReady(finalUrl, outerHtml))) {
+            final cookie = includeCookies
+                ? await _readCookieHeader(controller, finalUrl)
+                : '';
+            return HiddenWebViewDocument(
+              html: outerHtml, url: finalUrl, userAgent: agent, cookie: cookie,
+            );
+          }
         }
         AppLogger.warning(_logTag, 'grabHtml: rendered document was empty for "$url".');
         return null;
@@ -194,6 +236,7 @@ class HiddenWebViewBridge {
           url,
           deadline: deadline,
           requireQualityButtons: true,
+          requireContentHost: isFaselGateway(Uri.tryParse(url)?.host ?? ''),
         );
         if (probe == null) {
           return null;
@@ -454,6 +497,7 @@ class HiddenWebViewBridge {
     String? referer,
     required DateTime deadline,
     bool requireQualityButtons = false,
+    bool requireContentHost = false,
   }) async {
     final uri = Uri.tryParse(url);
     if (uri == null ||
@@ -504,9 +548,17 @@ class HiddenWebViewBridge {
           }
         }
         if (navigated && !probe.isChallenge) {
+          // A gateway document is not the library even when it finished
+          // loading: its navigation is what redirected, and its own buttons do
+          // not fetch cards. Keep polling until the final host answers.
+          final landed = Uri.tryParse(probe.url);
+          final onContentHost = !requireContentHost ||
+              (landed != null &&
+                  landed.scheme == 'https' &&
+                  !isFaselGateway(landed.host));
           final settled = requireQualityButtons
-              ? probe.hdButtons > 0
-              : (probe.ready || probe.hdButtons > 0);
+              ? onContentHost && probe.hdButtons > 0
+              : onContentHost && (probe.ready || probe.hdButtons > 0);
           if (settled) {
             final elapsed = DateTime.now().difference(startedAt).inMilliseconds;
             AppLogger.info(

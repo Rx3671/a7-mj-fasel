@@ -15,7 +15,10 @@ void main() {
           'normal/0/128.234.237.40/yes/87cf6ffb5d2aa39f34560fba7fd9e209/'
           'web1210x.faselhdx.one/master.m3u8';
       final premium = MirrorStreamService.premiumUrl(signed);
-      expect(premium, signed.replaceFirst('master.c.scdns.io', 'master-premium.c.scdns.io'));
+      expect(
+        premium,
+        signed.replaceFirst('master.c.scdns.io', 'master-premium.c.scdns.io'),
+      );
       // Everything after the host is untouched: path, signature, IP, expiry.
       expect(premium.split('/').sublist(3), signed.split('/').sublist(3));
     });
@@ -33,22 +36,29 @@ void main() {
     });
   });
 
-  test('resolved qualities come out on the premium host', () async {
-    // Other tests seed the disk index with their own (old) host, so start clean.
-    await MirrorIndexCache.instance.clear();
-    final qualities = await MirrorStreamService().resolveQualities(
-      title: 'The Last of Us',
-      isSeries: true,
-      seasonNumber: 2,
-      episodeNumber: 3,
-    );
-    if (qualities == null) {
-      stdout.writeln('no network, not asserting');
-      return;
-    }
-    final auto = qualities['auto'];
-    stdout.writeln('auto=${auto?.substring(0, 46)}');
-    expect(auto, startsWith('https://master-premium.c.scdns.io/'));
-    expect(qualities.values.every((u) => !u.contains('//master.c.scdns.io/')), isTrue);
-  }, timeout: const Timeout(Duration(minutes: 5)));
+  final liveTitle = Platform.environment['MIRROR_LIVE_TITLE'];
+  test(
+    'resolves site-supplied quality URLs without requiring a premium host',
+    () async {
+      await MirrorIndexCache.instance.clear();
+      final qualities = await MirrorStreamService().resolveQualities(
+        title: liveTitle!,
+        isSeries: false,
+      );
+      expect(
+        qualities,
+        isNotNull,
+        reason: 'Live resolution failed; not a playback pass',
+      );
+      expect(qualities, isNotEmpty);
+      for (final url in qualities!.values) {
+        expect(Uri.parse(url).scheme, 'https');
+        expect(Uri.parse(url).path, contains('.m3u8'));
+      }
+    },
+    skip: liveTitle == null
+        ? 'Set MIRROR_LIVE_TITLE for an explicit network test'
+        : false,
+    timeout: const Timeout(Duration(minutes: 5)),
+  );
 }

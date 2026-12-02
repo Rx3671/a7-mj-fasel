@@ -27,8 +27,8 @@ void main() {
       expect(MirrorStreamService.seasonNumberForLabel('موسم الأول', 5), 1);
     });
 
-    test('keeps the position fallback for an unreadable label', () {
-      expect(MirrorStreamService.seasonNumberForLabel('موسم', 2), 3);
+    test('unknown label never invents a season from list position', () {
+      expect(MirrorStreamService.seasonNumberForLabel('موسم', 2), 0);
     });
   });
 }
