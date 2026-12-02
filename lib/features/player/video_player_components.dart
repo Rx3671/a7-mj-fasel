@@ -1532,9 +1532,10 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       qualities['تلقائي'] = autoUrl;
     }
 
-    // 3. Add the rest
+    // 3. Add the rest (internal fallback entries are not user-facing qualities).
     for (var entry in websiteQualities.entries) {
       final k = entry.key;
+      if (k.startsWith('_')) continue;
       if (k.toLowerCase() != 'auto' && k != 'تلقائي') {
         qualities[k] = entry.value;
       }

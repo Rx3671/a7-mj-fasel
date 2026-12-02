@@ -821,8 +821,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       final url = data?.qualities?[_currentQualityLabel] ?? data?.streamUrl;
       if (data != null) _watchData = data;
       if (url == null || url.isEmpty) {
-        _failPlayback(
-          failure ?? 'تعذّر تجديد رابط التشغيل',
+        // No fresh link: the map still carries the official master as an
+        // internal fallback, so try the next untried URL before failing.
+        await _openNextQuality(
+          failure,
           loadId: loadId,
           initId: initId,
           recoveryGeneration: recoveryGeneration,
@@ -832,8 +834,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       await _initializePlayer(url, loadId);
     } catch (error) {
       VideoLogger.error('Stream renewal failed (${error.runtimeType})');
-      _failPlayback(
-        failure ?? 'تعذّر تجديد رابط التشغيل',
+      await _openNextQuality(
+        failure,
         loadId: loadId,
         initId: initId,
         recoveryGeneration: recoveryGeneration,
@@ -1453,7 +1455,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   ({int? season, int? episode})
   _resumeMarkers() => MirrorStreamService.parseEpisodeMarkers(
-    '${widget.subtitle ?? _watchData?.subtitle ?? ''} '
+    // Weekly/recent cards often carry the season/episode only in their title
+    // (no `data-episode`), so the title is part of the marker text.
+    '${widget.title ?? ''} ${widget.subtitle ?? _watchData?.subtitle ?? ''} '
     '${Uri.tryParse(widget.watchUrl)?.pathSegments.join(' ').replaceAll(RegExp(r'[-–_]'), ' ') ?? ''}',
   );
 

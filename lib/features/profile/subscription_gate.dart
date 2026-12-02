@@ -80,6 +80,22 @@ class _SubscriptionGateState extends State<SubscriptionGate>
   String? _error;
   String? _notice;
 
+  /// Last admitted remaining time is tracked by [_deadline]; resuming always
+  /// asks the server once (coalesced by [_checking]), as requested.
+
+  /// One delayed retry after a transient network/429 failure that arrived while
+  /// the subscription was still locally valid. No periodic polling.
+  Timer? _retryTimer;
+  static const Duration _transientRetryDelay = Duration(seconds: 20);
+
+  /// A failed code attempt waits briefly before another server request, so
+  /// rapid taps cannot spend the server's per-email rate limit.
+  DateTime? _nextCodeAttemptAt;
+
+  /// Same format the subscription server mints (`MJ-XXXXX-XXXXX`); rejecting a
+  /// malformed code locally avoids pointless network calls.
+  static final RegExp _codePattern = RegExp(r'^MJ-[A-Z0-9]{5}-[A-Z0-9]{5}$');
+
   @override
   void initState() {
     super.initState();
@@ -208,6 +224,17 @@ class _SubscriptionGateState extends State<SubscriptionGate>
       unawaited(_verify());
       return;
     }
+    // A transient failure on resume must not throw an admitted viewer out: the
+    // server already enforced the subscription when it was granted, and the
+    // local deadline still bounds it. Retry once, quietly, while it is valid.
+    final locallyValid = _active && (_deadline?.isActive ?? false);
+    if (check.status == SubscriptionStatus.unavailable && locallyValid) {
+      _update(
+        () => _notice = 'تعذّر تحديث الاشتراك مؤقتًا؛ ستتم المحاولة تلقائيًا.',
+      );
+      _scheduleTransientRetry();
+      return;
+    }
     final remaining = check.validFor - elapsed.elapsed;
     if (check.status == SubscriptionStatus.required ||
         check.status == SubscriptionStatus.invalidCode ||
@@ -250,15 +277,19 @@ class _SubscriptionGateState extends State<SubscriptionGate>
       });
       _deadline?.cancel();
       _deadline = Timer(remaining, () => _lock(SubscriptionStatus.expired));
+      _retryTimer?.cancel();
+      _nextCodeAttemptAt = null;
       _removeBlocker();
       SubscriptionGate.playbackBlocked.value = false;
       return;
     }
     if (check.status == SubscriptionStatus.invalidCode) {
+      _nextCodeAttemptAt = DateTime.now().add(const Duration(seconds: 3));
       _update(() => _error = 'كود الاشتراك غير صالح أو سبق استخدامه.');
       return;
     }
     if (code != null && check.status == SubscriptionStatus.unavailable) {
+      _nextCodeAttemptAt = DateTime.now().add(const Duration(seconds: 3));
       _update(
         () => _error = 'تعذّر التحقق من الكود. تحقق من الاتصال وحاول مرة أخرى.',
       );
@@ -269,6 +300,17 @@ class _SubscriptionGateState extends State<SubscriptionGate>
           ? SubscriptionStatus.expired
           : check.status,
     );
+  }
+
+  /// One delayed retry, only while the admitted subscription is still locally
+  /// valid. This is not a heartbeat: it disappears after success or expiry.
+  void _scheduleTransientRetry() {
+    _retryTimer?.cancel();
+    _retryTimer = Timer(_transientRetryDelay, () {
+      if (!mounted || !_active) return;
+      if (!(_deadline?.isActive ?? false)) return;
+      unawaited(_verify());
+    });
   }
 
   @override
@@ -287,6 +329,7 @@ class _SubscriptionGateState extends State<SubscriptionGate>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _deadline?.cancel();
+    _retryTimer?.cancel();
     _removeBlocker();
     unawaited(_authChanges?.cancel());
     _code.dispose();
@@ -450,11 +493,23 @@ class _SubscriptionGateState extends State<SubscriptionGate>
   }
 
   void _redeem() {
-    final code = _code.text.trim();
+    final code = _code.text.trim().toUpperCase();
     if (code.isEmpty) {
       _update(() => _error = 'أدخل كود الاشتراك.');
       return;
     }
+    // Reject malformed codes locally: the server only accepts MJ-XXXXX-XXXXX,
+    // and a client-side check saves a request (and part of its rate limit).
+    if (!_codePattern.hasMatch(code)) {
+      _update(() => _error = 'صيغة الكود غير صحيحة. المثال: MJ-ABCDE-12345.');
+      return;
+    }
+    final next = _nextCodeAttemptAt;
+    if (next != null && DateTime.now().isBefore(next)) {
+      _update(() => _error = 'انتظر لحظات قبل إعادة المحاولة.');
+      return;
+    }
+    _update(() => _error = null);
     unawaited(_verify(code: code));
   }
 }

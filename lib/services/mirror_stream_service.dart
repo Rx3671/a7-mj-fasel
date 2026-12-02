@@ -153,9 +153,9 @@ class MirrorStreamService {
   final BoundedCache<String, List<MirrorResult>> _searchCache = BoundedCache(
     maxSize: 60,
   );
-  final BoundedCache<String, List<String>> _playerTokenCache = BoundedCache(
-    maxSize: 120,
-  );
+  // Player tokens are single-use: a cached pair is refused on the second open
+  // (`Token Expired!`). They are therefore minted per resolution and never
+  // cached; the disk index still saves the expensive search/season hops.
   final MirrorMintRegistry _mintRegistry = MirrorMintRegistry();
 
   /// How long to stop calling the mirror after a bot-check challenge.
@@ -205,7 +205,6 @@ class MirrorStreamService {
       _retiredHosts.remove(_retiredHosts.keys.first);
     }
     _searchCache.clear();
-    _playerTokenCache.clear();
   }
 
   bool get _isCoolingDown {
@@ -395,10 +394,7 @@ class MirrorStreamService {
         _base = document.url.origin;
         _discoveryDone = true;
       }
-      useBrowserSession(
-        cookie: document.cookie,
-        userAgent: document.userAgent,
-      );
+      useBrowserSession(cookie: document.cookie, userAgent: document.userAgent);
       await _persistClearance(document.cookie);
       AppLogger.warning(
         'Mirror',
@@ -440,7 +436,6 @@ class MirrorStreamService {
     _overridesLoaded = true;
     _challengeUntil = null;
     _searchCache.clear();
-    _playerTokenCache.clear();
     // Compare against the value from *before* this assignment; the earlier
     // check compared it with itself and never persisted.
     if (normalizedAgent != null &&
@@ -519,6 +514,44 @@ class MirrorStreamService {
   static String premiumUrl(String url) =>
       url.replaceFirst('//master.c.scdns.io/', '//master-premium.c.scdns.io/');
 
+  /// Internal quality entry that carries the official `master` URL as the
+  /// fallback when the premium edge refuses the signed link. Keys starting with
+  /// `_` are never shown in the player's quality menu.
+  static const String officialMasterKey = '_official_master';
+
+  /// Swaps only the `auto`/master host to the premium edge, inside extraction.
+  ///
+  /// The premium host answers the same signed path (`200`, verified), and the
+  /// official master is kept next to it so the player can fall back without any
+  /// rewriting at playback time.
+  static Map<String, String> withPremiumMaster(Map<String, String> qualities) {
+    MapEntry<String, String>? autoEntry;
+    for (final entry in qualities.entries) {
+      final key = entry.key.toLowerCase();
+      if (key == 'auto' || entry.key == 'تلقائي') {
+        autoEntry = entry;
+        break;
+      }
+    }
+    if (autoEntry == null) return qualities;
+    final original = autoEntry.value;
+    if (original.isEmpty || !original.contains('.m3u8')) return qualities;
+    final premium = premiumUrl(original);
+    if (premium == original) return qualities;
+
+    final result = <String, String>{};
+    for (final entry in qualities.entries) {
+      if (entry.key == officialMasterKey) continue;
+      if (entry.key == autoEntry.key) {
+        result[entry.key] = premium;
+        result[officialMasterKey] = original;
+      } else {
+        result[entry.key] = entry.value;
+      }
+    }
+    return result;
+  }
+
   /// Fresh signature for the same item, without repeating the search chain.
   ///
   /// A refused stream (`403`, `CoreMediaErrorDomain -12660`) is a link from an
@@ -557,8 +590,7 @@ class MirrorStreamService {
     );
     final renewed = await _mintRegistry.renew(
       contextKey: contextKey,
-      loadPlayerTokens: (contentPage) =>
-          _playerTokens(contentPage, fresh: true),
+      loadPlayerTokens: (contentPage) => _playerTokens(contentPage),
       loadHttpQualities: _mintLegacyToken,
       loadWebViewQualities: _mintInWebView,
       maxPlayerServers: _maxPlayerServers,
@@ -568,7 +600,7 @@ class MirrorStreamService {
       return null;
     }
 
-    final qualities = renewed.qualities;
+    final qualities = withPremiumMaster(renewed.qualities);
     _lastMintPage = renewed.playerPage;
     AppLogger.info(
       'Mirror',
@@ -583,12 +615,12 @@ class MirrorStreamService {
     String token,
     String pageUrl,
   ) async {
-    var html = await _get(playerUrl: token, referer: pageUrl);
+    final html = await _get(playerUrl: token, referer: pageUrl);
     if (html == null) return const {};
-    if (looksLikeWaitPage(html)) {
-      await Future<void>.delayed(const Duration(milliseconds: 700));
-      html = await _get(playerUrl: token, referer: pageUrl);
-      if (html == null || looksLikeWaitPage(html)) return const {};
+    // A stale token cannot be retried into validity: the registry moves to the
+    // next player document (and its fresh tokens) instead of delaying here.
+    if (looksLikeExpiredTokenPage(html) || looksLikeWaitPage(html)) {
+      return const {};
     }
     return _parseQualitiesOffThread(html);
   }
@@ -937,7 +969,7 @@ class MirrorStreamService {
       return null;
     }
 
-    final tokens = await _playerTokens(targetPageUrl);
+    var tokens = await _playerTokens(targetPageUrl);
     if (tokens.isEmpty) {
       _fail('http:no-token');
       AppLogger.warning(
@@ -947,47 +979,53 @@ class MirrorStreamService {
       return null;
     }
 
-    var html = await _get(playerUrl: tokens.first, referer: targetPageUrl);
+    // Try every watch server on this document first: one token can be stale
+    // while the next one still answers the real player.
+    var playback = await _mintFromPlayerTokens(tokens, targetPageUrl);
+    if (playback != null) return playback;
 
-    // The host occasionally answers with its own wait page instead of the
-    // player. Folding 97 KB of a wait page finds nothing, and the old code then
-    // paid for the next server (~1.2 s) or the WebView (4–12 s). One short
-    // retry on the same token is much cheaper than either.
-    if (html != null && looksLikeWaitPage(html)) {
-      AppLogger.info('Mirror', 'Wait page on player page, retrying once');
-      await Future<void>.delayed(const Duration(milliseconds: 700));
-      html = await _get(playerUrl: tokens.first, referer: targetPageUrl);
-      if (html != null && looksLikeWaitPage(html)) {
-        AppLogger.warning(
-          'Mirror',
-          'Wait page persisted on player page (${html.length} chars)',
-        );
-        html = null;
-      }
+    // All tokens refused. They are re-issued by rendering the episode/movie
+    // document itself, and a cache-busted request is what made the mirror mint
+    // a different, valid pair (measured). One bounded refresh only.
+    AppLogger.info(
+      'Mirror',
+      'Player tokens expired/refused; re-minting from the content page',
+    );
+    tokens = await _playerTokens(targetPageUrl);
+    if (tokens.isEmpty) {
+      _fail('http:no-fresh-token');
+      return null;
     }
+    playback = await _mintFromPlayerTokens(tokens, targetPageUrl);
+    if (playback != null) return playback;
+    _fail('http:tokens-refused');
+    return null;
+  }
 
-    if (html != null) {
+  /// Player page(s) for [tokens] → qualities, skipping empty/wait/expired pages.
+  Future<_MirrorPlayback?> _mintFromPlayerTokens(
+    List<String> tokens,
+    String contentPage,
+  ) async {
+    for (final token in tokens.take(_maxPlayerServers)) {
+      final html = await _get(playerUrl: token, referer: contentPage);
+      if (html == null) continue;
+      if (looksLikeExpiredTokenPage(html)) {
+        // Every token belongs to the same rendered document: once one is
+        // expired, the rest are too. Return so the caller re-mints the page.
+        AppLogger.info('Mirror', 'Expired player token; refreshing the page');
+        return null;
+      }
+      if (looksLikeWaitPage(html)) {
+        AppLogger.info(
+          'Mirror',
+          'Wait page on player page, trying next server',
+        );
+        continue;
+      }
       final parsed = await _parseQualitiesOffThread(html);
       if (parsed.isNotEmpty) {
-        return (
-          qualities: parsed,
-          contentPage: targetPageUrl,
-          playerPage: tokens.first,
-        );
-      }
-    }
-
-    // Server #01 may be broken; try the remaining watch servers.
-    for (final token in tokens.skip(1).take(_maxPlayerServers - 1)) {
-      final html2 = await _get(playerUrl: token, referer: targetPageUrl);
-      if (html2 == null) continue;
-      final parsed = await _parseQualitiesOffThread(html2);
-      if (parsed.isNotEmpty) {
-        return (
-          qualities: parsed,
-          contentPage: targetPageUrl,
-          playerPage: token,
-        );
+        return (qualities: parsed, contentPage: contentPage, playerPage: token);
       }
     }
     return null;
@@ -1075,27 +1113,27 @@ class MirrorStreamService {
                 timeout: const Duration(seconds: 10),
                 requireContentHost: true,
               )
-              .timeout(
-                const Duration(seconds: 12),
-                onTimeout: () => null,
-              );
+              .timeout(const Duration(seconds: 12), onTimeout: () => null);
           if (document == null) continue;
           // The browser follows the gateway to the real content host. Adopting
           // that origin is what keeps every later hop (season/episode/player)
           // on the host that actually serves the cards and player tokens.
           final landed = document.url;
-          if (landed.host.isNotEmpty && landed.host != Uri.tryParse(_base)?.host) {
+          if (landed.host.isNotEmpty &&
+              landed.host != Uri.tryParse(_base)?.host) {
             AppLogger.info(
               'Mirror',
               'Rendered search landed on ${landed.origin}; adopting it',
             );
             _base = landed.origin;
             _searchCache.clear();
-            _playerTokenCache.clear();
             _discoveryDone = true;
           }
           renderedSearch = true;
-          final results = parseSearchResults(document.html, Uri.parse('$_base/'));
+          final results = parseSearchResults(
+            document.html,
+            Uri.parse('$_base/'),
+          );
           if (results.isNotEmpty) _searchCache.put(term, results);
           pageUrl = bestSearchMatch(results, query, isSeries: isSeries)?.url;
           if (pageUrl != null) break;
@@ -1155,14 +1193,11 @@ class MirrorStreamService {
       }
 
       // 3. Episode/movie page → player tokens → rendered quality buttons.
-      final pageHtml = await bridge.grabHtml(targetPageUrl, referer: '$_base/');
-      if (pageHtml == null) {
+      final tokens = await _renderedPlayerTokens(bridge, targetPageUrl);
+      if (tokens.isEmpty) {
         _fail('webview:page-null');
         return null;
       }
-      final tokens = _extractPlayerTokens(pageHtml);
-      if (tokens.isEmpty) return null;
-      _playerTokenCache.put(targetPageUrl, tokens);
 
       for (final token in tokens.take(_maxPlayerServers)) {
         final qualities = await bridge.grabQualityButtons(token);
@@ -1181,6 +1216,24 @@ class MirrorStreamService {
           playerPage: token,
         );
       }
+
+      // Every token from this render was refused. A cache-busted render mints a
+      // fresh pair (tokens are single-use), so retry once instead of failing.
+      final fresh = await _renderedPlayerTokens(
+        bridge,
+        targetPageUrl,
+        cacheBuster: true,
+      );
+      for (final token in fresh.take(_maxPlayerServers)) {
+        final qualities = await bridge.grabQualityButtons(token);
+        if (qualities == null || qualities.isEmpty) continue;
+        return (
+          qualities: qualities,
+          contentPage: targetPageUrl,
+          playerPage: token,
+        );
+      }
+      _fail('webview:tokens-refused');
       return null;
     } catch (error, stack) {
       AppLogger.error(
@@ -1191,6 +1244,24 @@ class MirrorStreamService {
       );
       return null;
     }
+  }
+
+  /// Renders the content page in the WebView and returns its player tokens.
+  Future<List<String>> _renderedPlayerTokens(
+    HiddenWebViewBridge bridge,
+    String pageUrl, {
+    bool cacheBuster = false,
+  }) async {
+    var requestUrl = pageUrl;
+    if (cacheBuster) {
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      requestUrl = pageUrl.contains('?')
+          ? '$pageUrl&_hwv=$stamp'
+          : '$pageUrl?_hwv=$stamp';
+    }
+    final pageHtml = await bridge.grabHtml(requestUrl, referer: '$_base/');
+    if (pageHtml == null) return const [];
+    return _extractPlayerTokens(pageHtml);
   }
 
   /// The admin page's link, if one is published. Never throws.
@@ -1272,7 +1343,6 @@ class MirrorStreamService {
     if (next == null) return false;
     if (next != _base) {
       _searchCache.clear();
-      _playerTokenCache.clear();
       _base = next;
     }
     _discoveryDone = true;
@@ -1399,6 +1469,31 @@ class MirrorStreamService {
     return false;
   }
 
+  /// True when the player document is only the token-refusal note.
+  ///
+  /// The mirror answers a stale `player_token` with a 14-byte body
+  /// (`Token Expired!`) and `200`. That is not a login/JSON body, and retrying
+  /// the same token can never succeed — the episode page has to mint new ones.
+  static bool looksLikeExpiredTokenPage(String html) {
+    final trimmed = html.trim();
+    if (trimmed.isEmpty) return false;
+    if (trimmed.length < 120) {
+      final lower = trimmed.toLowerCase();
+      if (lower.contains('token expired') ||
+          lower.contains('expired token') ||
+          lower.contains('انتهت صلاحية')) {
+        return true;
+      }
+    }
+    final title =
+        RegExp(
+          r'<title[^>]*>([\s\S]{0,200}?)</title>',
+          caseSensitive: false,
+        ).firstMatch(trimmed)?.group(1)?.trim().toLowerCase() ??
+        '';
+    return title.contains('token expired');
+  }
+
   static final RegExp _waitPageTitle = RegExp(
     r'لحظة|جاري التحقق|جارٍ التحقق|يتم التحقق|انتظر|تحقق من أنك|'
     r'just a moment|checking your browser|verify you are human|attention required',
@@ -1472,22 +1567,26 @@ class MirrorStreamService {
 
   /// Episode/movie page → ordered `/video_player?player_token=…` URLs.
   ///
-  /// [fresh] drops the cached tokens: a re-mint must not reopen the
-  /// `video_player` document that already produced the refused link.
+  /// Tokens are single-use, so nothing is cached here. [cacheBuster] adds a
+  /// unique query to the content document: the mirror then mints a fresh pair
+  /// instead of answering with the same (already consumed) one. It defaults to
+  /// true for playback resolution because measured rounds showed the busted
+  /// document always minted a usable first token.
   Future<List<String>> _playerTokens(
     String pageUrl, {
-    bool fresh = false,
+    bool cacheBuster = true,
   }) async {
-    if (!fresh) {
-      final cached = _playerTokenCache.get(pageUrl);
-      if (cached != null) return cached;
+    var requestUrl = pageUrl;
+    if (cacheBuster) {
+      final stamp = DateTime.now().microsecondsSinceEpoch;
+      requestUrl = pageUrl.contains('?')
+          ? '$pageUrl&_hwv=$stamp'
+          : '$pageUrl?_hwv=$stamp';
     }
-
-    final html = await _fetchHtml(pageUrl, referer: '$_base/');
+    final html = await _fetchHtml(requestUrl, referer: '$_base/');
     if (html == null) return const [];
 
     final tokens = _extractPlayerTokens(html);
-    if (tokens.isNotEmpty) _playerTokenCache.put(pageUrl, tokens);
     AppLogger.debug(
       'Mirror',
       'Page ${Uri.parse(pageUrl).path} → ${tokens.length} watch servers',
@@ -1994,14 +2093,22 @@ class MirrorStreamService {
     String contextKey,
     _MirrorPlayback playback,
   ) {
+    // The premium rewrite happens here, inside extraction, so the player only
+    // consumes URLs and never rewrites them. The official master stays in the
+    // map as the internal fallback entry.
+    final qualities = withPremiumMaster(playback.qualities);
     _lastMintPage = playback.playerPage;
     _rememberMint(
       contextKey: contextKey,
       contentPage: playback.contentPage,
       playerPage: playback.playerPage,
-      qualities: playback.qualities,
+      qualities: qualities,
     );
-    return playback;
+    return (
+      qualities: qualities,
+      contentPage: playback.contentPage,
+      playerPage: playback.playerPage,
+    );
   }
 
   void _rememberMint({

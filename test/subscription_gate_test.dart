@@ -30,6 +30,8 @@ class _Account implements SubscriptionGateAccount {
 class _Access extends SubscriptionAccess {
   int checks = 0;
   int sessionStarts = 0;
+  int redeems = 0;
+  String? lastCode;
   bool closed = false;
   Future<SubscriptionCheck> Function()? response;
   static const active = SubscriptionCheck(
@@ -41,6 +43,13 @@ class _Access extends SubscriptionAccess {
   @override
   Future<SubscriptionCheck> status(User user) async {
     checks++;
+    return response == null ? active : await response!();
+  }
+
+  @override
+  Future<SubscriptionCheck> redeem(User user, String code) async {
+    redeems++;
+    lastCode = code;
     return response == null ? active : await response!();
   }
 
@@ -146,8 +155,16 @@ void main() {
   }
 
   Future<void> resume(WidgetTester tester) async {
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    // Lifecycle transitions must follow the real cycle: a direct
+    // resumed→paused call is rejected by AppLifecycleListener.
+    final binding = tester.binding;
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump();
   }
 
@@ -188,7 +205,7 @@ void main() {
   );
 
   testWidgets(
-    'failure and recovery preserve current route and mounted loaded data',
+    'transient failure and recovery preserve the open route and loaded data',
     (tester) async {
       await mount(tester);
       await tester.tap(find.text('increment'));
@@ -201,12 +218,14 @@ void main() {
           const SubscriptionCheck(SubscriptionStatus.unavailable);
       await resume(tester);
       await tester.pumpAndSettle();
-      expect(find.text('إعادة التحقق'), findsOneWidget);
+      // A network/429 blip must not cover the viewer's route with a lock.
+      expect(find.text('إعادة التحقق'), findsNothing);
       expect(find.byType(_DetailPage, skipOffstage: false), findsOneWidget);
+      expect(find.text('detail 1'), findsOneWidget);
       expect(inits, 1);
       expect(disposals, 0);
       access.response = () async => _Access.active;
-      await tester.tap(find.text('إعادة التحقق'));
+      await resume(tester);
       await tester.pumpAndSettle();
       expect(find.text('detail 1'), findsOneWidget);
       expect(navigator.currentState!.canPop(), isTrue);
@@ -220,7 +239,61 @@ void main() {
   );
 
   testWidgets(
-    'a timed-out resume check can recover without rebuilding content',
+    'a transient resume failure keeps the admitted viewer and data intact',
+    (tester) async {
+      await mount(tester);
+      await tester.tap(find.text('increment'));
+      await tester.pump();
+      expect(find.text('loaded 1'), findsOneWidget);
+      access.response = () async =>
+          const SubscriptionCheck(SubscriptionStatus.unavailable);
+      await resume(tester);
+      await tester.pumpAndSettle();
+      // No lock for a network/429 failure while the subscription is still valid:
+      // the page stays usable and the retry happens in the background.
+      expect(SubscriptionGate.playbackBlocked.value, isFalse);
+      expect(find.text('loaded 1'), findsOneWidget);
+      expect(find.text('إعادة التحقق'), findsNothing);
+      expect(inits, 1);
+      expect(disposals, 0);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets('a malformed code is rejected without a server request', (
+    tester,
+  ) async {
+    await mount(tester);
+    access.response = () async =>
+        const SubscriptionCheck(SubscriptionStatus.required);
+    await resume(tester);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'abc123');
+    await tester.tap(find.text('تفعيل الاشتراك').last);
+    await tester.pump();
+    expect(access.redeems, 0);
+    expect(find.textContaining('صيغة الكود غير صحيحة'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a valid code is upper-cased and redeemed once', (tester) async {
+    await mount(tester);
+    access.response = () async =>
+        const SubscriptionCheck(SubscriptionStatus.required);
+    await resume(tester);
+    await tester.pumpAndSettle();
+    access.response = () async => _Access.active;
+    await tester.enterText(find.byType(TextField), ' mj-abcde-12345 ');
+    await tester.tap(find.text('تفعيل الاشتراك').last);
+    await tester.pumpAndSettle();
+    expect(access.redeems, 1);
+    expect(access.lastCode, 'MJ-ABCDE-12345');
+    expect(find.text('loaded 0'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+    'a timed-out resume check keeps the admitted viewer without a rebuild',
     (tester) async {
       await mount(tester);
       final pending = Completer<SubscriptionCheck>();
@@ -228,13 +301,16 @@ void main() {
       await resume(tester);
       await tester.pump(const Duration(seconds: 11));
       await tester.pumpAndSettle();
-      expect(find.text('إعادة التحقق'), findsOneWidget);
+      // Timeout is a transient failure: no lock, no rebuild, content usable.
+      expect(find.text('إعادة التحقق'), findsNothing);
+      expect(find.text('loaded 0'), findsOneWidget);
       expect(inits, 1);
       expect(disposals, 0);
       access.response = () async => _Access.active;
-      await tester.tap(find.text('إعادة التحقق'));
+      await resume(tester);
       await tester.pumpAndSettle();
       expect(find.text('loaded 0'), findsOneWidget);
+      // A late answer to the timed-out request must be ignored.
       pending.complete(const SubscriptionCheck(SubscriptionStatus.expired));
       await tester.pump();
       expect(find.text('loaded 0'), findsOneWidget);
@@ -249,14 +325,14 @@ void main() {
     await mount(tester);
     expect(SubscriptionGate.playbackBlocked.value, isFalse);
     access.response = () async =>
-        const SubscriptionCheck(SubscriptionStatus.unavailable);
+        const SubscriptionCheck(SubscriptionStatus.required);
     await resume(tester);
     await tester.pumpAndSettle();
     // Playback owners pause on this signal; the page itself is never disposed.
     expect(SubscriptionGate.playbackBlocked.value, isTrue);
     expect(disposals, 0);
     access.response = () async => _Access.active;
-    await tester.tap(find.text('إعادة التحقق'));
+    await resume(tester);
     await tester.pumpAndSettle();
     expect(SubscriptionGate.playbackBlocked.value, isFalse);
     expect(find.text('loaded 0'), findsOneWidget);
