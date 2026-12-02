@@ -88,13 +88,12 @@ class _SplashPageState extends State<SplashPage>
     ]);
     if (!mounted) return;
 
-    // Keep the admin page's device list current on every launch. It used to run
-    // only at sign-in, so an account created inside the app never appeared and an
-    // already signed-in device never re-registered.
+    // Keep the admin page's device list current on every launch.
     unawaited(
-      CloudAccount.instance
-          .publishDevice(email: account.email, name: account.name)
-          .then((_) => CloudAccount.instance.refreshRemoteUnlock()),
+      CloudAccount.instance.publishDevice(
+        email: account.email,
+        name: account.name,
+      ),
     );
 
     final service = FaselService();

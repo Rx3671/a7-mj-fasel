@@ -121,7 +121,6 @@ class CloudAccount {
       // path published it before, so a freshly created account never showed up on
       // the admin page.
       await publishDevice(email: email, name: name);
-      await refreshRemoteUnlock();
       debugPrint('[Cloud] registered $email');
     } catch (e) {
       debugPrint('[Cloud] register mirror failed: $e');
@@ -166,10 +165,7 @@ class CloudAccount {
         'passwordHash': FieldValue.delete(),
         'updatedAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
-      // Keep the admin page's device list current, and pick up any unlock the
-      // operator granted while this install was offline.
       await publishDevice(email: email, name: '');
-      await refreshRemoteUnlock();
     } catch (e) {
       debugPrint('[Cloud] sign-in profile merge failed: $e');
     }
@@ -317,7 +313,6 @@ class CloudAccount {
   // ── DEVICE REGISTRY (admin page) ──────────────────────────────────────────
 
   static const String _kDeviceId = 'device_id';
-  static const String _kUnlockAllowed = 'device_unlock_allowed';
 
   /// Stable id for this install, created once and kept in preferences.
   Future<String> deviceId() async {
@@ -331,7 +326,7 @@ class CloudAccount {
     return created;
   }
 
-  /// Publishes this device so the admin page can list it and unlock it.
+  /// Publishes this device so the admin page can list and manage its data.
   Future<void> publishDevice({
     required String email,
     required String name,
@@ -378,40 +373,6 @@ class CloudAccount {
     }
   }
 
-  /// Reads the admin's unlock decision for this device and stores it locally.
-  ///
-  /// Called after sign-in, while a session still exists to read the document.
-  /// The decision is cached because the lock is enforced while signed out.
-  Future<void> refreshRemoteUnlock() async {
-    if (!await init()) return;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return;
-    try {
-      final id = await deviceId();
-      final snap = await FirebaseFirestore.instance
-          .collection('devices')
-          .doc(id)
-          .get();
-      final data = snap.data();
-      if (data == null) return;
-      if (data['allowNewAccount'] == true) {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool(_kUnlockAllowed, true);
-        debugPrint('[Cloud] admin unlocked this device');
-      }
-    } catch (e) {
-      debugPrint('[Cloud] unlock check failed: $e');
-    }
-  }
-
-  /// Consumes a cached unlock decision. True means a new account may be created.
-  Future<bool> consumeUnlock() async {
-    final prefs = await SharedPreferences.getInstance();
-    final allowed = prefs.getBool(_kUnlockAllowed) ?? false;
-    if (allowed) await prefs.remove(_kUnlockAllowed);
-    return allowed;
-  }
-
   /// Emails a Firebase password-reset link for [email].
   ///
   /// Returns true when Firebase accepted the request. The local account keeps its
@@ -428,25 +389,6 @@ class CloudAccount {
       return false;
     } catch (e) {
       debugPrint('[Cloud] password reset failed: ');
-      return false;
-    }
-  }
-
-  /// True when Firebase has no account for [email].
-  ///
-  /// Used to release the one-account-per-device lock after the operator deleted
-  /// the account from the Firebase console: a lock that cannot be cleared would
-  /// leave the device permanently unusable.
-  Future<bool> isAccountMissing(String email) async {
-    if (!await init()) return false;
-    try {
-      final methods = await FirebaseAuth.instance.fetchSignInMethodsForEmail(
-        email.trim(),
-      );
-      return methods.isEmpty;
-    } catch (err) {
-      // Enumeration protection or network failure: never release on a guess.
-      debugPrint('[Cloud] account check failed: $err');
       return false;
     }
   }

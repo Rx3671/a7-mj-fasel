@@ -213,9 +213,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
 
   /// Password recovery.
   ///
-  /// Firebase owns the cloud copy, so a reset e-mail is the only real recovery.
-  /// For an account that was never mirrored, the dialog offers the documented
-  /// alternative: release the device lock and start fresh.
+  /// Firebase owns the cloud credential, so recovery uses its reset e-mail flow.
   Future<void> _forgotPassword() async {
     final controller = TextEditingController(
       text: _emailController.text.trim(),
@@ -268,7 +266,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       title: sent ? 'تم الإرسال' : 'تعذّر الإرسال',
       message: sent
           ? 'أرسلنا رابط استعادة كلمة المرور إلى .'
-          : 'لا يوجد حساب سحابي لهذا البريد. استخدم «حذف الحساب والبدء من جديد».',
+          : 'لا يوجد حساب بهذا البريد. تأكد من العنوان أو أنشئ حسابًا جديدًا.',
     );
   }
 

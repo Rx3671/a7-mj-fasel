@@ -87,6 +87,7 @@ class _SubscriptionGateState extends State<SubscriptionGate>
     setState(() {
       _checking = true;
       _error = null;
+      if (code != null) _needsSession = false;
     });
 
     final account = await LocalAccountStore.current();
@@ -94,11 +95,16 @@ class _SubscriptionGateState extends State<SubscriptionGate>
         account != null &&
         user.email?.trim().toLowerCase() == account.email.trim().toLowerCase();
     final hasSession = sameAccount && await _access.hasSession(user);
-    final check = !sameAccount || !hasSession
-        ? const SubscriptionCheck(SubscriptionStatus.unavailable)
-        : code == null
-        ? await _access.status(user)
-        : await _access.redeem(user, code);
+    final SubscriptionCheck check;
+    if (!sameAccount) {
+      check = const SubscriptionCheck(SubscriptionStatus.unavailable);
+    } else if (code != null) {
+      check = await _access.redeem(user, code);
+    } else if (!hasSession) {
+      check = await _access.startSession(user);
+    } else {
+      check = await _access.status(user);
+    }
     if (!mounted) return;
     setState(() => _checking = false);
     if (cloud.auth.currentUser?.uid != user.uid) {
@@ -107,7 +113,13 @@ class _SubscriptionGateState extends State<SubscriptionGate>
       return;
     }
     final remaining = check.validFor - elapsed.elapsed;
-    if (!hasSession) setState(() => _needsSession = true);
+    if (check.status == SubscriptionStatus.required ||
+        check.status == SubscriptionStatus.invalidCode ||
+        check.status == SubscriptionStatus.active) {
+      setState(() => _needsSession = false);
+    } else if (!hasSession) {
+      setState(() => _needsSession = true);
+    }
     if (check.status == SubscriptionStatus.otherDevice) {
       _lock(SubscriptionStatus.otherDevice);
       if (!_otherDeviceHandled) {
@@ -127,6 +139,14 @@ class _SubscriptionGateState extends State<SubscriptionGate>
     }
     if (check.status == SubscriptionStatus.active &&
         remaining > Duration.zero) {
+      if (code != null && check.otherDeviceSignedOut) {
+        TopNotification.show(
+          context,
+          title: 'تم نقل الجلسة',
+          message: 'تم تسجيل خروج الجهاز الآخر ودخولك على هذا الجهاز.',
+          type: NotificationType.success,
+        );
+      }
       _code.clear();
       setState(() {
         _active = true;
@@ -138,9 +158,9 @@ class _SubscriptionGateState extends State<SubscriptionGate>
         unawaited(_verify());
       });
       _heartbeat?.cancel();
-      if (remaining > const Duration(seconds: 45)) {
+      if (remaining > const Duration(seconds: 15)) {
         _heartbeat = Timer.periodic(
-          const Duration(seconds: 45),
+          const Duration(seconds: 15),
           (_) => unawaited(_verify()),
         );
       }
@@ -183,7 +203,10 @@ class _SubscriptionGateState extends State<SubscriptionGate>
   Widget build(BuildContext context) {
     if (_active) return widget.content(context);
     final expired = _status == SubscriptionStatus.expired;
-    final needsCode = expired || _status == SubscriptionStatus.required;
+    final needsCode =
+        expired ||
+        _status == SubscriptionStatus.required ||
+        _status == SubscriptionStatus.invalidCode;
     return PopScope(
       canPop: false,
       child: Directionality(
@@ -196,7 +219,13 @@ class _SubscriptionGateState extends State<SubscriptionGate>
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 440),
                   child: AlertDialog(
-                    title: Text(expired ? 'انتهى الاشتراك' : 'تفعيل الاشتراك'),
+                    title: Text(
+                      expired
+                          ? 'انتهى الاشتراك'
+                          : _status == SubscriptionStatus.invalidCode
+                          ? 'كود الاشتراك غير صالح'
+                          : 'تفعيل الاشتراك',
+                    ),
                     content: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -207,7 +236,9 @@ class _SubscriptionGateState extends State<SubscriptionGate>
                           SubscriptionStatus.expired =>
                             'أدخل كود التجديد لاستعادة الوصول إلى التطبيق.',
                           SubscriptionStatus.required =>
-                            'حسابك بانتظار التفعيل. أدخل كود الاشتراك لإكمال إنشاء الحساب.',
+                            'هذا الحساب بلا اشتراك. أدخل كود الاشتراك للمتابعة.',
+                          SubscriptionStatus.invalidCode =>
+                            'أدخل كود اشتراك صحيحًا للمتابعة.',
                           SubscriptionStatus.otherDevice =>
                             'تم تسجيل خروج هذا الجهاز لأن الحساب فُعّل على جهاز آخر.',
                           _ =>

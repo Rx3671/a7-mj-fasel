@@ -52,7 +52,7 @@ class LocalAccount {
 
 /// On-device store for the single local account.
 ///
-/// One account per device, one password, session lasts until sign-out.
+/// One local identity at a time; a successful sign-in can replace it.
 class LocalAccountStore {
   const LocalAccountStore._();
 
@@ -84,15 +84,9 @@ class LocalAccountStore {
     if (display.length < 2) return 'اسم البروفايل يجب ألا يقل عن حرفين';
     if (display.length > 20) return 'اسم البروفايل يجب ألا يزيد عن 20 حرفاً';
 
-    // One account per device. Keeping a second local account made it trivial to
-    // end up signed into a mix of two identities' data.
+    // A new account may replace the current local identity. The subscription
+    // session service enforces one active device per account across devices.
     final hasAccount = await current() != null;
-    if (hasAccount) {
-      // Do not erase the old account before the new cloud identity succeeds.
-      final unlocked = await CloudAccount.instance.consumeUnlock();
-      if (!unlocked) return 'لا يمكنك إنشاء حسابات متعددة بنفس الجهاز';
-      if (!SubscriptionAccess.configured) await releaseDeviceLock();
-    }
 
     final prefs = await SharedPreferences.getInstance();
     final account = LocalAccount(
@@ -112,7 +106,7 @@ class LocalAccountStore {
       );
       if (!created)
         return 'تعذّر إنشاء الحساب السحابي. تحقق من الاتصال أو جرّب تسجيل الدخول.';
-      if (hasAccount) await releaseDeviceLock(signOutCloud: false);
+      if (hasAccount) await _clearLocalIdentity();
     }
     await prefs.setString(_kAccount, jsonEncode(account.toJson()));
     if (SubscriptionAccess.configured) {
@@ -153,12 +147,6 @@ class LocalAccountStore {
     final prefs = await SharedPreferences.getInstance();
     final mail = email.trim().toLowerCase();
     final existing = await current();
-
-    // One account per device: a different Google account is refused rather than
-    // silently taking over an existing install (and mixing two identities' lists).
-    if (existing != null && existing.email.toLowerCase() != mail) {
-      return 'لا يمكنك إنشاء حسابات متعددة بنفس الجهاز';
-    }
 
     final account = LocalAccount(
       email: mail,
@@ -211,9 +199,6 @@ class LocalAccountStore {
     final normalizedEmail = email.trim().toLowerCase();
     if (SubscriptionAccess.configured) {
       final existing = await current();
-      if (existing != null && existing.email.toLowerCase() != normalizedEmail) {
-        return 'لا يمكنك إنشاء حسابات متعددة بنفس الجهاز';
-      }
       final authenticated = await CloudAccount.instance.signIn(
         normalizedEmail,
         password,
@@ -379,12 +364,8 @@ class LocalAccountStore {
     await prefs.setString(_kDataOwner, normalized);
   }
 
-  /// Releases the one-account lock from this device without a password.
-  ///
-  /// Only for the case the operator controls: the account was deleted in the
-  /// Firebase console, so the device would otherwise be locked out forever with
-  /// no password to type. The caller must confirm with the user first.
-  static Future<void> releaseDeviceLock({bool signOutCloud = true}) async {
+  /// Clears the previous local identity and account-owned lists.
+  static Future<void> _clearLocalIdentity() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kAccount);
     await prefs.remove(_kPassword);
@@ -393,8 +374,7 @@ class LocalAccountStore {
     await ResumeStore.clear();
     await ResumeStore.clearFinished();
     await WatchlistStore.clear();
-    if (signOutCloud) await CloudAccount.instance.signOut();
-    debugPrint('[LocalAccount] device lock released');
+    debugPrint('[LocalAccount] previous identity cleared');
   }
 
   /// Deletes the account and the session.
