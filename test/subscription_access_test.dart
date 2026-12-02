@@ -43,11 +43,15 @@ class _User implements User {
 class _Client extends http.BaseClient {
   final requests = <http.BaseRequest>[];
   bool revoked = false;
+  bool removed = false;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requests.add(request);
     final path = request.url.path;
+    if (removed && path.endsWith('/session') && request.method == 'POST') {
+      return _json(request, {'status': 'subscription_removed'}, 410);
+    }
     if (path.endsWith('/session') && request.method == 'POST') {
       return _json(request, {
         'sessionToken': 'a' * 43,
@@ -60,6 +64,9 @@ class _Client extends http.BaseClient {
       });
     }
     if (path.endsWith('/subscription') && request.method == 'GET') {
+      if (removed) {
+        return _json(request, {'status': 'subscription_removed'}, 410);
+      }
       if (revoked) return _json(request, {'status': 'other_device'}, 409);
       return _json(request, {
         'status': 'active',
@@ -195,6 +202,59 @@ void main() {
         SubscriptionStatus.otherDevice,
       );
       expect(await access.hasSession(user), isTrue);
+    },
+  );
+
+  test(
+    'clears cached code and asks for a new code after admin deletion',
+    () async {
+      final user = _User('removed-user');
+      final store = _MemorySessionStore()
+        ..values['mj_fasel_code_v1_${user.uid}'] = 'MJ-AAAAA-BBBBB';
+      final client = _Client()..removed = true;
+      final access = SubscriptionAccess(
+        client: client,
+        store: store,
+        endpoint: 'https://example.test/mj-fasel/subscription',
+        currentUid: () => user.uid,
+      );
+      addTearDown(access.close);
+
+      final check = await access.startSession(user);
+
+      expect(check.status, SubscriptionStatus.required);
+      expect(store.values.containsKey('mj_fasel_code_v1_${user.uid}'), isFalse);
+      expect(
+        store.values.containsKey('mj_fasel_session_v1_${user.uid}'),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'clears an existing session after the server reports deletion',
+    () async {
+      final user = _User('removed-session-user');
+      final store = _MemorySessionStore()
+        ..values['mj_fasel_code_v1_${user.uid}'] = 'MJ-AAAAA-BBBBB'
+        ..values['mj_fasel_session_v1_${user.uid}'] = 'a' * 43;
+      final client = _Client()..removed = true;
+      final access = SubscriptionAccess(
+        client: client,
+        store: store,
+        endpoint: 'https://example.test/mj-fasel/subscription',
+        currentUid: () => user.uid,
+      );
+      addTearDown(access.close);
+
+      final check = await access.status(user);
+
+      expect(check.status, SubscriptionStatus.required);
+      expect(store.values.containsKey('mj_fasel_code_v1_${user.uid}'), isFalse);
+      expect(
+        store.values.containsKey('mj_fasel_session_v1_${user.uid}'),
+        isFalse,
+      );
     },
   );
 }

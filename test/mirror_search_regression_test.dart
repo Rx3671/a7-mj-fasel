@@ -29,12 +29,156 @@ void main() {
     </div>
   ''', base);
 
-  test('finds an Asian series with a title prefix, hyphen and one typo', () {
+  test('extracts type from card data rather than catalog path names', () {
+    final cards = MirrorStreamService.parseSearchResults('''
+      <div class="postDiv">
+        <a href="/genre/comedy">Comedy</a>
+        <a href="/new-catalog/entry"><div class="h1">مسلسل New: Story-One</div></a>
+      </div>
+      <div class="postDiv">
+        <a href="/new-catalog/feature"><div class="h1">فيلم New Feature</div></a>
+      </div>
+      <div class="postDiv">
+        <a href="/unknown/animated"><span class="quality">12 حلقة</span>
+          <div class="h1">انمي Animated Story</div></a>
+      </div>
+      <div class="postDiv">
+        <a href="/anime/ambiguous"><div class="h1">انمي Unknown Format</div></a>
+      </div>
+    ''', base);
+    expect(cards.map((e) => e.isSeries), [true, false, true]);
+    expect(cards.first.url, 'https://mirror.example/new-catalog/entry');
+  });
+
+  test('reads season links and episode labels from DOM data', () {
+    final seasons = MirrorStreamService.parseSeasonLinks('''
+      <div class='seasonDiv active' onclick='window.location.href = "/catalog/الموسم-السادس"'>
+        <div class='title'><span>موسم ٦</span></div>
+      </div>
+      <div class='seasonDiv'><a href='/catalog/الموسم-الثاني'>
+        <div class='title'>الموسم الثاني</div></a>
+      </div>
+    ''', base);
+    expect(seasons.map((e) => e.number), [6, 2]);
+    final episodes = MirrorStreamService.parseEpisodeLinks('''
+      <div id='epAll'>
+        <a href='/custom/entry'><span>الحلقة ١٢</span></a>
+        <a href='/custom/other'>٣</a>
+      </div>
+      <a href='/episodes/unrelated'>الحلقة 1</a>
+    ''', base);
+    expect(episodes.map((e) => e.number), [12, 3]);
+    expect(episodes.first.url, 'https://mirror.example/custom/entry');
+  });
+
+  test('matches title names exactly without similarity scoring', () {
     const query = 'مسلسل Boss Doll Mart الحلقة 3';
     expect(MirrorStreamService.searchQueries(query), contains('Boss'));
     expect(
-      MirrorStreamService.bestSearchMatch(results, query, isSeries: true)?.url,
-      'https://mirror.example/asian-series/boss-dol-mart',
+      MirrorStreamService.bestSearchMatch(results, query, isSeries: true),
+      isNull,
+    );
+  });
+
+  test('matches exact titles containing colon and hyphen punctuation', () {
+    final punctuated = [
+      const MirrorResult(
+        url: 'https://mirror.example/series/boss-doll-mart',
+        title: 'مسلسل Boss: Doll-Mart',
+        isSeries: true,
+      ),
+      const MirrorResult(
+        url: 'https://mirror.example/series/boss-doll-mart-extra',
+        title: 'مسلسل Boss Doll Mart Extra',
+        isSeries: true,
+      ),
+    ];
+    expect(
+      MirrorStreamService.bestSearchMatch(
+        punctuated,
+        'مسلسل Boss Doll-Mart',
+        isSeries: true,
+      )?.url,
+      'https://mirror.example/series/boss-doll-mart',
+    );
+  });
+
+  test('preserves non-Latin letters and semantic punctuation', () {
+    final cards = [
+      const MirrorResult(
+        url: 'https://mirror.example/one',
+        title: '君の名は',
+        isSeries: false,
+      ),
+      const MirrorResult(
+        url: 'https://mirror.example/two',
+        title: 'A+B',
+        isSeries: false,
+      ),
+    ];
+    expect(
+      MirrorStreamService.bestSearchMatch(cards, '君の名は', isSeries: false)?.url,
+      'https://mirror.example/one',
+    );
+    expect(
+      MirrorStreamService.bestSearchMatch(cards, '天気の子', isSeries: false),
+      isNull,
+    );
+    expect(
+      MirrorStreamService.bestSearchMatch(cards, 'A B', isSeries: false),
+      isNull,
+    );
+  });
+
+  test('does not pick a remake by search order', () {
+    final cards = [
+      const MirrorResult(
+        url: 'https://mirror.example/unknown',
+        title: 'A Story',
+        isSeries: false,
+      ),
+      const MirrorResult(
+        url: 'https://mirror.example/old',
+        title: 'A Story 2001',
+        isSeries: false,
+      ),
+      const MirrorResult(
+        url: 'https://mirror.example/new',
+        title: 'A Story (2025)',
+        isSeries: false,
+      ),
+    ];
+    expect(
+      MirrorStreamService.bestSearchMatch(cards, 'A Story', isSeries: false),
+      isNull,
+    );
+    expect(
+      MirrorStreamService.bestSearchMatch(
+        cards,
+        'A Story 2025',
+        isSeries: false,
+      )?.url,
+      'https://mirror.example/new',
+    );
+  });
+
+  test('fails closed without an episode or season ordinal', () async {
+    expect(MirrorStreamService.seasonNumberForLabel('عنوان غير مرقم', 5), 0);
+    expect(
+      await MirrorStreamService().resolveQualities(
+        title: 'Unknown Story',
+        isSeries: true,
+        episodeNumber: 4,
+      ),
+      isNull,
+    );
+    expect(
+      await MirrorStreamService().resolveQualities(
+        title: 'Unknown Story',
+        isSeries: true,
+        seasonNumber: 3,
+      ),
+      isNull,
     );
   });
 
@@ -80,6 +224,15 @@ void main() {
       )?.url,
       'https://mirror.example/movies/1917',
     );
+  });
+
+  test('extracts numbered seasons from a saved season page', () {
+    final html = File(
+      'test/fixtures/mirror_seasons_melania.html',
+    ).readAsStringSync();
+    final seasons = MirrorStreamService.parseSeasonLinks(html, base);
+    expect(seasons, isNotEmpty);
+    expect(seasons.first.number, 1);
   });
 
   test('selects the correct type in a saved search page', () {

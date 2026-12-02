@@ -207,6 +207,11 @@ class SubscriptionAccess {
         );
         if (response == null) return unavailable;
         final body = response.body;
+        if (response.statusCode == 410 &&
+            body?['status'] == 'subscription_removed') {
+          await _clearSubscription(user);
+          return const SubscriptionCheck(SubscriptionStatus.required);
+        }
         if (response.statusCode == 422 && body?['status'] == 'invalid_code') {
           return const SubscriptionCheck(SubscriptionStatus.invalidCode);
         }
@@ -270,6 +275,11 @@ class SubscriptionAccess {
           email: email,
         );
         if (response == null) return unavailable;
+        if (response.statusCode == 410 &&
+            response.body?['status'] == 'subscription_removed') {
+          await _clearSubscription(user);
+          return const SubscriptionCheck(SubscriptionStatus.required);
+        }
         if (response.statusCode == 409 &&
             response.body?['status'] == 'other_device') {
           return const SubscriptionCheck(SubscriptionStatus.otherDevice);
@@ -281,6 +291,15 @@ class SubscriptionAccess {
       })().timeout(const Duration(seconds: 8));
     } on Exception {
       return unavailable;
+    }
+  }
+
+  Future<void> _clearSubscription(User user) async {
+    try {
+      await _store.delete(_sessionKey(user.uid));
+      await _store.delete(_codeKey(user.uid));
+    } on Exception {
+      // Continue to the required-code state even if secure storage is locked.
     }
   }
 

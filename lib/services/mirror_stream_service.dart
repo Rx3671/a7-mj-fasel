@@ -50,11 +50,7 @@ class MirrorSeasonLink {
   final String label;
   final int? number;
 
-  const MirrorSeasonLink({
-    required this.url,
-    required this.label,
-    this.number,
-  });
+  const MirrorSeasonLink({required this.url, required this.label, this.number});
 }
 
 typedef _MirrorPlayback = ({Map<String, String> qualities, String playerPage});
@@ -79,6 +75,7 @@ class MirrorStreamService {
   static final MirrorStreamService _instance = MirrorStreamService._internal();
   factory MirrorStreamService() => _instance;
   MirrorStreamService._internal();
+
   /// Why the last resolution returned nothing, as a short machine-readable hop
   /// trail ("http:challenge webview:no-token").
   ///
@@ -90,7 +87,6 @@ class MirrorStreamService {
   void _fail(String reason) {
     _lastFailure = _lastFailure.isEmpty ? reason : '$_lastFailure $reason';
   }
-
 
   static const String _primarySeed = String.fromEnvironment(
     'MIRROR_SEED',
@@ -120,7 +116,6 @@ class MirrorStreamService {
   static bool _isGatewayHost(String url) =>
       isFaselGateway(Uri.tryParse(url)?.host ?? '');
 
-
   /// Optional browser session for hosts behind a Cloudflare challenge.
   ///
   /// The challenge is bound to IP + User-Agent, so both values must come from
@@ -149,10 +144,12 @@ class MirrorStreamService {
 
   final NetworkClient _net = NetworkClient();
 
-  final BoundedCache<String, List<MirrorResult>> _searchCache =
-      BoundedCache(maxSize: 60);
-  final BoundedCache<String, List<String>> _playerTokenCache =
-      BoundedCache(maxSize: 120);
+  final BoundedCache<String, List<MirrorResult>> _searchCache = BoundedCache(
+    maxSize: 60,
+  );
+  final BoundedCache<String, List<String>> _playerTokenCache = BoundedCache(
+    maxSize: 120,
+  );
 
   /// How long to stop calling the mirror after a bot-check challenge.
   static const Duration _challengeCooldown = Duration(minutes: 10);
@@ -189,10 +186,9 @@ class MirrorStreamService {
     return false;
   }
 
-  List<String> get _retiredSeedHosts =>
-      _retiredHosts.keys
-          .map((host) => Uri.parse(_base).replace(host: host).toString())
-          .toList();
+  List<String> get _retiredSeedHosts => _retiredHosts.keys
+      .map((host) => Uri.parse(_base).replace(host: host).toString())
+      .toList();
 
   void _retire() {
     final host = Uri.tryParse(_base)?.host.toLowerCase();
@@ -232,7 +228,8 @@ class MirrorStreamService {
     // carrying a query while only its bare root redirects — so the gateway is
     // not the thing that is challenged, and cooling it down would skip the
     // search hop that works. The clear page is what matters.
-    if (_isGatewayHost(_base) && body.contains('<title>Just a moment...</title>')) {
+    if (_isGatewayHost(_base) &&
+        body.contains('<title>Just a moment...</title>')) {
       return;
     }
     final host = Uri.tryParse(_base)?.host;
@@ -242,7 +239,6 @@ class MirrorStreamService {
   }
 
   final Map<String, Future<_MirrorPlayback?>> _inFlight = {};
-
 
   // ── Public API ──────────────────────────────────────────────────────────────
 
@@ -289,14 +285,14 @@ class MirrorStreamService {
       AppLogger.info(
         'Mirror',
         'Key "${context.seriesTitle}" s=${context.seasonNumber} '
-        'e=${context.episodeNumber} from=${watchUrlHint ?? "-"}',
+            'e=${context.episodeNumber} from=${watchUrlHint ?? "-"}',
       );
       if (playback == null) {
         AppLogger.info(
           'Mirror',
           'No mirror stream for "${context.seriesTitle}" '
-          '(season=${context.seasonNumber} episode=${context.episodeNumber}) '
-          'in ${stopwatch.elapsedMilliseconds}ms — keeping faselplus stream',
+              '(season=${context.seasonNumber} episode=${context.episodeNumber}) '
+              'in ${stopwatch.elapsedMilliseconds}ms — keeping faselplus stream',
         );
         return data;
       }
@@ -312,7 +308,7 @@ class MirrorStreamService {
       AppLogger.info(
         'Mirror',
         'Resolved ${qualities.length} qualities for "${context.seriesTitle}" '
-        'in ${stopwatch.elapsedMilliseconds}ms → ${preferred?.split('/').last}',
+            'in ${stopwatch.elapsedMilliseconds}ms → ${preferred?.split('/').last}',
       );
 
       String? nextEpisodeUrl;
@@ -322,10 +318,14 @@ class MirrorStreamService {
         );
         if (page != null) {
           final episodes = await MirrorIndexCache.instance.episodes(
-            page, context.seasonNumber ?? 1,
+            page,
+            context.seasonNumber!,
           );
           if (episodes != null) {
-            nextEpisodeUrl = _pickEpisodeUrl(episodes, (context.episodeNumber ?? 1) + 1);
+            nextEpisodeUrl = _pickEpisodeUrl(
+              episodes,
+              (context.episodeNumber!) + 1,
+            );
           }
         }
       }
@@ -376,7 +376,7 @@ class MirrorStreamService {
       AppLogger.warning(
         'Mirror',
         'Clearance recovered through WebView in '
-        '${stopwatch.elapsedMilliseconds}ms, HTTP path re-enabled',
+            '${stopwatch.elapsedMilliseconds}ms, HTTP path re-enabled',
       );
       return true;
     } catch (error) {
@@ -432,7 +432,6 @@ class MirrorStreamService {
     }
   }
 
-
   /// True while the host is rate-limiting/challenging this client.
   bool get isCoolingDown => _isCoolingDown;
 
@@ -471,7 +470,8 @@ class MirrorStreamService {
     return _lastMintPage;
   }
 
-  Future<Map<String, String>?> resolveQualities({    required String title,
+  Future<Map<String, String>?> resolveQualities({
+    required String title,
     required bool isSeries,
     int? seasonNumber,
     int? episodeNumber,
@@ -490,10 +490,8 @@ class MirrorStreamService {
   /// Only the host is swapped — path, signature, IP and expiry stay byte for
   /// byte, so the premium edge answers the same link with the same playlist
   /// (`200`, measured) and nothing else has to be adapted.
-  static String premiumUrl(String url) => url.replaceFirst(
-    '//master.c.scdns.io/',
-    '//master-premium.c.scdns.io/',
-  );
+  static String premiumUrl(String url) =>
+      url.replaceFirst('//master.c.scdns.io/', '//master-premium.c.scdns.io/');
 
   /// Fresh signature for the same item, without repeating the search chain.
   ///
@@ -531,7 +529,10 @@ class MirrorStreamService {
         final qualities = await _mintLegacyToken(token, pageUrl);
         if (qualities.isNotEmpty) {
           _lastMintPage = token;
-          AppLogger.info('Mirror', 'Re-minted ${qualities.length} qualities on ${Uri.parse(pageUrl).path}');
+          AppLogger.info(
+            'Mirror',
+            'Re-minted ${qualities.length} qualities on ${Uri.parse(pageUrl).path}',
+          );
           return _premium(qualities);
         }
         final buttons = await _mintInWebView(token);
@@ -557,7 +558,10 @@ class MirrorStreamService {
   };
 
   /// The plain-HTTP half of a re-mint. Empty on any refusal.
-  Future<Map<String, String>> _mintLegacyToken(String token, String pageUrl) async {
+  Future<Map<String, String>> _mintLegacyToken(
+    String token,
+    String pageUrl,
+  ) async {
     var html = await _get(playerUrl: token, referer: pageUrl);
     if (html == null) return const {};
     if (looksLikeWaitPage(html)) {
@@ -571,10 +575,15 @@ class MirrorStreamService {
   Future<Map<String, String>?> _mintInWebView(String token) async {
     if (!HiddenWebViewBridge.isSupported) return null;
     try {
-      final buttons = await HiddenWebViewBridge.instance.grabQualityButtons(token);
+      final buttons = await HiddenWebViewBridge.instance.grabQualityButtons(
+        token,
+      );
       return buttons == null || buttons.isEmpty ? null : buttons;
     } catch (error) {
-      AppLogger.warning('Mirror', 'Re-mint through the renderer failed: $error');
+      AppLogger.warning(
+        'Mirror',
+        'Re-mint through the renderer failed: $error',
+      );
       return null;
     }
   }
@@ -587,26 +596,34 @@ class MirrorStreamService {
   }) {
     final query = _searchQuery(title);
     if (query.isEmpty) return Future.value(null);
+    if (isSeries &&
+        (seasonNumber == null ||
+            seasonNumber < 1 ||
+            episodeNumber == null ||
+            episodeNumber < 1)) {
+      _fail('context:missing-episode-markers');
+      return Future.value(null);
+    }
 
     final cacheKey = [
       isSeries ? 's' : 'm',
       _normalize(title),
-      isSeries ? (seasonNumber ?? 1) : 0,
-      isSeries ? (episodeNumber ?? 1) : 0,
+      isSeries ? (seasonNumber!) : 0,
+      isSeries ? (episodeNumber!) : 0,
     ].join('|');
 
     final pending = _inFlight[cacheKey];
     if (pending != null) return pending;
 
-
-    final future = _resolveUncached(
-        query: query,
-        isSeries: isSeries,
-        seasonNumber: seasonNumber,
-        episodeNumber: episodeNumber,
-    ).whenComplete(() {
-      _inFlight.remove(cacheKey);
-    });
+    final future =
+        _resolveUncached(
+          query: query,
+          isSeries: isSeries,
+          seasonNumber: seasonNumber,
+          episodeNumber: episodeNumber,
+        ).whenComplete(() {
+          _inFlight.remove(cacheKey);
+        });
 
     _inFlight[cacheKey] = future;
     return future;
@@ -630,13 +647,14 @@ class MirrorStreamService {
     return preferred == null ? null : premiumUrl(preferred);
   }
 
+  /// Returns zero for an unnumbered label; an index is not a season ordinal.
   static int seasonNumberForLabel(String label, int index) {
     final digits = RegExp(r'[0-9٠-٩]+').firstMatch(label)?.group(0);
     return _arabicNumber(digits) ??
         parseEpisodeMarkers(label).season ??
         rtlLabelOrder(label)?.first ??
         _arabicNumber(label.split(' ').last) ??
-        index + 1;
+        0;
   }
 
   /// Numbers of an Arabic ordinal label in the order they are written.
@@ -647,8 +665,10 @@ class MirrorStreamService {
   /// `موسم 6` is read the same way. Null when the label holds no number.
   static List<int>? rtlLabelOrder(String label) {
     var text = label;
-    final prefix = RegExp(r'^(?:الموسم|موسم|season)\s+', caseSensitive: false)
-        .firstMatch(text);
+    final prefix = RegExp(
+      r'^(?:الموسم|موسم|season)\s+',
+      caseSensitive: false,
+    ).firstMatch(text);
     if (prefix != null) text = text.substring(prefix.end);
     final numbers = <int>[];
     for (final token in text.split(RegExp(r'[\s\-–_]+'))) {
@@ -664,7 +684,11 @@ class MirrorStreamService {
       if (ordinal == null) continue;
       // The unit is written before its ten; the 1..10 after a ten is the one.
       final previous = numbers.isEmpty ? 0 : numbers.last;
-      numbers.add(previous >= 10 && previous <= 90 && ordinal <= 10 ? previous ~/ 10 : ordinal);
+      numbers.add(
+        previous >= 10 && previous <= 90 && ordinal <= 10
+            ? previous ~/ 10
+            : ordinal,
+      );
     }
     return numbers.isEmpty ? null : numbers;
   }
@@ -672,25 +696,58 @@ class MirrorStreamService {
   /// Arabic ordinals, masculine and feminine, as written inside the season
   /// labels (`الموسم السادس`, `الحلقة الأولـى`).
   static const Map<String, int> ordinalNumbers = {
-    'الأول': 1, 'الأولـى': 1, 'الاولى': 1, 'الحادي': 1, 'الحادية': 1, 'الحادى': 1,
-    'الثاني': 2, 'الثانية': 2, 'الثانى': 2,
-    'الثالث': 3, 'الثالثة': 3,
-    'الرابع': 4, 'الرابعة': 4,
-    'الخامس': 5, 'الخامسة': 5,
-    'السادس': 6, 'السادسة': 6,
-    'السابع': 7, 'السابعة': 7,
-    'الثامن': 8, 'الثامنة': 8,
-    'التاسع': 9, 'التاسعة': 9,
-    'العاشر': 10, 'العاشرة': 10,
-    'عشر': 11, 'عشرة': 11,
-    'عشرون': 20, 'عشرين': 20, 'العشرون': 20,
-    'ثلاثون': 30, 'ثلاثين': 30, 'الثلاثون': 30,
-    'اربعون': 40, 'أربعون': 40, 'اربعين': 40, 'أربعين': 40,
-    'خمسون': 50, 'خمسين': 50, 'الخمسون': 50,
-    'ستون': 60, 'ستين': 60, 'الستون': 60,
-    'سبعون': 70, 'سبعين': 70, 'السبعون': 70,
-    'ثمانون': 80, 'ثمانين': 80, 'الثمانون': 80,
-    'تسعون': 90, 'تسعين': 90, 'التسعون': 90,
+    'الأول': 1,
+    'الأولـى': 1,
+    'الاولى': 1,
+    'الحادي': 1,
+    'الحادية': 1,
+    'الحادى': 1,
+    'الثاني': 2,
+    'الثانية': 2,
+    'الثانى': 2,
+    'الثالث': 3,
+    'الثالثة': 3,
+    'الرابع': 4,
+    'الرابعة': 4,
+    'الخامس': 5,
+    'الخامسة': 5,
+    'السادس': 6,
+    'السادسة': 6,
+    'السابع': 7,
+    'السابعة': 7,
+    'الثامن': 8,
+    'الثامنة': 8,
+    'التاسع': 9,
+    'التاسعة': 9,
+    'العاشر': 10,
+    'العاشرة': 10,
+    'عشر': 11,
+    'عشرة': 11,
+    'عشرون': 20,
+    'عشرين': 20,
+    'العشرون': 20,
+    'ثلاثون': 30,
+    'ثلاثين': 30,
+    'الثلاثون': 30,
+    'اربعون': 40,
+    'أربعون': 40,
+    'اربعين': 40,
+    'أربعين': 40,
+    'خمسون': 50,
+    'خمسين': 50,
+    'الخمسون': 50,
+    'ستون': 60,
+    'ستين': 60,
+    'الستون': 60,
+    'سبعون': 70,
+    'سبعين': 70,
+    'السبعون': 70,
+    'ثمانون': 80,
+    'ثمانين': 80,
+    'الثمانون': 80,
+    'تسعون': 90,
+    'تسعين': 90,
+    'التسعون': 90,
   };
 
   /// Parses the season/episode numbers out of an Arabic watch-page title.
@@ -701,12 +758,8 @@ class MirrorStreamService {
     String text, {
     int? defaultSeason,
   }) {
-    final seasonMatch = RegExp(
-      r'الموسم[\s\-–]+([^\s\-–]+)',
-    ).firstMatch(text);
-    final episodeMatch = RegExp(
-      r'الحلقة[\s\-–]+([^\s\-–]+)',
-    ).firstMatch(text);
+    final seasonMatch = RegExp(r'الموسم[\s\-–]+([^\s\-–]+)').firstMatch(text);
+    final episodeMatch = RegExp(r'الحلقة[\s\-–]+([^\s\-–]+)').firstMatch(text);
 
     return (
       season: _arabicNumber(seasonMatch?.group(1)) ?? defaultSeason,
@@ -717,10 +770,7 @@ class MirrorStreamService {
   /// Strips season/episode/quality noise so the mirror search matches the show.
   static String searchTitleFrom(String text) {
     var value = text;
-    value = value.replaceAll(
-      RegExp(r'\s*(?:الموسم|موسم)\s+[^\s\-–]+.*$'),
-      '',
-    );
+    value = value.replaceAll(RegExp(r'\s*(?:الموسم|موسم)\s+[^\s\-–]+.*$'), '');
     value = value.replaceAll(RegExp(r'\s*(?:الحلقة|حلقة)\s+[^\s\-–]+.*$'), '');
     // `\b` is ASCII-only, so match on whitespace boundaries for Arabic words.
     value = value.replaceAll(
@@ -737,8 +787,9 @@ class MirrorStreamService {
 
   // ── Resolution steps ────────────────────────────────────────────────────────
 
-  Future<bool> _discover({String? firstSeed}) => _discovery ??=
-      _resolveSeed(firstSeed: firstSeed).whenComplete(() => _discovery = null);
+  Future<bool> _discover({String? firstSeed}) => _discovery ??= _resolveSeed(
+    firstSeed: firstSeed,
+  ).whenComplete(() => _discovery = null);
 
   Future<_MirrorPlayback?> _resolveUncached({
     required String query,
@@ -780,7 +831,6 @@ class MirrorStreamService {
         }
       }
     }
-
 
     // Fast path: plain HTTP + the static deobfuscator.
     if (!_isCoolingDown) {
@@ -831,7 +881,10 @@ class MirrorStreamService {
     final pageUrl = await _findContentPage(query, isSeries: isSeries);
     if (pageUrl == null) {
       _fail('http:no-search-match');
-      AppLogger.warning('Mirror', 'Search had no ${isSeries ? 'series' : 'movie'} match for "$query"');
+      AppLogger.warning(
+        'Mirror',
+        'Search had no ${isSeries ? 'series' : 'movie'} match for "$query"',
+      );
       return null;
     }
 
@@ -839,14 +892,17 @@ class MirrorStreamService {
     if (isSeries) {
       targetPageUrl = await _episodePageUrl(
         seriesUrl: pageUrl,
-        seasonNumber: seasonNumber ?? 1,
-        episodeNumber: episodeNumber ?? 1,
+        seasonNumber: seasonNumber!,
+        episodeNumber: episodeNumber!,
       );
     } else {
       targetPageUrl = pageUrl;
     }
     if (targetPageUrl == null) {
-      AppLogger.warning('Mirror', 'No episode page for "$query" s$seasonNumber e$episodeNumber');
+      AppLogger.warning(
+        'Mirror',
+        'No episode page for "$query" s$seasonNumber e$episodeNumber',
+      );
       return null;
     }
 
@@ -934,7 +990,7 @@ class MirrorStreamService {
       AppLogger.warning(
         'Mirror',
         'WebView bridge unsupported on ${defaultTargetPlatform.name}, '
-        'no fallback left',
+            'no fallback left',
       );
       return null;
     }
@@ -955,15 +1011,15 @@ class MirrorStreamService {
         if (pageUrl != null) {
           final indexed = await MirrorIndexCache.instance.episodes(
             pageUrl,
-            seasonNumber ?? 1,
+            seasonNumber!,
           );
           if (indexed != null) {
-            targetPageUrl = _pickEpisodeUrl(indexed, episodeNumber ?? 1);
+            targetPageUrl = _pickEpisodeUrl(indexed, episodeNumber!);
             if (targetPageUrl != null) {
               AppLogger.info(
                 'Mirror',
                 'WebView starting from indexed episode page '
-                '(${stopwatch.elapsedMilliseconds}ms)',
+                    '(${stopwatch.elapsedMilliseconds}ms)',
               );
             }
           }
@@ -987,7 +1043,11 @@ class MirrorStreamService {
           if (pageUrl != null) break;
         }
         if (pageUrl == null) {
-          _fail(renderedSearch ? 'webview:no-search-match' : 'webview:search-unavailable');
+          _fail(
+            renderedSearch
+                ? 'webview:no-search-match'
+                : 'webview:search-unavailable',
+          );
           return null;
         }
         await MirrorIndexCache.instance.putContentPage(
@@ -1008,7 +1068,7 @@ class MirrorStreamService {
               ? const <MirrorEpisodeLink>[]
               : _parseEpisodeLinks(seriesHtml);
           if (episodes.isEmpty) {
-            final season = _pickSeason(seasons, seasonNumber ?? 1);
+            final season = _pickSeason(seasons, seasonNumber!);
             if (season != null) {
               final seasonHtml = await bridge.grabHtml(
                 season.url,
@@ -1020,11 +1080,11 @@ class MirrorStreamService {
           if (episodes.isNotEmpty) {
             await MirrorIndexCache.instance.putEpisodes(
               pageUrl,
-              seasonNumber ?? 1,
+              seasonNumber!,
               episodes,
             );
           }
-          targetPageUrl = _pickEpisodeUrl(episodes, episodeNumber ?? 1);
+          targetPageUrl = _pickEpisodeUrl(episodes, episodeNumber!);
         }
       }
 
@@ -1037,10 +1097,7 @@ class MirrorStreamService {
       }
 
       // 3. Episode/movie page → player tokens → rendered quality buttons.
-      final pageHtml = await bridge.grabHtml(
-        targetPageUrl,
-        referer: '$_base/',
-      );
+      final pageHtml = await bridge.grabHtml(targetPageUrl, referer: '$_base/');
       if (pageHtml == null) {
         _fail('webview:page-null');
         return null;
@@ -1058,13 +1115,18 @@ class MirrorStreamService {
         AppLogger.info(
           'Mirror',
           'WebView resolved ${qualities.length} qualities for "$query" '
-          '(${stopwatch.elapsedMilliseconds}ms)',
+              '(${stopwatch.elapsedMilliseconds}ms)',
         );
         return (qualities: qualities, playerPage: token);
       }
       return null;
     } catch (error, stack) {
-      AppLogger.error('Mirror', 'WebView resolution failed for "$query"', error, stack);
+      AppLogger.error(
+        'Mirror',
+        'WebView resolution failed for "$query"',
+        error,
+        stack,
+      );
       return null;
     }
   }
@@ -1072,7 +1134,11 @@ class MirrorStreamService {
   /// The admin page's link, if one is published. Never throws.
   Future<String?> _loadRemoteBase() async {
     try {
-      if (!await CloudAccount.instance.init().timeout(const Duration(seconds: 4))) return null;
+      if (!await CloudAccount.instance.init().timeout(
+        const Duration(seconds: 4),
+      )) {
+        return null;
+      }
       final snap = await FirebaseFirestore.instance
           .collection('app')
           .doc('update')
@@ -1081,8 +1147,17 @@ class MirrorStreamService {
       final raw = snap.data()?['mirrorUrl']?.toString().trim() ?? '';
       if (raw.isEmpty) return null;
       final uri = Uri.tryParse(raw);
-      if (uri == null || uri.host.isEmpty || uri.scheme != 'https' || uri.userInfo.isNotEmpty || uri.hasQuery || uri.hasFragment) return null;
-      final path = uri.path == '/' ? '' : uri.path.replaceFirst(RegExp(r'/+$'), '');
+      if (uri == null ||
+          uri.host.isEmpty ||
+          uri.scheme != 'https' ||
+          uri.userInfo.isNotEmpty ||
+          uri.hasQuery ||
+          uri.hasFragment) {
+        return null;
+      }
+      final path = uri.path == '/'
+          ? ''
+          : uri.path.replaceFirst(RegExp(r'/+$'), '');
       return '${uri.origin}$path';
     } catch (e) {
       AppLogger.debug('Mirror', 'Admin link unavailable: $e');
@@ -1097,19 +1172,24 @@ class MirrorStreamService {
   /// followed. [firstSeed] (the admin link) wins when it works.
   Future<bool> _resolveSeed({String? firstSeed}) async {
     await _loadSessionOverrides();
-    Future<FaselLanding> follow(String seed, {required bool followRedirects}) async {
+    Future<FaselLanding> follow(
+      String seed, {
+      required bool followRedirects,
+    }) async {
       try {
-        final response = await _net.get(
-          seed,
-          isFullUrl: true,
-          headers: {
-            ..._documentHeaders(
-              accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
-              includeCookie: false,
-            ),
-            if (!followRedirects) ..._redirectOnly,
-          },
-        ).timeout(const Duration(seconds: 15));
+        final response = await _net
+            .get(
+              seed,
+              isFullUrl: true,
+              headers: {
+                ..._documentHeaders(
+                  accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+                  includeCookie: false,
+                ),
+                if (!followRedirects) ..._redirectOnly,
+              },
+            )
+            .timeout(const Duration(seconds: 15));
         return (status: response.statusCode, uri: Uri.tryParse(response.url));
       } catch (error) {
         AppLogger.debug('Mirror', 'Discovery from $seed failed: $error');
@@ -1118,10 +1198,11 @@ class MirrorStreamService {
     }
 
     final next =
-        await resolveFaselDestination(
-          [if (firstSeed != null) firstSeed, _primarySeed, _secondarySeed],
-          (seed) => follow(seed, followRedirects: true),
-        ) ??
+        await resolveFaselDestination([
+          ?firstSeed,
+          _primarySeed,
+          _secondarySeed,
+        ], (seed) => follow(seed, followRedirects: true)) ??
         await resolveFaselDestination(
           _retiredSeedHosts,
           (seed) => follow(seed, followRedirects: true),
@@ -1158,18 +1239,24 @@ class MirrorStreamService {
       if (_isCoolingDown) break;
       final page = bestSearchMatch(results, query, isSeries: isSeries)?.url;
       if (page == null) continue;
-      await MirrorIndexCache.instance.putContentPage(_contentKey(query, isSeries), page);
+      await MirrorIndexCache.instance.putContentPage(
+        _contentKey(query, isSeries),
+        page,
+      );
       return page;
     }
     return null;
   }
 
   String _contentKey(String query, bool isSeries) =>
-      'v2|$_base|${isSeries ? 's' : 'm'}|$query';
+      'v3|$_base|${isSeries ? 's' : 'm'}|$query';
 
   static String _stripTypePrefix(String query) => query
       .replaceFirst(
-        RegExp(r'^(?:مسلسل|فيلم|مسلسلة|برنامج|انمي|أنمي|movie|series|anime)\s+', caseSensitive: false),
+        RegExp(
+          r'^(?:مسلسل|فيلم|مسلسلة|برنامج|انمي|أنمي|movie|series|anime)\s+',
+          caseSensitive: false,
+        ),
         '',
       )
       .trim();
@@ -1180,18 +1267,27 @@ class MirrorStreamService {
     final query = searchTitleFrom(title);
     final bare = _stripTypePrefix(query);
     final noYear = bare.replaceFirst(_releaseYear, '').trim();
-    final words = noYear.split(RegExp(r'[\s:–-]+'))
+    final words = noYear
+        .split(RegExp(r'[\s:–-]+'))
         .where((word) => word.length >= 3)
         .toList();
-    final longestWord = words.fold('', (longest, word) =>
-        word.length > longest.length ? word : longest);
+    final longestWord = words.fold(
+      '',
+      (longest, word) => word.length > longest.length ? word : longest,
+    );
     return [
-      bare,
-      noYear,
-      noYear.replaceAll(RegExp(r'[-–—:]'), ' ').replaceAll(RegExp(r'\s+'), ' '),
-      if (words.length > 1) longestWord,
-      query,
-    ].map((term) => term.trim()).where((term) => term.isNotEmpty).toSet().toList();
+          bare,
+          noYear,
+          noYear
+              .replaceAll(RegExp(r'[-–—:]'), ' ')
+              .replaceAll(RegExp(r'\s+'), ' '),
+          if (words.length > 1) longestWord,
+          query,
+        ]
+        .map((term) => term.trim())
+        .where((term) => term.isNotEmpty)
+        .toSet()
+        .toList();
   }
 
   Future<List<MirrorResult>> _search(String query) async {
@@ -1209,13 +1305,12 @@ class MirrorStreamService {
     var results = parseSearchResults(html, Uri.parse('$_base/'));
     if (results.isEmpty && !_isCoolingDown) {
       final retry = await _fetchHtml(_searchUrl(query), referer: '$_base/');
-      if (retry != null) results = parseSearchResults(retry, Uri.parse('$_base/'));
+      if (retry != null) {
+        results = parseSearchResults(retry, Uri.parse('$_base/'));
+      }
     }
     if (results.isNotEmpty) _searchCache.put(query, results);
-    AppLogger.info(
-      'Mirror',
-      'Search "$query" → ${results.length} results',
-    );
+    AppLogger.info('Mirror', 'Search "$query" → ${results.length} results');
     return results;
   }
 
@@ -1228,10 +1323,12 @@ class MirrorStreamService {
   /// Exposed for tests — the cost of getting this wrong is a wasted fold.
   static bool looksLikeWaitPage(String html) {
     if (html.isEmpty) return true;
-    final title = RegExp(
-      r'<title[^>]*>([\s\S]{0,200}?)</title>',
-      caseSensitive: false,
-    ).firstMatch(html)?.group(1)?.trim().toLowerCase() ?? '';
+    final title =
+        RegExp(
+          r'<title[^>]*>([\s\S]{0,200}?)</title>',
+          caseSensitive: false,
+        ).firstMatch(html)?.group(1)?.trim().toLowerCase() ??
+        '';
 
     if (title.isNotEmpty && _waitPageTitle.hasMatch(title)) return true;
 
@@ -1300,17 +1397,13 @@ class MirrorStreamService {
     return _pickEpisodeUrl(episodes, episodeNumber);
   }
 
-  /// Picks the requested episode from a parsed list: by Arabic/Latin number
-  /// first, then by position (the list is ordered ascending).
+  /// Picks only an explicitly numbered episode; DOM order is not numbering.
   static String? _pickEpisodeUrl(
     List<MirrorEpisodeLink> episodes,
     int episodeNumber,
   ) {
     for (final episode in episodes) {
       if (episode.number == episodeNumber) return episode.url;
-    }
-    if (episodes.every((e) => e.number == null) && episodeNumber >= 1 && episodeNumber <= episodes.length) {
-      return episodes[episodeNumber - 1].url;
     }
     return null;
   }
@@ -1319,7 +1412,10 @@ class MirrorStreamService {
   ///
   /// [fresh] drops the cached tokens: a re-mint must not reopen the
   /// `video_player` document that already produced the refused link.
-  Future<List<String>> _playerTokens(String pageUrl, {bool fresh = false}) async {
+  Future<List<String>> _playerTokens(
+    String pageUrl, {
+    bool fresh = false,
+  }) async {
     if (!fresh) {
       final cached = _playerTokenCache.get(pageUrl);
       if (cached != null) return cached;
@@ -1330,7 +1426,10 @@ class MirrorStreamService {
 
     final tokens = _extractPlayerTokens(html);
     if (tokens.isNotEmpty) _playerTokenCache.put(pageUrl, tokens);
-    AppLogger.debug('Mirror', 'Page ${Uri.parse(pageUrl).path} → ${tokens.length} watch servers');
+    AppLogger.debug(
+      'Mirror',
+      'Page ${Uri.parse(pageUrl).path} → ${tokens.length} watch servers',
+    );
     return tokens;
   }
 
@@ -1377,7 +1476,10 @@ class MirrorStreamService {
   };
 
   /// The headers above plus the session, for a document navigation.
-  Map<String, String> _documentHeaders({required String accept, bool includeCookie = true}) => {
+  Map<String, String> _documentHeaders({
+    required String accept,
+    bool includeCookie = true,
+  }) => {
     'accept': accept,
     ..._contentHeaders,
     'sec-fetch-dest': 'document',
@@ -1449,7 +1551,9 @@ class MirrorStreamService {
       caseSensitive: false,
     ).firstMatch(response.data);
     if (match == null) return null;
-    final target = Uri.tryParse(Uri.parse(url).resolve(match.group(1)!).toString());
+    final target = Uri.tryParse(
+      Uri.parse(url).resolve(match.group(1)!).toString(),
+    );
     if (target == null ||
         !target.isScheme('https') ||
         target.host.isEmpty ||
@@ -1467,7 +1571,9 @@ class MirrorStreamService {
   /// what came back (measured).
   Future<bool> _adoptRedirect(FastResponse response, String url) async {
     final host = Uri.tryParse(url)?.host.toLowerCase();
-    if (host == null || response.statusCode < 300 || response.statusCode >= 400) {
+    if (host == null ||
+        response.statusCode < 300 ||
+        response.statusCode >= 400) {
       return false;
     }
     final isRoot = Uri.parse(url).path.length <= 1;
@@ -1488,14 +1594,16 @@ class MirrorStreamService {
   Future<String?> _destinationHost(String seed) async {
     return resolveFaselDestination([seed], (s) async {
       try {
-        final response = await _net.get(
-          s,
-          isFullUrl: true,
-          headers: {
-            ..._documentHeaders(accept: 'text/html', includeCookie: false),
-            ..._redirectOnly,
-          },
-        ).timeout(const Duration(seconds: 15));
+        final response = await _net
+            .get(
+              s,
+              isFullUrl: true,
+              headers: {
+                ..._documentHeaders(accept: 'text/html', includeCookie: false),
+                ..._redirectOnly,
+              },
+            )
+            .timeout(const Duration(seconds: 15));
         return (status: response.statusCode, uri: Uri.tryParse(response.url));
       } catch (error) {
         AppLogger.debug('Mirror', 'Redirect from $s failed: $error');
@@ -1577,26 +1685,43 @@ class MirrorStreamService {
     final results = <MirrorResult>[];
     final seen = <Uri>{};
     for (final card in html_parser.parse(html).querySelectorAll('.postDiv')) {
-      final title = card.querySelector('.h1')?.text.trim() ?? '';
+      final heading = card.querySelector('.h1');
+      final title = heading?.text.trim() ?? '';
       if (title.isEmpty) continue;
+      // Catalog paths vary by category. Use the card's explicit label/metadata,
+      // never infer that every entry in a catalog is a movie or a series.
+      final type = RegExp(
+        r'^(فيلم|movie|مسلسل|مسلسلة|برنامج|series)\s',
+        caseSensitive: false,
+      ).firstMatch(title)?.group(1)?.toLowerCase();
+      final bool? isSeries;
+      if (type != null) {
+        isSeries = type != 'فيلم' && type != 'movie';
+      } else if (RegExp(r'(?:الموسم|موسم|حلقة|حلقات)').hasMatch(
+            card.querySelectorAll('.quality').map((e) => e.text).join(' '),
+          ) ||
+          parseEpisodeMarkers(title).season != null ||
+          RegExp(r'\bseason\b', caseSensitive: false).hasMatch(title)) {
+        isSeries = true;
+      } else {
+        // An anime label alone does not distinguish a feature from a series.
+        isSeries = null;
+      }
+      if (isSeries == null) continue;
       for (final anchor in card.querySelectorAll('a[href]')) {
+        // Ignore genre/navigation links that do not contain the title.
+        if (!anchor.querySelectorAll('.h1').contains(heading)) continue;
         final href = Uri.tryParse(anchor.attributes['href']!);
         if (href == null) continue;
         final url = base.resolveUri(href);
         if (!const {'http', 'https'}.contains(url.scheme) ||
-            url.pathSegments.length < 2) {
+            url.pathSegments.isEmpty) {
           continue;
         }
-        final isSeries = switch (url.pathSegments.first) {
-          'seasons' || 'series' || 'asian-series' || 'dubbed-series' || 'tvshows' => true,
-          'movies' || 'asian-movies' || 'dubbed-movies' || 'anime-movies' => false,
-          'anime' || 'hindi' => !RegExp(r'^(?:فيلم|movie)\s', caseSensitive: false).hasMatch(title) &&
-              !url.pathSegments[1].startsWith('فيلم-'),
-          _ => null,
-        };
-        if (isSeries == null) continue;
         if (seen.add(url)) {
-          results.add(MirrorResult(url: url.toString(), title: title, isSeries: isSeries));
+          results.add(
+            MirrorResult(url: url.toString(), title: title, isSeries: isSeries),
+          );
         }
         break;
       }
@@ -1604,53 +1729,58 @@ class MirrorStreamService {
     return results;
   }
 
-  List<MirrorEpisodeLink> _parseEpisodeLinks(String html) {
+  List<MirrorEpisodeLink> _parseEpisodeLinks(String html) =>
+      parseEpisodeLinks(html, Uri.parse('$_base/'));
+
+  static List<MirrorEpisodeLink> parseEpisodeLinks(String html, Uri base) {
     final episodes = <MirrorEpisodeLink>[];
     final seen = <String>{};
-    final regex = RegExp(
-      r'''href="((?:https?://[^/"]+)?/episodes/[^"]+)"[^>]*>([\s\S]{0,200}?)</a>''',
-    );
-    for (final match in regex.allMatches(html)) {
-      final url = _absoluteUrl(match.group(1)!);
+    for (final anchor
+        in html_parser.parse(html).querySelectorAll('#epAll a[href]')) {
+      final href = Uri.tryParse(anchor.attributes['href'] ?? '');
+      if (href == null) continue;
+      final uri = base.resolveUri(href);
+      if (!const {'http', 'https'}.contains(uri.scheme)) continue;
+      final url = uri.toString();
       if (!seen.add(url)) continue;
-      final label = _cleanText(match.group(2) ?? '');
-      // Bare links are labelled with the number alone ("3"), so the label is
-      // read as an ordinal too instead of only as digits inside markers.
-      final number = parseEpisodeMarkers(label).episode ??
+      final label = anchor.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      final number =
+          parseEpisodeMarkers(label).episode ??
           rtlLabelOrder(label)?.first ??
-          _arabicNumber(label) ?? _markersFromUrl(url).episode;
-      episodes.add(
-        MirrorEpisodeLink(url: url, label: label, number: number),
-      );
+          _arabicNumber(label) ??
+          _markersFromUrl(url).episode;
+      episodes.add(MirrorEpisodeLink(url: url, label: label, number: number));
     }
     return episodes;
   }
 
-  List<MirrorSeasonLink> _parseSeasonLinks(String html) {
-    final seasons = <MirrorSeasonLink>[];
-    // `onclick="window.location.href = '…'"` on each season tile.
-    final urlRegex = RegExp(
-      "window\\.location\\.href\\s*=\\s*'([^']+)'",
-    );
-    final titleRegex = RegExp(r'''<div class="title">([\s\S]{0,200}?)</div>''');
+  List<MirrorSeasonLink> _parseSeasonLinks(String html) =>
+      parseSeasonLinks(html, Uri.parse('$_base/'));
 
-    for (final segment in html.split('class="seasonDiv').skip(1)) {
-      final rawUrl = urlRegex.firstMatch(segment)?.group(1);
-      if (rawUrl == null) continue;
-      final label = _cleanText(titleRegex.firstMatch(segment)?.group(1) ?? '');
-      // The label is `موسم 6`; the old pattern read `موسم` itself and got the
-      // ordinal word (`السادس`) instead of the number, so every non-first season
-      // was addressed by list position only.
-      final afterSeason = RegExp(r'موسم\s+(\S+)').firstMatch(label)?.group(1);
-      seasons.add(
-        MirrorSeasonLink(
-          url: _absoluteUrl(rawUrl),
-          label: label,
-          number: _arabicNumber(afterSeason) ??
-              int.tryParse(RegExp(r'(\d+)').firstMatch(label)?.group(1) ?? '') ??
-              _arabicNumber(RegExp(r'(\S+)$').firstMatch(label)?.group(1)),
-        ),
-      );
+  static List<MirrorSeasonLink> parseSeasonLinks(String html, Uri base) {
+    final seasons = <MirrorSeasonLink>[];
+    final seen = <String>{};
+    final urlRegex = RegExp(
+      r'''window\.location(?:\.href)?\s*=\s*['"]([^'"]+)['"]''',
+    );
+    for (final tile in html_parser.parse(html).querySelectorAll('.seasonDiv')) {
+      final rawUrl =
+          tile.attributes['href'] ??
+          tile.querySelector('a[href]')?.attributes['href'] ??
+          urlRegex.firstMatch(tile.attributes['onclick'] ?? '')?.group(1);
+      final href = rawUrl == null ? null : Uri.tryParse(rawUrl);
+      if (href == null) continue;
+      final uri = base.resolveUri(href);
+      if (!const {'http', 'https'}.contains(uri.scheme)) continue;
+      final url = uri.toString();
+      if (!seen.add(url)) continue;
+      final label = tile.querySelector('.title')?.text.trim() ?? '';
+      final number =
+          parseEpisodeMarkers(label).season ??
+          rtlLabelOrder(label)?.first ??
+          _arabicNumber(label) ??
+          _markersFromUrl(url).season;
+      seasons.add(MirrorSeasonLink(url: url, label: label, number: number));
     }
     return seasons;
   }
@@ -1660,14 +1790,8 @@ class MirrorStreamService {
     for (final season in seasons) {
       if (season.number == number) return season;
     }
-    // The tiles are listed newest first, so position is not the season number
-    // and the first/second season are exactly the ones it cannot reach.
-    final byPosition = number >= 1 && number <= seasons.length ? seasons[number - 1] : null;
-    for (final season in seasons) {
-      final rtl = rtlLabelOrder(season.label);
-      if (rtl != null && rtl.first == number) return season;
-    }
-    return byPosition;
+    // Unknown labels are not season numbers; list order may be newest first.
+    return null;
   }
 
   // ── Context extraction ──────────────────────────────────────────────────────
@@ -1703,8 +1827,8 @@ class MirrorStreamService {
         isSeriesHint ?? (data.seasons.isNotEmpty || data.episodes.isNotEmpty);
     if (!isSeries) {
       // Episode-shaped titles, or any episode id, are a strong series signal.
-      isSeries = RegExp(r'الحلقة|الموسم').hasMatch(markerText) ||
-          episodeRaw != null;
+      isSeries =
+          RegExp(r'الحلقة|الموسم').hasMatch(markerText) || episodeRaw != null;
     }
 
     int? episodeNumber = episodeRaw;
@@ -1720,21 +1844,28 @@ class MirrorStreamService {
         }
         return data.title.contains(e.title);
       });
-      if (index >= 0) episodeNumber = index + 1;
+      if (index >= 0) {
+        final episode = data.episodes[index];
+        episodeNumber =
+            parseEpisodeMarkers(episode.title).episode ??
+            _arabicNumber(episode.title) ??
+            _markersFromUrl(episode.watchUrl).episode;
+      }
     }
 
+    if (isSeries && (seasonRaw == null || episodeNumber == null)) return null;
     return _MirrorContext(
       seriesTitle: searchTitleFrom(title),
       isSeries: isSeries,
-      seasonNumber: isSeries ? (seasonRaw ?? 1) : null,
-      episodeNumber: isSeries ? (episodeNumber ?? 1) : null,
+      seasonNumber: isSeries ? seasonRaw : null,
+      episodeNumber: isSeries ? episodeNumber : null,
     );
   }
 
   /// Episode/season numbers taken from the watch URL.
   ///
-  /// `episode_id` / `season_id` are the exact identifiers the site itself uses;
-  /// the trailing `الحلقة N` slug segment is the fallback.
+  /// Only explicit label markers are ordinals. Provider `episode_id` and
+  /// `season_id` identify records and must not be treated as episode numbers.
   static ({int? season, int? episode}) _markersFromUrl(String? url) {
     if (url == null || url.isEmpty) return (season: null, episode: null);
 
@@ -1745,39 +1876,47 @@ class MirrorStreamService {
     return (season: markers.season, episode: markers.episode);
   }
 
-  /// Every candidate is compared with the original title, including when the
-  /// search request used a single word to retrieve more cards.
+  /// Returns only a title-name match. Search ranking and typo similarity can
+  /// otherwise resolve a broad query to a different movie or series. Punctuation
+  /// such as `:` and `-` is normalized to a word boundary by [_normalize].
   static MirrorResult? bestSearchMatch(
     List<MirrorResult> results,
     String query, {
     required bool isSeries,
   }) {
-    MirrorResult? best;
-    var bestScore = 0;
-    String? bestName;
-    var ambiguous = false;
     final target = _normalize(_stripTypePrefix(searchTitleFrom(query)));
-    final year = _releaseYear.stringMatch(target)?.trim();
+    String? releaseYear(String title) =>
+        RegExp(r'\d{4}').stringMatch(_releaseYear.stringMatch(title) ?? '');
+    final year = releaseYear(target);
     final name = target.replaceFirst(_releaseYear, '').trim();
     if (name.isEmpty) return null;
+    final matches = <MirrorResult>[];
+    final years = <String?>{};
     for (final result in results) {
       if (result.isSeries != isSeries) continue;
-      final candidate = _normalize(_stripTypePrefix(searchTitleFrom(result.title)));
-      final candidateYear = _releaseYear.stringMatch(candidate)?.trim();
-      if (year != null && candidateYear != null && year != candidateYear) continue;
-      final candidateName = candidate.replaceFirst(_releaseYear, '').trim();
-      final score = candidate == target ? 3 : candidateName == name ? 2
-          : _hasTitleTypo(name, candidateName) ? 1 : 0;
-      if (score > bestScore) {
-        bestScore = score;
-        best = result;
-        bestName = candidateName;
-        ambiguous = false;
-      } else if (score == 1 && bestScore == 1 && bestName != candidateName) {
-        ambiguous = true;
+      final candidate = _normalize(
+        _stripTypePrefix(searchTitleFrom(result.title)),
+      );
+      final candidateYear = releaseYear(candidate);
+      if (candidate.replaceFirst(_releaseYear, '').trim() != name) continue;
+      if (year != null && candidateYear != null && year != candidateYear) {
+        continue;
+      }
+      matches.add(result);
+      years.add(candidateYear);
+    }
+    if (matches.isEmpty) return null;
+    if (year != null) {
+      for (final result in matches) {
+        final candidate = _normalize(
+          _stripTypePrefix(searchTitleFrom(result.title)),
+        );
+        if (releaseYear(candidate) == year) return result;
       }
     }
-    return ambiguous ? null : best;
+    // Without a release year, multiple remakes are ambiguous; never let the
+    // server's search order choose a different film for the viewer.
+    return years.length == 1 ? matches.first : null;
   }
 
   // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -1810,17 +1949,6 @@ class MirrorStreamService {
     return qualities.values.isEmpty ? null : qualities.values.first;
   }
 
-  String _absoluteUrl(String raw) {
-    final value = _unescapeHtml(raw.trim());
-    if (value.startsWith('http')) return value;
-    if (value.startsWith('//')) return 'https:$value';
-    return '$_base${value.startsWith('/') ? '' : '/'}$value';
-  }
-
-  String _cleanText(String raw) => _unescapeHtml(
-    raw.replaceAll(RegExp(r'<[^>]*>|&nbsp;'), ' '),
-  ).replaceAll(RegExp(r'\s{2,}'), ' ').trim();
-
   String _unescapeHtml(String value) => value
       .replaceAll('&amp;', '&')
       .replaceAll('&#8211;', '–')
@@ -1829,57 +1957,50 @@ class MirrorStreamService {
       .replaceAll('&lt;', '<')
       .replaceAll('&gt;', '>');
 
-  /// Lightweight Arabic normalization for fuzzy title comparison.
-  static String _normalize(String input) {
-    var value = input.toLowerCase();
-    value = value.replaceAll(RegExp('[\u0610-\u061A\u064B-\u065F\u0670]'), '');
-    value = value
-        .replaceAll(RegExp('[أإآٱ]'), 'ا')
-        .replaceAll('ى', 'ي')
-        .replaceAll('ة', 'ه')
-        .replaceAll('ؤ', 'و')
-        .replaceAll('ئ', 'ي')
-        .replaceAll(RegExp(r'[^\w\s\u0600-\u06FF]'), ' ')
-        .replaceAll(RegExp(r'\s{2,}'), ' ');
-    return value.trim();
-  }
-
-  static bool _hasTitleTypo(String name, String candidate) {
-    final left = name.split(' ');
-    final right = candidate.split(' ');
-    if (left.length < 2 || left.length != right.length) return false;
-    var differences = 0;
-    for (var i = 0; i < left.length; i++) {
-      if (left[i] == right[i]) continue;
-      if (++differences > 1) return false;
-      final shorter = left[i].length < right[i].length ? left[i] : right[i];
-      final longer = left[i].length < right[i].length ? right[i] : left[i];
-      if (shorter.length < 3 || longer.length - shorter.length > 1) return false;
-      var at = 0;
-      while (at < shorter.length && shorter[at] == longer[at]) {
-        at++;
-      }
-      final skip = shorter.length == longer.length ? 1 : 0;
-      if (shorter.substring(at + skip) != longer.substring(at + 1)) return false;
-    }
-    return differences == 1;
-  }
+  /// Normalizes text and supported separators for exact title-name comparison.
+  static String _normalize(String input) => input
+      .toLowerCase()
+      // Only the supported title separators are interchangeable. Preserve all
+      // scripts and semantic punctuation (for example +, &, and apostrophes).
+      .replaceAll(RegExp(r'[:\-–—]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
 
   static final Map<String, int> _arabicOrdinals = {
-    'الاول': 1, 'الأول': 1, 'اول': 1, 'أول': 1,
-    'الثاني': 2, 'الثانى': 2, 'ثاني': 2,
-    'الثالث': 3, 'ثالث': 3,
-    'الرابع': 4, 'رابع': 4,
-    'الخامس': 5, 'خامس': 5,
-    'السادس': 6, 'سادس': 6,
-    'السابع': 7, 'سابع': 7,
-    'الثامن': 8, 'ثامن': 8,
-    'التاسع': 9, 'تاسع': 9,
-    'العاشر': 10, 'عاشر': 10,
-    'الحادي عشر': 11, 'الثاني عشر': 12, 'الثالث عشر': 13,
-    'الرابع عشر': 14, 'الخامس عشر': 15, 'السادس عشر': 16,
-    'السابع عشر': 17, 'الثامن عشر': 18, 'التاسع عشر': 19,
-    'العشرون': 20, 'العشرين': 20,
+    'الاول': 1,
+    'الأول': 1,
+    'اول': 1,
+    'أول': 1,
+    'الثاني': 2,
+    'الثانى': 2,
+    'ثاني': 2,
+    'الثالث': 3,
+    'ثالث': 3,
+    'الرابع': 4,
+    'رابع': 4,
+    'الخامس': 5,
+    'خامس': 5,
+    'السادس': 6,
+    'سادس': 6,
+    'السابع': 7,
+    'سابع': 7,
+    'الثامن': 8,
+    'ثامن': 8,
+    'التاسع': 9,
+    'تاسع': 9,
+    'العاشر': 10,
+    'عاشر': 10,
+    'الحادي عشر': 11,
+    'الثاني عشر': 12,
+    'الثالث عشر': 13,
+    'الرابع عشر': 14,
+    'الخامس عشر': 15,
+    'السادس عشر': 16,
+    'السابع عشر': 17,
+    'الثامن عشر': 18,
+    'التاسع عشر': 19,
+    'العشرون': 20,
+    'العشرين': 20,
   };
 
   static int? _arabicNumber(String? raw) {
@@ -1891,16 +2012,13 @@ class MirrorStreamService {
     if (direct != null) return direct;
 
     // Arabic-Indic digits (٠١٢٣٤٥٦٧٨٩) → Western digits.
-    final western = value
-        .split('')
-        .map((char) {
-          final code = char.codeUnitAt(0);
-          if (code >= 0x0660 && code <= 0x0669) {
-            return String.fromCharCode(code - 0x0660 + 0x30);
-          }
-          return char;
-        })
-        .join();
+    final western = value.split('').map((char) {
+      final code = char.codeUnitAt(0);
+      if (code >= 0x0660 && code <= 0x0669) {
+        return String.fromCharCode(code - 0x0660 + 0x30);
+      }
+      return char;
+    }).join();
     final parsed = int.tryParse(western);
     if (parsed != null) return parsed;
 
