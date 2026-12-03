@@ -205,6 +205,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   Map<String, String>? _previewHeaders;
   Timer? _previewDisposeTimer;
   bool _previewLoading = false;
+  bool _previewSeeking = false;
+  Duration? _previewTarget;
   DateTime _lastPreviewSeek = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
@@ -1355,10 +1357,20 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     try {
       await controller.initialize().timeout(const Duration(seconds: 8));
       await controller.setVolume(0);
-      // AVPlayer can show a black texture while paused before the first frame;
-      // a short muted play decodes it, then it is paused again.
+      // Seek **before** the first decode: playing from zero first left the
+      // first frame of the title on screen, which is what the preview showed.
+      final durationMs = controller.value.duration.inMilliseconds;
+      if (durationMs > 0) {
+        await controller.seekTo(
+          Duration(
+            milliseconds:
+                (_seekPosition.clamp(0.0, 1.0) * durationMs).round(),
+          ),
+        );
+      }
+      // A short muted play decodes the frame at that position, then pauses.
       await controller.play();
-      await Future<void>.delayed(const Duration(milliseconds: 220));
+      await Future<void>.delayed(const Duration(milliseconds: 150));
       await controller.pause();
     } catch (e) {
       VideoLogger.log(PlayerOp.playback, 'Seek preview unavailable: $e');
@@ -1374,23 +1386,47 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       return;
     }
     setState(() => _previewLoading = false);
-    _previewSeekTo(_seekPosition);
+    // The thumb may have moved while the controller was initialising.
+    unawaited(_previewSeekTo(_seekPosition, force: true));
   }
 
-  void _previewSeekTo(double fraction) {
+  /// Seeks the preview to [fraction] and decodes that exact frame.
+  ///
+  /// Drags emit many targets; the method keeps only the newest one and runs a
+  /// short loop so the visible frame belongs to the position under the thumb,
+  /// not the first frame of the stream.
+  Future<void> _previewSeekTo(double fraction, {bool force = false}) async {
     final controller = _previewController;
     if (controller == null || !controller.value.isInitialized) return;
-    final now = DateTime.now();
-    // Throttle: HLS seeks are expensive and the frame lags anyway.
-    if (now.difference(_lastPreviewSeek) <
-        const Duration(milliseconds: 160)) {
-      return;
-    }
-    _lastPreviewSeek = now;
     final durationMs = controller.value.duration.inMilliseconds;
     if (durationMs <= 0) return;
-    final targetMs = (fraction.clamp(0.0, 1.0) * durationMs).round();
-    unawaited(controller.seekTo(Duration(milliseconds: targetMs)));
+    _previewTarget = Duration(
+      milliseconds: (fraction.clamp(0.0, 1.0) * durationMs).round(),
+    );
+    if (_previewSeeking) return; // the running loop reads the newest target
+    if (!force &&
+        DateTime.now().difference(_lastPreviewSeek) <
+            const Duration(milliseconds: 200)) {
+      return;
+    }
+    _previewSeeking = true;
+    try {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        final target = _previewTarget;
+        if (target == null) break;
+        _previewTarget = null;
+        _lastPreviewSeek = DateTime.now();
+        await controller.seekTo(target);
+        // Paused AVPlayer can hold the old texture until a decode happens.
+        await controller.play();
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        await controller.pause();
+      }
+    } catch (e) {
+      VideoLogger.log(PlayerOp.playback, 'Seek preview seek failed: $e');
+    } finally {
+      _previewSeeking = false;
+    }
   }
 
   /// Keeps the preview for a moment after the drag, then releases the decoder.

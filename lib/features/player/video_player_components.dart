@@ -661,6 +661,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         return GestureDetector(
           onHorizontalDragStart: (details) {
             _isSeeking = true;
+            final fraction =
+                (details.localPosition.dx / barWidth).clamp(0.0, 1.0);
+            setState(() => _seekPosition = fraction);
             _hideControlsTimer?.cancel();
             _startSeekPreview();
           },
@@ -668,7 +671,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
             final dx = details.localPosition.dx;
             final fraction = (dx / barWidth).clamp(0.0, 1.0);
             setState(() => _seekPosition = fraction);
-            _previewSeekTo(fraction);
+            unawaited(_previewSeekTo(fraction));
           },
           onHorizontalDragEnd: (_) {
             if (duration.inMilliseconds > 0) {
@@ -683,6 +686,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               }
             }
             _isSeeking = false;
+            // The last position under the thumb still needs its frame; drag
+            // updates are throttled and would otherwise leave an earlier one.
+            unawaited(_previewSeekTo(_seekPosition, force: true));
             _endSeekPreview();
             _startHideControlsTimer();
           },
