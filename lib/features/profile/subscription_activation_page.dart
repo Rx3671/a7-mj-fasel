@@ -199,8 +199,6 @@ class _SubscriptionActivationPageState
               onSubmitted: (_) => _activate(),
               decoration: InputDecoration(
                 hintText: 'أدخل كود الاشتراك',
-                helperText: 'مثال: MJ-ABCDE-12345 أو MJ-TRAIL-ABCDE',
-                helperMaxLines: 1,
                 filled: true,
                 fillColor: AppColors.surface,
                 border: OutlineInputBorder(

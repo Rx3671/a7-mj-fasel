@@ -502,9 +502,6 @@ class _SubscriptionGateState extends State<SubscriptionGate>
                           textCapitalization: TextCapitalization.characters,
                           decoration: InputDecoration(
                             hintText: 'أدخل كود الاشتراك',
-                            helperText:
-                                'مثال: MJ-ABCDE-12345 أو MJ-TRAIL-ABCDE',
-                            helperMaxLines: 1,
                             filled: true,
                             fillColor: AppColors.surface,
                             counterText: '',
@@ -632,7 +629,7 @@ class _SubscriptionGateState extends State<SubscriptionGate>
     // Reject malformed codes locally: the server only accepts MJ-XXXXX-XXXXX,
     // and a client-side check saves a request (and part of its rate limit).
     if (!_codePattern.hasMatch(code)) {
-      _update(() => _error = 'صيغة الكود غير صحيحة. المثال: MJ-ABCDE-12345.');
+      _update(() => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.');
       return;
     }
     final next = _nextCodeAttemptAt;

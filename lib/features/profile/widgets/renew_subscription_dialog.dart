@@ -37,7 +37,7 @@ class _RenewSubscriptionDialogState extends State<RenewSubscriptionDialog> {
     final code = _controller.text.trim().toUpperCase();
     if (!RenewSubscriptionDialog.codePattern.hasMatch(code)) {
       setState(
-        () => _error = 'صيغة الكود غير صحيحة. المثال: MJ-ABCDE-12345.',
+        () => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.',
       );
       return;
     }
@@ -89,8 +89,6 @@ class _RenewSubscriptionDialogState extends State<RenewSubscriptionDialog> {
                 maxLength: 15,
                 decoration: InputDecoration(
                   hintText: 'أدخل كود الاشتراك',
-                  helperText: 'مثال: MJ-ABCDE-12345 أو MJ-TRAIL-ABCDE',
-                  helperMaxLines: 1,
                   labelText: 'كود التجديد',
                   counterText: '',
                   errorText: _error,
