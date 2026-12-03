@@ -172,7 +172,7 @@ class FaselplusApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
 
-      title: 'فاصل A7',
+      title: 'MJ FASEL',
       debugShowCheckedModeBanner: false,
 
       // iOS-style scroll behavior
@@ -183,9 +183,22 @@ class FaselplusApp extends StatelessWidget {
         scrollbars: false,
       ),
 
+
       theme: ThemeData(
         brightness: Brightness.dark,
         fontFamily: 'ThmanyahSans',
+        cupertinoOverrideTheme: const CupertinoThemeData(
+          brightness: Brightness.dark,
+          primaryColor: AppColors.primary,
+          textTheme: CupertinoTextThemeData(
+            textStyle: TextStyle(fontFamily: 'ThmanyahSans'),
+            actionTextStyle: TextStyle(fontFamily: 'ThmanyahSans'),
+            navTitleTextStyle: TextStyle(fontFamily: 'ThmanyahSans', fontWeight: FontWeight.w600),
+            navLargeTitleTextStyle: TextStyle(fontFamily: 'ThmanyahSans', fontWeight: FontWeight.bold),
+            tabLabelTextStyle: TextStyle(fontFamily: 'ThmanyahSans'),
+            pickerTextStyle: TextStyle(fontFamily: 'ThmanyahSans'),
+          ),
+        ),
         scaffoldBackgroundColor: AppColors.background,
         textTheme: Typography.material2021(platform: TargetPlatform.iOS).white.apply(
           fontFamily: 'ThmanyahSans',
@@ -278,4 +291,5 @@ class FaselplusApp extends StatelessWidget {
     );
   }
 }
+
 

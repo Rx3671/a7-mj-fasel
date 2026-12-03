@@ -1486,7 +1486,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       ),
     );
   }
-
+  // ignore: unused_element
   Widget _buildSettingsSplitItem({
     required String label,
     required bool isSelected,
@@ -1612,35 +1612,62 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     if (!mounted) return;
 
     final Map<String, String> qualities = {};
-    final websiteQualities =
-        _watchData?.qualities ?? <String, String>{};
+    final websiteQualities = _watchData?.qualities ?? <String, String>{};
     final speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
-    // 1. Find Auto URL
     String autoUrl = _watchData?.streamUrl ?? '';
-    for (var entry in websiteQualities.entries) {
+    for (final entry in websiteQualities.entries) {
       if (entry.key.toLowerCase() == 'auto' || entry.key == 'تلقائي') {
         autoUrl = entry.value;
       }
     }
-
-    // 2. Put Auto first
-    if (autoUrl.isNotEmpty) {
-      qualities['تلقائي'] = autoUrl;
-    }
-
-    // 3. Add the rest (internal fallback entries are not user-facing qualities).
-    for (var entry in websiteQualities.entries) {
+    if (autoUrl.isNotEmpty) qualities['تلقائي'] = autoUrl;
+    for (final entry in websiteQualities.entries) {
       final k = entry.key;
       if (k.startsWith('_')) continue;
-      if (k.toLowerCase() != 'auto' && k != 'تلقائي') {
-        qualities[k] = entry.value;
-      }
+      if (k.toLowerCase() != 'auto' && k != 'تلقائي') qualities[k] = entry.value;
     }
-
     final activeQuality = _currentQualityLabel.toLowerCase() == 'auto'
         ? 'تلقائي'
         : _currentQualityLabel;
+
+    Widget choiceChip({
+      required String label,
+      required bool selected,
+      required VoidCallback onTap,
+    }) {
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(99),
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            decoration: BoxDecoration(
+              color: selected
+                  ? AppColors.primary.withValues(alpha: 0.16)
+                  : AppColors.surfaceElevated,
+              borderRadius: BorderRadius.circular(99),
+              border: Border.all(
+                color: selected ? AppColors.primary : AppColors.border,
+              ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: selected
+                    ? AppColors.primary
+                    : AppColors.textSecondary,
+                fontSize: 13,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                fontFamily: 'ThmanyahSans',
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     showModalBottomSheet(
       context: context,
@@ -1654,170 +1681,125 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           child: BackdropFilter(
             filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
-            child: Stack(
-              children: [
-                  Positioned.fill(
-                    child: Container(color: AppColors.surface),
-                  ),
-                  Container(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.of(context).size.height * 0.72,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.transparent,
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(24),
-                      ),
-                      border: Border.all(color: AppColors.border),
-                    ),
+            child: Container(
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                border: Border(top: BorderSide(color: AppColors.border)),
+              ),
+              child: SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
                   child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(height: 12),
-                  Container(
-                    width: 40,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.circular(2.5),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'الإعدادات',
-                    style: TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Expanded(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // --- Left Side: Speed ---
-                        Expanded(
-                          flex: 1,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Padding(
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: 20,
-                                  vertical: 8,
-                                ),
-                                child: Text(
-                                  'سرعة التشغيل',
-                                  style: TextStyle(
-                                    color: AppColors.textSecondary,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: ListView.builder(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    16,
-                                    0,
-                                    8,
-                                    20,
-                                  ),
-                                  physics: const BouncingScrollPhysics(),
-                                  itemCount: speeds.length,
-                                  itemBuilder: (context, index) {
-                                    final s = speeds[index];
-                                    return _buildSettingsSplitItem(
-                                      label: '${s}x',
-                                      isSelected: s == _playbackSpeed,
-                                      icon: CupertinoIcons.speedometer,
-                                      onTap: () {
-                                        unawaited(_applyPlaybackSpeed(s));
-                                        _playbackSpeed = s;
-                                        setState(() => _playbackSpeed = s);
-                                        setModalState(() {});
-                                      },
-                                    );
-                                  },
-                                ),
-                              ),
-                            ],
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: Colors.white24,
+                            borderRadius: BorderRadius.circular(2.5),
                           ),
                         ),
-
-                        // --- Divider ---
-                        if (!widget.isLocalPage)
-                          Container(
-                            width: 1,
-                            margin: const EdgeInsets.symmetric(vertical: 20),
-                            color: Colors.white.withValues(alpha: 0.08),
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          const Icon(
+                            CupertinoIcons.slider_horizontal_3,
+                            color: AppColors.primary,
+                            size: 18,
                           ),
-
-                        // --- Right Side: Quality ---
-                        if (!widget.isLocalPage)
-                          Expanded(
-                            flex: 2,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: 20,
-                                    vertical: 8,
-                                  ),
-                                  child: Text(
-                                    'الجودة',
-                                    style: TextStyle(
-                                      color: AppColors.textSecondary,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ),
-                                Expanded(
-                                  child: ListView.builder(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      8,
-                                      0,
-                                      16,
-                                      20,
-                                    ),
-                                    physics: const BouncingScrollPhysics(),
-                                    itemCount: qualities.length,
-                                    itemBuilder: (context, index) {
-                                      final entry = qualities.entries.elementAt(
-                                        index,
-                                      );
-                                      return _buildSettingsSplitItem(
-                                        label: entry.key,
-                                        isSelected: activeQuality == entry.key,
-                                        icon: CupertinoIcons.play_circle,
-                                        onTap: () {
-                                          Navigator.pop(ctx);
-                                          if (activeQuality != entry.key) {
-                                            _changeQuality(
-                                              entry.value,
-                                              entry.key,
-                                            );
-                                          }
-                                        },
-                                      );
-                                    },
-                                  ),
-                                ),
-                              ],
+                          const SizedBox(width: 8),
+                          const Expanded(
+                            child: Text(
+                              'الجودة والسرعة',
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                fontFamily: 'ThmanyahSans',
+                              ),
                             ),
                           ),
+                          GestureDetector(
+                            onTap: () => Navigator.pop(ctx),
+                            behavior: HitTestBehavior.opaque,
+                            child: const Padding(
+                              padding: EdgeInsets.all(4),
+                              child: Icon(
+                                CupertinoIcons.xmark,
+                                color: AppColors.textMuted,
+                                size: 18,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (!widget.isLocalPage && qualities.isNotEmpty) ...[
+                        const SizedBox(height: 22),
+                        const Text(
+                          'الجودة',
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 12.5,
+                            fontFamily: 'ThmanyahSans',
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final entry in qualities.entries)
+                              choiceChip(
+                                label: entry.key,
+                                selected: activeQuality == entry.key,
+                                onTap: () {
+                                  Navigator.pop(ctx);
+                                  if (activeQuality != entry.key) {
+                                    _changeQuality(entry.value, entry.key);
+                                  }
+                                },
+                              ),
+                          ],
+                        ),
                       ],
-                    ),
+                      const SizedBox(height: 22),
+                      const Text(
+                        'سرعة التشغيل',
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12.5,
+                          fontFamily: 'ThmanyahSans',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final speed in speeds)
+                            choiceChip(
+                              label: '${speed}x',
+                              selected: speed == _playbackSpeed,
+                              onTap: () {
+                                unawaited(_applyPlaybackSpeed(speed));
+                                _playbackSpeed = speed;
+                                setState(() => _playbackSpeed = speed);
+                                setModalState(() {});
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
-           ],
           ),
-         ),
         ),
       ),
     );
