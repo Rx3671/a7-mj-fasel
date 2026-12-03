@@ -359,6 +359,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _showBackwardSeek = false;
     _isChangingQuality = false;
     _currentQualityLabel = 'تلقائي';
+    // Every new playback starts in the stream's own frame, exactly like an
+    // episode; the viewer can still cycle cover/stretch from the player.
+    _videoFitMode = VideoFitMode.original;
     _positionNotifier.value = Duration.zero;
     _durationNotifier.value = Duration.zero;
     _bufferingNotifier.value = false;
@@ -2196,10 +2199,19 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                   // the surface instead of inheriting the video frame ratio.
                   Center(child: _buildCastingScreen())
                 else
-                  VideoFitFrame(
-                    mode: _videoFitMode,
-                    aspectRatio: _controller!.value.aspectRatio,
-                    child: VideoPlayer(_controller!),
+                  // The raw stream can report its real ratio after the first
+                  // frame. Rebuilding only on layout left films with a 2.39:1
+                  // frame stretched into the page's 16:9 guess (which read as
+                  // «full screen»); episodes happened to be 16:9 and looked
+                  // right. Listening to the controller keeps the original frame
+                  // exact for every content type.
+                  AnimatedBuilder(
+                    animation: _controller!,
+                    builder: (context, _) => VideoFitFrame(
+                      mode: _videoFitMode,
+                      aspectRatio: _controller!.value.aspectRatio,
+                      child: VideoPlayer(_controller!),
+                    ),
                   ),
 
               // === Gesture Zones ===
