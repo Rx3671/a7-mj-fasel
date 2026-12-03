@@ -707,7 +707,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     final now = DateTime.now();
     if (now.difference(_lastPositionPush) >= _positionPushInterval) {
       _lastPositionPush = now;
-      _positionNotifier.value = value.position;
+      // At the end, show the full runtime instead of a shorter last frame:
+      // HLS metadata can advertise more than the stream's final frame.
+      _positionNotifier.value = ResumeStore.savedEndPosition(
+        completed: value.isCompleted,
+        position: value.position,
+        duration: value.duration,
+      );
       _onVideoUpdate();
     }
 
@@ -1610,7 +1616,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       final duration = controller.value.duration;
       if (duration > Duration.zero) {
         final cue = ResumeStore.nextEpisodeCue(duration);
-        final shouldShow = controller.value.position >= cue;
+        // Completion counts too: a stream may end before the advertised
+        // duration, so the 3 % tail is never reached even though the episode
+        // is over.
+        final shouldShow =
+            controller.value.isCompleted || controller.value.position >= cue;
         if (shouldShow != _showNextEpisode) {
           _showNextEpisode = shouldShow;
           needsRebuild = true;
@@ -1707,10 +1717,22 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     final controller = _controller;
     if (controller == null) return;
 
-    final durationSeconds = controller.value.duration.inMilliseconds / 1000.0;
-    if (durationSeconds <= 0) return;
+    final value = controller.value;
+    final duration = value.duration;
+    if (duration <= Duration.zero) return;
 
-    final positionSeconds = controller.value.position.inMilliseconds / 1000.0;
+    // Completion is authoritative over the metadata. Some HLS streams report a
+    // duration longer than their last frame (the screenshot case: 49:10 of
+    // 50:55), so a position at the real end is under the 97 % rule and the
+    // title stayed "unfinished": the resume row was rewritten instead of moved
+    // to «تمت مشاهدتها», and the cloud got an unfinished/removal record.
+    final position = ResumeStore.savedEndPosition(
+      completed: value.isCompleted,
+      position: value.position,
+      duration: duration,
+    );
+    final durationSeconds = duration.inMilliseconds / 1000.0;
+    final positionSeconds = position.inMilliseconds / 1000.0;
     final percent = ((positionSeconds / durationSeconds) * 100).floor().clamp(
       0,
       100,
@@ -1764,8 +1786,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       final season = _resumeSeasonNumber();
       final episode = _resumeEpisodeNumber();
       final posterUrl = widget.posterUrl ?? _watchData?.posterUrl;
-      final position = controller.value.position;
-      final duration = controller.value.duration;
 
       final isSeries = _seriesHint() ?? (episode != null);
       final finished = ResumeStore.isFinishedPosition(position, duration);
@@ -2066,7 +2086,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     final url = _nextEpisodeUrl;
     if (url == null || _isTransitioningToNext) return;
     _cancelAutoplayTimer();
-    _saveAndSyncProgress(forced: true, pushCloud: true);
+    // Finish the current episode first: at the real end the position may be
+    // below the advertised duration, so the save coerces completion to 100 %
+    // and the finished row reaches both local storage and Firebase before the
+    // player is replaced.
+    _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
     _controller?.pause();
     setState(() => _isTransitioningToNext = true);
     final next = [

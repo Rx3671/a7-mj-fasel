@@ -104,4 +104,45 @@ void main() {
     await WatchlistStore.add(contentUrl: 'https://x/title/2', title: 'ب');
     expect(await WatchlistStore.ids(), {url, 'https://x/title/2'});
   });
+
+  test('cloud restore does not roll back an entry saved later', () async {
+    await WatchlistStore.add(contentUrl: url, title: 'أحدث');
+    final older = DateTime.now()
+        .subtract(const Duration(minutes: 5))
+        .toIso8601String();
+    await WatchlistStore.restore({
+      'url': url,
+      'title': 'أقدم',
+      'image': '',
+      'poster': '',
+      'at': older,
+    });
+    expect((await WatchlistStore.all()).single.title, 'أحدث');
+  });
+
+  test(
+    'cloud restore replaces an older entry and keeps the cached poster',
+    () async {
+      await WatchlistStore.add(
+        contentUrl: url,
+        title: 'قديم',
+        imageUrl: 'https://remote/p.jpg',
+      );
+      await WatchlistStore.setPoster(url, '/local/p.jpg');
+      final newer = DateTime.now()
+          .add(const Duration(minutes: 1))
+          .toIso8601String();
+      await WatchlistStore.restore({
+        'url': url,
+        'title': 'جديد',
+        'image': 'https://remote/new.jpg',
+        'poster': '',
+        'at': newer,
+      });
+      final entry = (await WatchlistStore.all()).single;
+      expect(entry.title, 'جديد');
+      // The device keeps its cached file instead of losing it to an empty field.
+      expect(entry.imageUrl, '/local/p.jpg');
+    },
+  );
 }

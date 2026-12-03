@@ -437,6 +437,45 @@ void main() {
     test('a zero next-episode cue never triggers', () {
       expect(ResumeStore.nextEpisodeCue(Duration.zero), Duration.zero);
     });
+
+    test('completion wins over a shorter advertised duration', () {
+      const advertised = Duration(minutes: 50, seconds: 55);
+      // The stream's last frame came at 49:10 while the metadata still claims
+      // 50:55; the end must be stored as 100 %, not as an unfinished 96 %.
+      const lastFrame = Duration(minutes: 49, seconds: 10);
+      final saved = ResumeStore.savedEndPosition(
+        completed: true,
+        position: lastFrame,
+        duration: advertised,
+      );
+      expect(saved, advertised);
+      expect(ResumeStore.isFinishedPosition(saved, advertised), isTrue);
+    });
+
+    test('a paused position is kept as is', () {
+      const position = Duration(minutes: 12);
+      const duration = Duration(minutes: 42);
+      expect(
+        ResumeStore.savedEndPosition(
+          completed: false,
+          position: position,
+          duration: duration,
+        ),
+        position,
+      );
+    });
+
+    test('completion with no duration keeps the raw position', () {
+      const position = Duration(minutes: 2);
+      expect(
+        ResumeStore.savedEndPosition(
+          completed: true,
+          position: position,
+          duration: Duration.zero,
+        ),
+        position,
+      );
+    });
   });
 
   group('list and limits', () {

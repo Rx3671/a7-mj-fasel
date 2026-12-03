@@ -134,6 +134,11 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
     // A bottom sheet, not a centred alert dialog.
     expect(find.byType(AlertDialog), findsNothing);
+    // And a compact one: it must not fill the screen like a page.
+    final sheetHeight = tester
+        .getSize(find.byType(RenewSubscriptionSheet))
+        .height;
+    expect(sheetHeight, lessThanOrEqualTo(400));
 
     await tester.enterText(find.byType(TextField), 'abc');
     await tester.tap(find.widgetWithText(ElevatedButton, 'تجديد'));

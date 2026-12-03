@@ -161,6 +161,20 @@ class ResumeStore {
     return entry.fraction >= nearEndFraction;
   }
 
+  /// Position to record for a playback that has just ended.
+  ///
+  /// Completion wins over the metadata: some HLS streams advertise more runtime
+  /// than their last frame, so the real end can be under [finishedFraction] and
+  /// would otherwise be stored as an unfinished resume point.
+  static Duration savedEndPosition({
+    required bool completed,
+    required Duration position,
+    required Duration duration,
+  }) {
+    if (completed && duration > Duration.zero) return duration;
+    return position;
+  }
+
   /// Position from which the player may offer the next episode.
   ///
   /// It is [finishedFraction] of the duration — the same point that counts the

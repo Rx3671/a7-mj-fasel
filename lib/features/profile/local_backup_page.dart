@@ -33,13 +33,20 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
   void initState() {
     super.initState();
     AdminSyncMode.instance.accountSync.addListener(_onSyncPermissionChanged);
+    AdminSyncMode.instance.enabled.addListener(_onSyncPermissionChanged);
     _probeServer();
   }
 
   void _onSyncPermissionChanged() {
     if (!mounted) return;
-    setState(() => _syncAllowed = AdminSyncMode.instance.accountSync.value);
+    setState(() => _syncAllowed = _syncCurrentlyAllowed);
   }
+
+  /// Manual sync needs both operator switches: the account-sync permission and
+  /// the app not being in local-only mode (which stops every Firebase write).
+  bool get _syncCurrentlyAllowed =>
+      AdminSyncMode.instance.accountSync.value &&
+      !AdminSyncMode.instance.enabled.value;
 
   /// The cloud-sync action is only allowed while the subscription service (the
   /// authority for accounts) answers; otherwise it stays disabled instead of
@@ -74,7 +81,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     setState(() {
       _serverUp = up;
       _checkingServer = false;
-      _syncAllowed = AdminSyncMode.instance.accountSync.value;
+      _syncAllowed = _syncCurrentlyAllowed;
       _hasChanges = changes;
       _checkingChanges = false;
     });
@@ -83,13 +90,19 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
   @override
   void dispose() {
     AdminSyncMode.instance.accountSync.removeListener(_onSyncPermissionChanged);
+    AdminSyncMode.instance.enabled.removeListener(_onSyncPermissionChanged);
     super.dispose();
   }
 
   Future<void> _syncCloud() async {
     if (_busy || !_serverUp) return;
-    if (!AdminSyncMode.instance.accountSync.value) {
-      _notify('المزامنة موقوفة من لوحة الإدارة', NotificationType.warning);
+    if (!_syncCurrentlyAllowed) {
+      _notify(
+        AdminSyncMode.instance.enabled.value
+            ? 'المزامنة موقوفة: التطبيق في وضع الحفظ المحلي'
+            : 'المزامنة موقوفة من لوحة الإدارة',
+        NotificationType.warning,
+      );
       return;
     }
     // One press per change set: without new local data the same document would
@@ -103,10 +116,17 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     setState(() => _busy = true);
     try {
       await CloudAccount.instance.reconcileLocalToCloud();
-      final changes = await CloudAccount.instance.hasUnsyncedLocalChanges();
+      // `syncNow` swallows a failed write (it retries in the background), so the
+      // result is read from the fingerprint instead of assumed.
+      final pending = await CloudAccount.instance.hasUnsyncedLocalChanges();
       if (!mounted) return;
-      setState(() => _hasChanges = changes);
-      _notify('تمت مزامنة أحدث البيانات مع حسابك', NotificationType.success);
+      setState(() => _hasChanges = pending);
+      _notify(
+        pending
+            ? 'لم تكتمل المزامنة بعد، وستُعاد المحاولة تلقائيًا'
+            : 'تمت مزامنة أحدث البيانات مع حسابك',
+        pending ? NotificationType.warning : NotificationType.success,
+      );
     } catch (_) {
       if (!mounted) return;
       _notify('تعذّرت المزامنة، حاول لاحقًا', NotificationType.error);
@@ -244,7 +264,9 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
                   : !_serverUp
                   ? 'غير متاح الآن — خدمة الحساب لا تستجيب'
                   : !_syncAllowed
-                  ? 'موقوفة من لوحة الإدارة'
+                  ? (AdminSyncMode.instance.enabled.value
+                        ? 'موقوفة: التطبيق في وضع الحفظ المحلي'
+                        : 'موقوفة من لوحة الإدارة')
                   : _checkingChanges
                   ? 'جارٍ التحقق من التغييرات…'
                   : !_hasChanges

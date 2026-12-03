@@ -85,7 +85,8 @@ class WatchlistStore {
     final items = await _read();
     final list = items.values.toList()
       ..sort(
-        (a, b) => (b['at']?.toString() ?? '').compareTo(a['at']?.toString() ?? ''),
+        (a, b) =>
+            (b['at']?.toString() ?? '').compareTo(a['at']?.toString() ?? ''),
       );
 
     return list.map((raw) {
@@ -122,14 +123,37 @@ class WatchlistStore {
   }
 
   /// Restores an entry map straight into the store (cloud hydration).
+  ///
+  /// Newest wins on the entry's own `at` timestamp, so pulling the cloud can
+  /// never roll back an entry this device saved after the snapshot was taken.
+  /// The cached poster path stays when the incoming copy has none.
   static Future<void> restore(Map<String, dynamic> json) async {
     final url = json['url']?.toString();
     if (url == null || url.isEmpty) return;
     final items = await _read();
-    items[url] = Map<String, dynamic>.from(json);
+    final existing = items[url];
+    if (existing != null) {
+      final incomingAt = DateTime.tryParse(json['at']?.toString() ?? '');
+      final currentAt = DateTime.tryParse(existing['at']?.toString() ?? '');
+      if (incomingAt != null &&
+          currentAt != null &&
+          !incomingAt.isAfter(currentAt)) {
+        return;
+      }
+      final incoming = Map<String, dynamic>.from(json);
+      final poster = incoming['poster']?.toString() ?? '';
+      if (poster.isEmpty) {
+        final cached = existing['poster']?.toString() ?? '';
+        if (cached.isNotEmpty) incoming['poster'] = cached;
+      }
+      items[url] = incoming;
+    } else {
+      items[url] = Map<String, dynamic>.from(json);
+    }
     // Hydration: restoring from the cloud must not write the same data back.
     await _write(items, syncCloud: false);
   }
+
   static Future<Map<String, Map<String, dynamic>>> _read() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kList);

@@ -14,12 +14,18 @@ Future<bool?> showRenewSubscriptionSheet(
   BuildContext context, {
   required Future<SubscriptionSnapshot> Function(String code) onSubmit,
 }) {
+  // Compact on purpose: on a landscape phone the screen is only ~430 pt tall,
+  // and a sheet that fills it read as a page. The cap keeps it a short card;
+  // the body scrolls when the keyboard is up.
+  final screenHeight = MediaQuery.sizeOf(context).height;
+  final maxHeight = (screenHeight * 0.62).clamp(250.0, 400.0);
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
     barrierColor: const Color(0x99000000),
+    constraints: BoxConstraints(maxWidth: 560, maxHeight: maxHeight),
     builder: (_) => RenewSubscriptionSheet(onSubmit: onSubmit),
   );
 }
@@ -110,15 +116,15 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
           ),
           child: SafeArea(
             top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(22, 10, 22, 16),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 14),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Center(
                     child: Container(
-                      width: 38,
+                      width: 36,
                       height: 4,
                       decoration: BoxDecoration(
                         color: Colors.white24,
@@ -126,7 +132,7 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                       ),
                     ),
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       const Expanded(
@@ -134,7 +140,7 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                           'تجديد الاشتراك',
                           style: TextStyle(
                             color: AppColors.textPrimary,
-                            fontSize: 17,
+                            fontSize: 16,
                             fontWeight: FontWeight.w700,
                             fontFamily: 'ThmanyahSans',
                           ),
@@ -147,37 +153,35 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                         icon: const Icon(
                           CupertinoIcons.xmark,
                           color: AppColors.textSecondary,
-                          size: 18,
+                          size: 17,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 36,
+                          minHeight: 36,
                         ),
                         tooltip: 'إغلاق',
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 2),
                   const Text(
                     'أدخل كود التجديد لمواصلة المشاهدة.',
                     style: TextStyle(
                       color: AppColors.textSecondary,
-                      fontSize: 13,
-                      height: 1.6,
+                      fontSize: 12.5,
+                      height: 1.5,
                       fontFamily: 'ThmanyahSans',
                     ),
                   ),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'كود التجديد',
-                    style: TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12,
-                      fontFamily: 'ThmanyahSans',
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: _controller,
                     enabled: !_checking,
                     autofocus: true,
                     textDirection: TextDirection.ltr,
+                    textAlignVertical: TextAlignVertical.center,
                     autocorrect: false,
                     enableSuggestions: false,
                     maxLength: 15,
@@ -196,6 +200,11 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                         fontFamily: 'ThmanyahSans',
                       ),
                       counterText: '',
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 14,
+                      ),
                       filled: true,
                       fillColor: AppColors.background,
                       border: OutlineInputBorder(
@@ -214,7 +223,7 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                     onSubmitted: (_) => _submit(),
                   ),
                   if (_error != null) ...[
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                     Text(
                       _error!,
                       style: const TextStyle(
@@ -225,9 +234,9 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                       ),
                     ),
                   ],
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 14),
                   SizedBox(
-                    height: 50,
+                    height: 48,
                     child: ElevatedButton(
                       onPressed: _checking ? null : _submit,
                       style: ElevatedButton.styleFrom(
@@ -249,19 +258,6 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                                 fontFamily: 'ThmanyahSans',
                               ),
                             ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: _checking
-                        ? null
-                        : () => Navigator.of(context).pop(false),
-                    child: const Text(
-                      'إلغاء',
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 13,
-                        fontFamily: 'ThmanyahSans',
-                      ),
                     ),
                   ),
                 ],
