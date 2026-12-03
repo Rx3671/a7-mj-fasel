@@ -319,7 +319,19 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     try {
       final result = await access.startSession(user);
       if (result.status == SubscriptionStatus.unavailable) {
-        return 'تعذّر الاتصال بخادم الاشتراك. تحقق من الاتصال وحاول مجددًا.';
+        // Signing in only means "you may browse". The player re-checks the
+        // subscription server before any stream, so an unreachable server must
+        // not keep the viewer out of the app.
+        if (mounted) {
+          TopNotification.show(
+            context,
+            title: 'التحقق من الاشتراك',
+            message:
+                'تعذّر الاتصال بخادم الاشتراك. يمكنك التصفح، والتشغيل يتطلب التحقق.',
+            type: NotificationType.warning,
+          );
+        }
+        return null;
       }
       if (result.otherDeviceSignedOut && mounted) {
         TopNotification.show(

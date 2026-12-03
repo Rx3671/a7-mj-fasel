@@ -162,7 +162,12 @@ class LocalAccountStore {
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final mail = email.trim().toLowerCase();
-    final existing = await current();
+    final stored = await current();
+    // A different Google address is a different identity on this device: its
+    // own profile, activation state and lists, never the previous account's.
+    final existing = stored != null && stored.email.trim().toLowerCase() == mail
+        ? stored
+        : null;
     final cloud = existing == null
         ? await CloudAccount.instance.fetchProfile()
         : null;

@@ -35,6 +35,19 @@ class GoogleAuthResult {
   bool get isSuccess => status == GoogleAuthStatus.success;
 }
 
+/// What a completed Google consent means for this device.
+enum GoogleAccountFlow {
+  /// A known account (locally or in the cloud): open the app; playback still
+  /// needs an active subscription.
+  existingSignIn,
+
+  /// A Google sign-up that stopped before redeeming a code: finish activation.
+  finishSignUp,
+
+  /// First time this identity is seen: profile step, then the code.
+  newSignUp,
+}
+
 /// Google sign-in through Firebase Auth.
 ///
 /// Coexists with the manual on-device account: this is the cloud path, where the
@@ -75,6 +88,23 @@ class GoogleAuth {
   Future<bool> canEnter() async {
     if (!await CloudAccount.instance.init()) return false;
     return currentUser != null;
+  }
+
+  /// Pure decision used by [signIn]; exposed so the rule is testable without
+  /// Firebase or a Google consent sheet.
+  static GoogleAccountFlow flowFor({
+    required bool localMatches,
+    required bool localActivated,
+    required bool cloudAccountExists,
+  }) {
+    if (localMatches) {
+      return localActivated
+          ? GoogleAccountFlow.existingSignIn
+          : GoogleAccountFlow.finishSignUp;
+    }
+    return cloudAccountExists
+        ? GoogleAccountFlow.existingSignIn
+        : GoogleAccountFlow.newSignUp;
   }
 
   /// Runs the Google consent flow and signs into Firebase with the result.
@@ -119,19 +149,26 @@ class GoogleAuth {
       final googleName = (user.displayName ?? account.displayName ?? '').trim();
       final googleAvatar = user.photoURL ?? account.photoUrl ?? '';
       final existing = await LocalAccountStore.current();
-      final returning =
+      final localMatches =
           email.isNotEmpty &&
           existing != null &&
           existing.email.trim().toLowerCase() == email;
+      // A Google identity with no profile document is new to the product: it
+      // signs up (profile step + code). One with a document is signing in on
+      // this device: it may browse, and only playback asks for a code.
+      final cloudAccountExists = localMatches
+          ? true
+          : await CloudAccount.instance.hasExistingAccount();
+      final flow = flowFor(
+        localMatches: localMatches,
+        localActivated: existing?.activated ?? true,
+        cloudAccountExists: cloudAccountExists,
+      );
 
       late final String name;
       late final String avatarUrl;
       var activated = true;
-      if (returning) {
-        name = existing.name;
-        avatarUrl = existing.avatarUrl;
-        activated = existing.activated;
-      } else {
+      if (flow == GoogleAccountFlow.newSignUp) {
         GoogleProfileChoice? choice;
         if (chooseProfile != null) {
           choice = await chooseProfile(
@@ -154,9 +191,22 @@ class GoogleAuth {
                 ? LocalAccountStore.suggestedName(email)
                 : googleName);
         avatarUrl = choice?.avatarUrl ?? googleAvatar;
-        // A Google account bound for the first time is a sign-up: it needs the
-        // code before the content opens.
+        // A brand-new Google identity is a sign-up: the code is required before
+        // the app opens.
         activated = !SubscriptionAccess.configured;
+      } else if (flow == GoogleAccountFlow.finishSignUp) {
+        // A Google sign-up that stopped at the code step earlier: keep its
+        // profile and its pending state, so activation is still required.
+        name = existing!.name;
+        avatarUrl = existing.avatarUrl;
+        activated = existing.activated;
+      } else {
+        // Known account signing in: the local record (when there is one) wins
+        // inside [LocalAccountStore.mirrorGoogleAccount]; otherwise the cloud
+        // profile does. The app opens for browsing; playback still asks the
+        // subscription server.
+        name = existing?.name ?? googleName;
+        avatarUrl = existing?.avatarUrl ?? googleAvatar;
       }
 
       final bindingError = await LocalAccountStore.mirrorGoogleAccount(
@@ -174,7 +224,7 @@ class GoogleAuth {
       }
       unawaited(CloudAccount.instance.hydratePlayback());
 
-      debugPrint('[GoogleAuth] signed in as $email (new: ${!returning})');
+      debugPrint('[GoogleAuth] $flow for $email');
       return GoogleAuthResult(GoogleAuthStatus.success, email: email);
     } on PlatformException catch (e) {
       debugPrint('[GoogleAuth] platform exception: ${e.code} ${e.message}');

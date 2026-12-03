@@ -93,4 +93,42 @@ void main() {
     expect(account!.activated, isTrue);
     expect(await LocalAccountStore.needsActivation(), isFalse);
   });
+
+  test('a pending Google sign-up stays pending on the next attempt', () async {
+    SharedPreferences.setMockInitialValues({
+      'local_account': jsonEncode({
+        ...accountJson(activated: false),
+        'email': 'google@example.com',
+      }),
+    });
+    await LocalAccountStore.mirrorGoogleAccount(
+      email: 'google@example.com',
+      name: 'Google Viewer',
+      avatarUrl: '',
+      activated: true,
+    );
+    final account = await LocalAccountStore.current();
+    expect(account!.activated, isFalse);
+    expect(await LocalAccountStore.needsActivation(), isTrue);
+  });
+
+  test('a different Google address replaces the previous profile', () async {
+    SharedPreferences.setMockInitialValues({
+      'local_account': jsonEncode({
+        ...accountJson(activated: true),
+        'email': 'old@example.com',
+        'name': 'Old Name',
+      }),
+    });
+    await LocalAccountStore.mirrorGoogleAccount(
+      email: 'new@example.com',
+      name: 'New Name',
+      avatarUrl: '',
+      activated: true,
+    );
+    final account = await LocalAccountStore.current();
+    expect(account!.email, 'new@example.com');
+    expect(account.name, 'New Name');
+    expect(account.activated, isTrue);
+  });
 }
