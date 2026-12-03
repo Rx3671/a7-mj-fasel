@@ -37,28 +37,33 @@ class WelcomePage extends StatelessWidget {
   static const List<({IconData icon, String title, String body})> _features = [
     (
       icon: CupertinoIcons.play_rectangle,
-      title: 'أفلام ومسلسلات وأنمي',
-      body: 'شاهد بجودات متعددة لتختار ما يناسب اتصالك.',
+      title: 'أفلام ومسلسلات وأنمي وبرامج',
+      body: 'مكتبة متنوعة بجودات متعددة تختار منها ما يناسب اتصالك.',
+    ),
+    (
+      icon: CupertinoIcons.search,
+      title: 'بحث دقيق بالاسم',
+      body: 'ابحث باسم العمل كما هو، ويدعم الفواصل مثل النقطتين والشرطة.',
     ),
     (
       icon: CupertinoIcons.gobackward,
-      title: 'إكمال المشاهدة',
-      body: 'يستأنف من آخر ثانية توقفت عندها، لكل حلقة على حدة.',
+      title: 'أكمل من حيث توقفت',
+      body: 'زر «أكمل الحلقة» يعيدك إلى نفس الحلقة والثانية التي توقفت عندها.',
     ),
     (
       icon: CupertinoIcons.bookmark,
       title: 'قائمتي',
-      body: 'احفظ ما يعجبك من الأفلام والمسلسلات والأنمي والبرامج.',
+      body: 'احفظ الأفلام والمسلسلات والأنمي والبرامج للرجوع إليها بسرعة.',
+    ),
+    (
+      icon: CupertinoIcons.device_phone_portrait,
+      title: 'حساب واشتراك ومزامنة',
+      body: 'اشتراك يفعّل التطبيق، وحساب يُزامن قائمتك ومتابعتك بين أجهزتك.',
     ),
     (
       icon: CupertinoIcons.cloud_download,
-      title: 'التحميلات (لاحقاً يتم تفعيلها)',
-      body: 'تنزيل الحلقات والأفلام للمشاهدة لاحقاً — قيد التطوير.',
-    ),
-    (
-      icon: CupertinoIcons.person_crop_circle,
-      title: 'حساب ومزامنة سحابية',
-      body: 'سجّل عبر Google أو بحسابك، وتُزامَن قائمتك ومتابعتك تلقائياً.',
+      title: 'التحميلات — قريبًا',
+      body: 'تنزيل الحلقات والأفلام للمشاهدة دون اتصال قيد التطوير.',
     ),
   ];
 
@@ -109,7 +114,8 @@ class WelcomePage extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'هذه أول مرة تفتح فيها التطبيق — وهذه أهم ما فيه.',
+                      'شاهد أحدث الأفلام والمسلسلات، تابع حلقاتك من حيث توقفت، '
+                      'وابقَ على اطلاع بمكتبتك في مكان واحد.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: AppColors.textSecondary,
@@ -204,7 +210,7 @@ class WelcomePage extends StatelessWidget {
                       shape: const StadiumBorder(),
                     ),
                     child: const Text(
-                      'ابدأ الآن',
+                      'ابدأ المشاهدة',
                       style: TextStyle(
                         fontSize: 15.5,
                         fontWeight: FontWeight.bold,

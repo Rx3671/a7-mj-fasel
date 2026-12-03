@@ -136,12 +136,12 @@ class _TopNotificationWidgetState extends State<_TopNotificationWidget>
     final accentColor = _getAccentColor();
 
     return Positioned(
-      top: safeAreaTop + 10,
+      top: safeAreaTop + 8,
       left: 0,
       right: 0,
       child: Center(
         child: Container(
-          constraints: const BoxConstraints(maxWidth: 450),
+          constraints: const BoxConstraints(maxWidth: 380),
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Material(
             color: Colors.transparent,
@@ -160,97 +160,111 @@ class _TopNotificationWidgetState extends State<_TopNotificationWidget>
                   _autoDismissTimer?.cancel();
                   _dismiss();
                 },
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 16.0, sigmaY: 16.0),
-                    child: Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.6),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.1),
-                        ),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: accentColor.withValues(alpha: 0.15),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(
-                              _getIconData(),
-                              color: accentColor,
-                              size: 24,
-                            ),
+                child: Directionality(
+                  textDirection: TextDirection.rtl,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 12.0, sigmaY: 12.0),
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF1C1C1E).withValues(alpha: 0.94),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.08),
                           ),
-                          const SizedBox(width: 16),
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (widget.title != null) ...[
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(6),
+                              decoration: BoxDecoration(
+                                color: accentColor.withValues(alpha: 0.14),
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                _getIconData(),
+                                color: accentColor,
+                                size: 16,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  if (widget.title != null) ...[
+                                    Text(
+                                      widget.title!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13,
+                                        height: 1.25,
+                                        fontFamily: 'ThmanyahSans',
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                  ],
                                   Text(
-                                    widget.title!,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 16,
+                                    widget.message,
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white.withValues(alpha: 0.85),
+                                      fontSize: 12.5,
+                                      height: 1.35,
+                                      fontWeight: widget.title != null
+                                          ? FontWeight.w400
+                                          : FontWeight.w500,
+                                      fontFamily: 'ThmanyahSans',
                                     ),
                                   ),
-                                  const SizedBox(height: 4),
                                 ],
-                                Text(
-                                  widget.message,
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.9),
-                                    fontSize: widget.title != null ? 14 : 15,
-                                    fontWeight: widget.title != null
-                                        ? FontWeight.normal
-                                        : FontWeight.w500,
+                              ),
+                            ),
+                            if (widget.onAction != null &&
+                                widget.actionLabel != null) ...[
+                              const SizedBox(width: 6),
+                              TextButton(
+                                onPressed: () {
+                                  _autoDismissTimer?.cancel();
+                                  _dismiss();
+                                  widget.onAction!();
+                                },
+                                style: TextButton.styleFrom(
+                                  backgroundColor: accentColor.withValues(
+                                    alpha: 0.18,
+                                  ),
+                                  foregroundColor: accentColor,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: Text(
+                                  widget.actionLabel!,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 12,
+                                    fontFamily: 'ThmanyahSans',
                                   ),
                                 ),
-                              ],
-                            ),
-                          ),
-                          if (widget.onAction != null &&
-                              widget.actionLabel != null) ...[
-                            const SizedBox(width: 8),
-                            TextButton(
-                              onPressed: () {
-                                _autoDismissTimer?.cancel();
-                                _dismiss();
-                                widget.onAction!();
-                              },
-                              style: TextButton.styleFrom(
-                                backgroundColor: accentColor.withValues(
-                                  alpha: 0.2,
-                                ),
-                                foregroundColor: accentColor,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                                minimumSize: Size.zero,
                               ),
-                              child: Text(
-                                widget.actionLabel!,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ),

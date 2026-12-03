@@ -20,6 +20,9 @@ class EpisodesSection extends StatefulWidget {
   final String? initialSeasonId;
   final String? highlightEpisodeUrl;
 
+  /// Newest resume point for this title; marks the episode with an «أكمل» badge.
+  final ResumeEntry? resumeEntry;
+
   const EpisodesSection({
     super.key,
     required this.details,
@@ -27,6 +30,7 @@ class EpisodesSection extends StatefulWidget {
     required this.movie,
     this.initialSeasonId,
     this.highlightEpisodeUrl,
+    this.resumeEntry,
   });
 
   @override
@@ -70,6 +74,22 @@ class _EpisodesSectionState extends State<EpisodesSection> {
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
     });
+  }
+
+  @override
+  void didUpdateWidget(covariant EpisodesSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final incoming = widget.initialSeasonId;
+    if (incoming != null &&
+        incoming != _selectedSeasonId &&
+        widget.details.seasons.any((season) => season.id == incoming)) {
+      setState(() => _selectedSeasonId = incoming);
+      if (incoming != widget.details.seasons.first.id) {
+        _loadInitialSeason();
+      } else {
+        _scheduleScrollToHighlight();
+      }
+    }
   }
 
   @override
@@ -238,6 +258,8 @@ class _EpisodesSectionState extends State<EpisodesSection> {
     );
   }
 
+  // Kept for when downloads ship; the list shows a disabled icon for now.
+  // ignore: unused_element
   void _startDownloadFlow(Episode ep) async {
     if (_loadingDownloads.contains(ep.watchUrl)) return;
 
@@ -859,6 +881,17 @@ class _EpisodesSectionState extends State<EpisodesSection> {
 
   Widget _buildEpisodeCard(Episode ep) {
     final isHighlighted = _matchesHighlight(ep.watchUrl);
+    final resume = widget.resumeEntry;
+    final epNumber =
+        MirrorStreamService.parseEpisodeMarkers(ep.title).episode ??
+        MirrorStreamService.parseEpisodeMarkers(
+          Uri.decodeFull(ep.watchUrl).replaceAll(RegExp(r'[-–_]'), ' '),
+        ).episode;
+    final showResumeBadge = resume?.episode != null &&
+        epNumber == resume!.episode &&
+        (resume.season == null ||
+            _seasonNumber == null ||
+            resume.season == _seasonNumber);
 
     return Container(
       decoration: isHighlighted
@@ -930,6 +963,31 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                             ),
                           ),
                         ),
+                        // Resume badge on the poster corner.
+                        if (showResumeBadge)
+                          Positioned(
+                            top: 4,
+                            left: 4,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.primary,
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: const Text(
+                                'أكمل',
+                                style: TextStyle(
+                                  color: Colors.black,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                  fontFamily: 'ThmanyahSans',
+                                ),
+                              ),
+                            ),
+                          ),
                         // Duration badge
                         if (ep.duration != null && ep.duration!.isNotEmpty)
                           Positioned(
@@ -976,43 +1034,22 @@ class _EpisodesSectionState extends State<EpisodesSection> {
               ),
             ),
           ),
-          // Download Status / Button
-          AnimatedBuilder(
-            animation: DownloadManager(),
-            builder: (context, _) {
-              final task = DownloadManager().getTaskByUrl(ep.watchUrl);
-              final isDownloaded = task?.state == DownloadState.completed;
-              final isDownloading =
-                  task?.state == DownloadState.downloading ||
-                  task?.state == DownloadState.queued;
-              final isLoadingData = _loadingDownloads.contains(ep.watchUrl);
-
-              if (isDownloaded) {
-                return const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 14.0),
-                  child: Icon(
-                    CupertinoIcons.checkmark_alt_circle_fill,
-                    color: Colors.white,
-                    size: 22,
-                  ),
-                );
-              } else if (isDownloading || isLoadingData) {
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                  child: AppLoader(size: AppLoader.tiny, centered: false),
-                );
-              } else {
-                return CupertinoButton(
-                  padding: const EdgeInsets.symmetric(horizontal: 14.0),
-                  onPressed: () => _startDownloadFlow(ep),
-                  child: const Icon(
-                    CupertinoIcons.cloud_download,
-                    color: Colors.white,
-                    size: 24,
-                  ),
-                );
-              }
+          // Download is intentionally disabled until the feature ships.
+          CupertinoButton(
+            padding: const EdgeInsets.symmetric(horizontal: 14.0),
+            onPressed: () {
+              TopNotification.show(
+                context,
+                title: 'التحميلات',
+                message: 'التحميل تحت التطوير',
+                type: NotificationType.info,
+              );
             },
+            child: Icon(
+              CupertinoIcons.cloud_download,
+              color: Colors.white.withValues(alpha: 0.35),
+              size: 24,
+            ),
           ),
         ],
       ),

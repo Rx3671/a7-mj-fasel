@@ -17,27 +17,30 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       fit: StackFit.expand,
       children: [
         // A quiet still from the title instead of an animated background: the
-        // poster does the work at low opacity, the type carries the screen.
+        // poster does the work, the type carries the screen. It fills its frame
+        // (no zoom/crop) and the scrim stays light enough to read the artwork.
         const ColoredBox(color: Color(0xFF0B0B0C)),
         if (poster != null && poster.isNotEmpty)
           Opacity(
-            opacity: 0.18,
-            child: AppCachedImage(imageUrl: poster, fit: BoxFit.cover),
+            opacity: 0.35,
+            child: AppCachedImage(imageUrl: poster, fit: BoxFit.fill),
           ),
-        const ColoredBox(color: Color(0xB3000000)),
+        const ColoredBox(color: Color(0x66000000)),
         Center(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (title.isNotEmpty)
-                  _PulsingTitle(
-                    text: title,
-                    // A loading screen is mostly empty, so the name carries it.
-                    fontSize: MediaQuery.sizeOf(context).width < 600 ? 24 : 30,
-                  ),
-                if (title.isNotEmpty) const SizedBox(height: 6),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (title.isNotEmpty)
+                    _PulsingTitle(
+                      text: title,
+                      // A loading screen is mostly empty, so the name carries it.
+                      fontSize: MediaQuery.sizeOf(context).width < 600 ? 24 : 30,
+                    ),
+                  if (title.isNotEmpty) const SizedBox(height: 6),
                 Text(
                   episodeLabel,
                   textAlign: TextAlign.center,
@@ -50,6 +53,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 const SizedBox(height: 24),
                 const AppLoader(size: AppLoader.small, centered: false),
               ],
+            ),
             ),
           ),
         ),
@@ -3217,7 +3221,8 @@ class _PulsingTitleState extends State<_PulsingTitle>
       },
       child: Text(
         widget.text,
-        maxLines: 1,
+        maxLines: 2,
+        softWrap: true,
         overflow: TextOverflow.ellipsis,
         textAlign: TextAlign.center,
         style: TextStyle(

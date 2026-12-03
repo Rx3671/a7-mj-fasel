@@ -7,6 +7,7 @@ import 'package:fasel_plus/core/extensions/layout_extension.dart';
 import 'package:fasel_plus/core/navigation/route_observer.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
 
@@ -54,10 +55,15 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
   String? _initialSeasonId;
   String? _highlightEpisodeUrl;
 
+  /// Newest local resume point for this title, used to turn the watch button
+  /// into «أكمل الحلقة» and resume the exact episode and second.
+  ResumeEntry? _resumeEntry;
+
   @override
   void initState() {
     super.initState();
     _loadDetails();
+    _loadResumeEntry();
   }
 
   @override
@@ -75,6 +81,72 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
   @override
   void didPushNext() {
     _stopTrailer();
+  }
+
+  /// Returning from the player refreshes the resume point, so the button and its
+  /// episode stay in sync with what was just watched.
+  @override
+  void didPopNext() {
+    _loadResumeEntry();
+  }
+
+  Future<void> _loadResumeEntry() async {
+    try {
+      final entries = await ResumeStore.all();
+      if (!mounted) return;
+      final title = _normalizedTitle(_details?.title ?? widget.movie.title);
+      final isSeries = _details?.isSeries ?? false;
+      ResumeEntry? match;
+      for (final entry in entries) {
+        if (entry.isSeries != isSeries) continue;
+        if (_normalizedTitle(entry.title) != title) continue;
+        if (isSeries && entry.episode == null) continue;
+        match = entry;
+        break;
+      }
+      if (!mounted) return;
+      setState(() {
+        _resumeEntry = match;
+        // Keep the episode list on the season the viewer is resuming and mark
+        // the exact episode.
+        final details = _details;
+        if (match != null &&
+            details != null &&
+            details.isSeries &&
+            match.season != null) {
+          for (var i = 0; i < details.seasons.length; i++) {
+            final season = details.seasons[i];
+            if (MirrorStreamService.seasonNumberForLabel(season.name, i) ==
+                match.season) {
+              _initialSeasonId = season.id;
+              if (match.watchUrl != null) {
+                _highlightEpisodeUrl = match.watchUrl;
+              }
+              break;
+            }
+          }
+        }
+      });
+    } catch (_) {
+      // Resume metadata is an enhancement; the page still works without it.
+    }
+  }
+
+  static String _normalizedTitle(String value) {
+    // Stored resume titles may still carry the season/episode suffix and the
+    // type prefix; compare only the work's name so older entries match too.
+    var title = MirrorStreamService.searchTitleFrom(value);
+    title = title.replaceFirst(
+      RegExp(
+        r'^(مسلسل|فيلم|مسلسلة|برنامج|انمي|أنمي|movie|series)\s+',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    return title
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\s\-:–—]+'), ' ')
+        .trim();
   }
 
   @override
@@ -96,6 +168,9 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
         _details = details;
         _isLoading = false;
       });
+
+      // Resume metadata depends on the content type, which is only known now.
+      _loadResumeEntry();
 
       // Auto-select season/episode for continue watching navigation
       if (details != null && details.isSeries) {
@@ -252,19 +327,29 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
     });
   }
 
-  void _openWatchLink(String url) {
+  void _openWatchLink(
+    String url, {
+    String? subtitle,
+    int? season,
+    int? episode,
+  }) {
     _stopTrailer();
-
-
+    final markers = MirrorStreamService.parseEpisodeMarkers(
+      '${subtitle ?? ''} '
+      '${Uri.decodeFull(url).replaceAll(RegExp(r'[-–_]'), ' ')}',
+    );
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (context) => VideoPlayerPage(
           service: widget.service,
           watchUrl: url,
-          title: widget.movie.title,
+          title: _details?.title ?? widget.movie.title,
+          subtitle: subtitle,
           posterUrl: _details?.imageUrl ?? widget.movie.imageUrl,
           dataType: _details?.isSeries == true ? 'series' : 'movie',
+          season: season ?? markers.season,
+          episode: episode ?? markers.episode,
         ),
       ),
     );
@@ -313,6 +398,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
       );
     }
 
+    final resumeEntry = _resumeEntry;
     return Scaffold(
       // AppColors.background, not pure black: the hero gradient fades into
       // this exact colour. A pure-black page left a visible seam under it.
@@ -759,13 +845,14 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                     final uri = Uri.tryParse(
                                       widget.movie.contentUrl,
                                     );
-                                    if (uri != null &&
+                                    final explicitEpisode = uri != null &&
                                         (uri.queryParameters.containsKey(
                                               'episode_id',
                                             ) ||
                                             uri.queryParameters.containsKey(
                                               'playback',
-                                            ))) {
+                                            ));
+                                    if (explicitEpisode) {
                                       _openWatchLink(
                                         widget.movie.contentUrl,
                                       );
@@ -773,26 +860,56 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                     }
 
                                     if (_details!.isSeries) {
+                                      // Resume the exact episode and second the
+                                      // viewer stopped at.
+                                      final resume = resumeEntry;
+                                      final resumeUrl = resume?.watchUrl;
+                                      if (resume != null &&
+                                          resumeUrl != null &&
+                                          resumeUrl.isNotEmpty) {
+                                        _openWatchLink(
+                                          resumeUrl,
+                                          subtitle:
+                                              'الحلقة ${resume.episode ?? ''}',
+                                          season: resume.season,
+                                          episode: resume.episode,
+                                        );
+                                        return;
+                                      }
                                       _playFirstEpisode();
                                     } else if (_details!.watchUrl != null) {
                                       _openWatchLink(_details!.watchUrl!);
                                     }
                                   },
                                   title: _details!.isSeries
-                                      ? ((Uri.tryParse(widget.movie.contentUrl)
-                                                  ?.queryParameters
-                                                  .containsKey('episode_id') ??
-                                              false)
-                                          ? 'شاهد الحلقة'
-                                          : 'شاهد الآن')
+                                      ? (resumeEntry != null
+                                            ? 'أكمل الحلقة'
+                                            : (Uri.tryParse(
+                                                            widget
+                                                                .movie
+                                                                .contentUrl,
+                                                          )?.queryParameters
+                                                          .containsKey(
+                                                            'episode_id',
+                                                          ) ??
+                                                      false)
+                                            ? 'شاهد الحلقة'
+                                            : 'شاهد الآن')
                                       : 'تشغيل الفيلم',
                                   subtitle: _details!.isSeries
-                                      ? ((Uri.tryParse(widget.movie.contentUrl)
-                                                  ?.queryParameters
-                                                  .containsKey('episode_id') ??
-                                              false)
-                                          ? widget.movie.title
-                                          : 'الموسم 1 : الحلقة 1')
+                                      ? (resumeEntry != null
+                                            ? 'الموسم ${resumeEntry.season ?? 1} : الحلقة ${resumeEntry.episode}'
+                                            : (Uri.tryParse(
+                                                            widget
+                                                                .movie
+                                                                .contentUrl,
+                                                          )?.queryParameters
+                                                          .containsKey(
+                                                            'episode_id',
+                                                          ) ??
+                                                      false)
+                                            ? widget.movie.title
+                                            : 'الموسم 1 : الحلقة 1')
                                       : null,
                                   contentType: _details!.isSeries ? 'tv' : 'movies',
                                   section: _details!.isSeries ? 'series' : 'movies',
@@ -826,6 +943,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                         initialSeasonId: _initialSeasonId,
                                         highlightEpisodeUrl:
                                             _highlightEpisodeUrl,
+                                        resumeEntry: resumeEntry,
                                       ),
                                     ),
                                     if (_selectedTabIndex == 1)

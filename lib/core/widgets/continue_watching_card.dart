@@ -145,7 +145,8 @@ class ContinueWatchingCard extends StatelessWidget {
                     height: cardHeight,
                     child: AppCachedImage(
                       imageUrl: movie.imageUrl,
-                      fit: BoxFit.cover,
+                      // Fit the card frame instead of zoom-cropping the artwork.
+                      fit: BoxFit.fill,
                     ),
                   ),
 
