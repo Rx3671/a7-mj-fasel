@@ -102,7 +102,7 @@ class WelcomePage extends StatelessWidget {
                     ),
                     const SizedBox(height: 18),
                     const Text(
-                      'أهلاً بك في فاصل A7',
+                      'أهلاً بك في MJ FASEL',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: AppColors.textPrimary,
@@ -114,14 +114,47 @@ class WelcomePage extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     const Text(
-                      'شاهد أحدث الأفلام والمسلسلات، تابع حلقاتك من حيث توقفت، '
-                      'وابقَ على اطلاع بمكتبتك في مكان واحد.',
+                      'مكتبتك الشخصية لمشاهدة الأفلام والمسلسلات والأنمي، '
+                      'بحساب واحد ومتابعة دقيقة من حيث توقفت.',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 13.5,
                         fontFamily: 'ThmanyahSans',
                         height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.surface,
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        border: Border.all(color: AppColors.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            CupertinoIcons.link,
+                            size: 13,
+                            color: AppColors.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              'مصدر المحتوى: فاصل (Fasel)',
+                              style: TextStyle(
+                                color: AppColors.textSecondary,
+                                fontSize: 11.5,
+                                fontFamily: 'ThmanyahSans',
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const SizedBox(height: 28),
