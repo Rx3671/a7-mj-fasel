@@ -62,6 +62,24 @@ class CloudAccount {
     }
   }
 
+  /// Called when the local account changes.
+  ///
+  /// Every piece of per-account sync state is dropped: a cached hydration would
+  /// otherwise answer for the previous account, and a pending watchlist revision
+  /// could push (or overwrite with) the new account's list. The upload queue is
+  /// cleared by [ResumeStore.clear] on the same switch.
+  void onIdentityChanged() {
+    _playbackHydration = null;
+    _watchlistRevision = 0;
+    _syncedWatchlistRevision = 0;
+    _lastCloudSyncAt = null;
+    _syncFailures = 0;
+    _syncAgain = false;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    debugPrint('[Cloud] identity changed: per-account sync state reset');
+  }
+
   DateTime? _lastCloudSyncAt;
 
   FirebaseAuth get auth => FirebaseAuth.instance;

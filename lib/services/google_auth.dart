@@ -222,7 +222,9 @@ class GoogleAuth {
         await _google.signOut();
         return GoogleAuthResult(GoogleAuthStatus.failed, message: bindingError);
       }
-      unawaited(CloudAccount.instance.hydratePlayback());
+      // Pulls the whole account back from Firebase (watchlist, continue
+      // watching, finished), not just playback time.
+      unawaited(CloudAccount.instance.hydrateLocal());
 
       debugPrint('[GoogleAuth] $flow for $email');
       return GoogleAuthResult(GoogleAuthStatus.success, email: email);

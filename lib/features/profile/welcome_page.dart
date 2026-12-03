@@ -101,37 +101,16 @@ class WelcomePage extends StatelessWidget {
                             ),
                           ],
                         ),
-                        const SizedBox(height: 26),
-
-                        // Title
-                        Text.rich(
-                          TextSpan(
-                            children: [
-                              const TextSpan(text: 'قائمتك وموضع توقفك\n'),
-                              TextSpan(
-                                text: 'على جهازك وفي حسابك.',
-                                style: TextStyle(color: AppColors.primary),
-                              ),
-                            ],
-                          ),
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 30,
-                            fontWeight: FontWeight.w900,
-                            height: 1.45,
-                            fontFamily: 'ThmanyahSans',
-                          ),
-                        ),
-                        const SizedBox(height: 12),
+                        const SizedBox(height: 30),
 
                         // Lead
                         const Text(
-                          'قائمتك وموضع توقفك محفوظان على جهازك، ولك نسخة '
-                          'منهما في حسابك. أعد تثبيت التطبيق أو غيّر الجوال، '
-                          'وتجدهما كما تركتيهما.',
+                          'تُحفظ بياناتك على جهازك، ولك نسخة منها في حسابك. '
+                          'أعد تثبيت التطبيق أو غيّر الجوال، وتجدها كما '
+                          'تركتها.',
                           style: TextStyle(
                             color: Color(0xFF9A9AA3),
-                            fontSize: 13.8,
+                            fontSize: 14.5,
                             height: 1.95,
                             fontFamily: 'ThmanyahSans',
                           ),

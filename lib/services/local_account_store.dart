@@ -425,18 +425,23 @@ class LocalAccountStore {
 
   /// Clears the per-account data when a different account takes the device.
   ///
-  /// Same e-mail keeps its data; any other identity starts empty.
+  /// Same e-mail keeps its data; any other identity starts empty, and the
+  /// cloud service forgets the previous account's sync state so nothing from it
+  /// is written into (or suppresses) the next account's document.
   static Future<void> _adoptIdentity(String email) async {
     final prefs = await SharedPreferences.getInstance();
     final previous = prefs.getString(_kDataOwner);
     final normalized = email.trim().toLowerCase();
-    if (previous != null && previous != normalized) {
-      await ResumeStore.clear();
-      await ResumeStore.clearFinished();
-      await WatchlistStore.clear();
+    if (previous != normalized) {
+      if (previous != null) {
+        await ResumeStore.clear();
+        await ResumeStore.clearFinished();
+        await WatchlistStore.clear();
+      }
+      CloudAccount.instance.onIdentityChanged();
       debugPrint(
-        '[LocalAccount] identity changed ( -> ); '
-        'local lists cleared',
+        '[LocalAccount] identity changed to $normalized; '
+        'local lists cleared and cloud sync state reset',
       );
     }
     await prefs.setString(_kDataOwner, normalized);
@@ -452,6 +457,7 @@ class LocalAccountStore {
     await ResumeStore.clear();
     await ResumeStore.clearFinished();
     await WatchlistStore.clear();
+    CloudAccount.instance.onIdentityChanged();
     debugPrint('[LocalAccount] previous identity cleared');
   }
 
@@ -468,6 +474,7 @@ class LocalAccountStore {
     await ResumeStore.clear();
     await ResumeStore.clearFinished();
     await WatchlistStore.clear();
+    CloudAccount.instance.onIdentityChanged();
   }
 
   /// The stored account, if any.
