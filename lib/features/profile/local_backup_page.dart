@@ -24,7 +24,6 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
   bool _busy = false;
   bool _serverUp = false;
   bool _checkingServer = true;
-  String? _lastExportPath;
 
   @override
   void initState() {
@@ -102,7 +101,6 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
   Future<String?> _exportAndShare() async {
     final path = await LocalBackupService.instance.exportToFile();
     if (path == null || !mounted) return null;
-    setState(() => _lastExportPath = path);
     await LocalBackupService.instance.shareFile(path);
     return path;
   }
@@ -118,21 +116,6 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     if (!mounted) return;
     _notify(
       restored ? 'تمت استعادة البيانات من الملف' : 'الملف غير صالح أو لا يخص هذا الجهاز',
-      restored ? NotificationType.success : NotificationType.error,
-    );
-  }
-
-  Future<void> _secureBackup() async {
-    await LocalBackupService.instance.backupNow();
-    if (!mounted) return;
-    _notify('تم تحديث النسخة المحمية على هذا الجهاز', NotificationType.success);
-  }
-
-  Future<void> _secureRestore() async {
-    final restored = await LocalBackupService.instance.restoreNow();
-    if (!mounted) return;
-    _notify(
-      restored ? 'تمت استعادة البيانات المحلية المحمية' : 'لا توجد نسخة محمية صالحة',
       restored ? NotificationType.success : NotificationType.error,
     );
   }
@@ -194,7 +177,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
               ),
             _actionTile(
               icon: CupertinoIcons.archivebox,
-              title: 'ملف نسخة احتياطية مشفّر + مشاركة',
+              title: 'إنشاء نسخة احتياطية مشفّرة',
               subtitle: 'ينشئ ملفًا ويشاركه عبر تطبيقات الملفات أو التطبيقات الأخرى',
               onTap: _busy ? null : () => _run(_exportAndShare, 'تم إنشاء الملف'),
             ),
@@ -203,18 +186,6 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
               title: 'استعادة من ملف',
               subtitle: 'اختر ملف MJ FASEL المشفّر ثم استعده',
               onTap: _busy ? null : _pickAndRestore,
-            ),
-            _actionTile(
-              icon: CupertinoIcons.cloud_upload,
-              title: 'تحديث النسخة المحمية',
-              subtitle: 'داخل جهازك (Keystore/Keychain) دون مشاركة',
-              onTap: _busy ? null : () => _run(_secureBackup, 'تم التحديث'),
-            ),
-            _actionTile(
-              icon: CupertinoIcons.arrow_counterclockwise,
-              title: 'استعادة النسخة المحمية',
-              subtitle: 'دمج أحدث بيانات محفوظة على هذا الجهاز',
-              onTap: _busy ? null : () => _run(_secureRestore, 'تمت الاستعادة'),
             ),
             _actionTile(
               icon: CupertinoIcons.cloud,
@@ -226,17 +197,6 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
                   : 'غير متاح الآن — خدمة الحساب لا تستجيب',
               onTap: (_busy || !_serverUp) ? null : _syncCloud,
             ),
-            if (_lastExportPath != null) ...[
-              const SizedBox(height: 12),
-              Text(
-                'آخر ملف: $_lastExportPath',
-                style: TextStyle(
-                  color: AppColors.textMuted,
-                  fontSize: 10.5,
-                  fontFamily: 'ThmanyahSans',
-                ),
-              ),
-            ],
             const SizedBox(height: 24),
             Text(
               'الملف مشفّر بمفتاح AES-256 محفوظ في خزنة الجهاز؛ لا يمكن فتحه '
