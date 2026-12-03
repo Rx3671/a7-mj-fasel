@@ -1,0 +1,235 @@
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+
+import 'package:fasel_plus/core/theme/design_system.dart';
+import 'package:fasel_plus/core/utils/top_notification.dart';
+import 'package:fasel_plus/services/local_backup_service.dart';
+
+/// Dedicated screen for the protected backup: it no longer lives as two buttons
+/// inside Settings.
+class LocalBackupPage extends StatefulWidget {
+  const LocalBackupPage({super.key});
+
+  @override
+  State<LocalBackupPage> createState() => _LocalBackupPageState();
+}
+
+class _LocalBackupPageState extends State<LocalBackupPage> {
+  bool _busy = false;
+  String? _lastExportPath;
+
+  Future<void> _run(Future<Object?> Function() task, String success) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final result = await task();
+      if (!mounted) return;
+      if (result == null || result == false) {
+        _notify('تعذّر إكمال العملية، حاول مرة أخرى', NotificationType.error);
+        return;
+      }
+      _notify(success, NotificationType.success);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _notify(String message, NotificationType type) {
+    TopNotification.show(
+      context,
+      title: 'النسخة الاحتياطية',
+      message: message,
+      type: type,
+    );
+  }
+
+  Future<String?> _exportAndShare() async {
+    final path = await LocalBackupService.instance.exportToFile();
+    if (path == null || !mounted) return null;
+    setState(() => _lastExportPath = path);
+    await LocalBackupService.instance.shareFile(path);
+    return path;
+  }
+
+  Future<void> _pickAndRestore() async {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.any,
+      allowMultiple: false,
+    );
+    final path = picked?.files.single.path;
+    if (path == null || !mounted) return;
+    final restored = await LocalBackupService.instance.importFromFile(path);
+    if (!mounted) return;
+    _notify(
+      restored ? 'تمت استعادة البيانات من الملف' : 'الملف غير صالح أو لا يخص هذا الجهاز',
+      restored ? NotificationType.success : NotificationType.error,
+    );
+  }
+
+  Future<void> _secureBackup() async {
+    await LocalBackupService.instance.backupNow();
+    if (!mounted) return;
+    _notify('تم تحديث النسخة المحمية على هذا الجهاز', NotificationType.success);
+  }
+
+  Future<void> _secureRestore() async {
+    final restored = await LocalBackupService.instance.restoreNow();
+    if (!mounted) return;
+    _notify(
+      restored ? 'تمت استعادة البيانات المحلية المحمية' : 'لا توجد نسخة محمية صالحة',
+      restored ? NotificationType.success : NotificationType.error,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: AppColors.background,
+        elevation: 0,
+        centerTitle: true,
+        title: const Text(
+          'النسخة الاحتياطية',
+          style: TextStyle(fontFamily: 'ThmanyahSans', fontSize: 18),
+        ),
+      ),
+      body: Directionality(
+        textDirection: TextDirection.rtl,
+        child: ListView(
+          padding: const EdgeInsets.all(20),
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: AppColors.surface,
+                borderRadius: BorderRadius.circular(AppRadius.lg),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    CupertinoIcons.lock_shield,
+                    color: AppColors.primary,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'نسخة محمية تُحفظ على جهازك تلقائيًا، ويمكنك إنشاء '
+                      'ملف مشفّر ومشاركته للاحتفاظ به أو استعادته لاحقًا.',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12.5,
+                        height: 1.55,
+                        fontFamily: 'ThmanyahSans',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 18),
+            if (_busy)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Center(child: CircularProgressIndicator()),
+              ),
+            _actionTile(
+              icon: CupertinoIcons.archivebox,
+              title: 'ملف نسخة احتياطية مشفّر + مشاركة',
+              subtitle: 'ينشئ ملفًا ويشاركه عبر تطبيقات الملفات أو التطبيقات الأخرى',
+              onTap: _busy ? null : () => _run(_exportAndShare, 'تم إنشاء الملف'),
+            ),
+            _actionTile(
+              icon: CupertinoIcons.folder,
+              title: 'استعادة من ملف',
+              subtitle: 'اختر ملف MJ FASEL المشفّر ثم استعده',
+              onTap: _busy ? null : _pickAndRestore,
+            ),
+            _actionTile(
+              icon: CupertinoIcons.cloud_upload,
+              title: 'تحديث النسخة المحمية',
+              subtitle: 'داخل جهازك (Keystore/Keychain) دون مشاركة',
+              onTap: _busy ? null : () => _run(_secureBackup, 'تم التحديث'),
+            ),
+            _actionTile(
+              icon: CupertinoIcons.arrow_counterclockwise,
+              title: 'استعادة النسخة المحمية',
+              subtitle: 'دمج أحدث بيانات محفوظة على هذا الجهاز',
+              onTap: _busy ? null : () => _run(_secureRestore, 'تمت الاستعادة'),
+            ),
+            if (_lastExportPath != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                'آخر ملف: $_lastExportPath',
+                style: TextStyle(
+                  color: AppColors.textMuted,
+                  fontSize: 10.5,
+                  fontFamily: 'ThmanyahSans',
+                ),
+              ),
+            ],
+            const SizedBox(height: 24),
+            Text(
+              'الملف مشفّر بمفتاح AES-256 محفوظ في خزنة الجهاز؛ لا يمكن فتحه '
+              'على جهاز آخر، وأي تعديل عليه يُرفض أثناء الاستعادة.',
+              style: TextStyle(
+                color: AppColors.textMuted,
+                fontSize: 11,
+                height: 1.5,
+                fontFamily: 'ThmanyahSans',
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _actionTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback? onTap,
+  }) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: ListTile(
+        onTap: onTap,
+        leading: Icon(icon, color: AppColors.primary, size: 22),
+        title: Text(
+          title,
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            fontFamily: 'ThmanyahSans',
+          ),
+        ),
+        subtitle: Text(
+          subtitle,
+          style: TextStyle(
+            color: AppColors.textMuted,
+            fontSize: 11.5,
+            fontFamily: 'ThmanyahSans',
+          ),
+        ),
+        trailing: const Icon(
+          CupertinoIcons.chevron_forward,
+          color: Colors.white24,
+          size: 16,
+        ),
+      ),
+    );
+  }
+}
+
+

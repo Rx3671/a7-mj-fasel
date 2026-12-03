@@ -16,8 +16,7 @@ import 'package:fasel_plus/core/widgets/app_back_button.dart';
 import 'package:fasel_plus/features/profile/contact_page.dart';
 import 'package:fasel_plus/features/profile/request_content_page.dart';
 import 'package:fasel_plus/features/profile/local_list_page.dart';
-import 'package:fasel_plus/services/local_backup_service.dart';
-import 'package:fasel_plus/core/utils/top_notification.dart';
+import 'package:fasel_plus/features/profile/local_backup_page.dart';
 
 class SettingsPage extends StatefulWidget {
   final FaselService service;
@@ -167,44 +166,6 @@ class _SettingsPageState extends State<SettingsPage> {
       ],
     );
   }
-
-  /// Manual command for the protected on-device backup.
-  ///
-  /// The backup also runs automatically on launch and when the home screen
-  /// opens; this is the explicit, always-available command so the viewer never
-  /// depends on those hooks. Restore only fills records newer than the local
-  /// ones, so it cannot roll back fresher progress.
-  Future<void> _runBackup({required bool restore}) async {
-    if (mounted) setState(() => _backupBusy = true);
-    try {
-      if (restore) {
-        await LocalBackupService.instance.restoreNow();
-      } else {
-        await LocalBackupService.instance.backupNow();
-      }
-      if (!mounted) return;
-      TopNotification.show(
-        context,
-        title: 'النسخة الاحتياطية',
-        message: restore
-            ? 'تمت استعادة البيانات المحلية المحمية'
-            : 'تم إنشاء نسخة احتياطية محمية على هذا الجهاز',
-        type: NotificationType.success,
-      );
-    } catch (_) {
-      if (!mounted) return;
-      TopNotification.show(
-        context,
-        title: 'النسخة الاحتياطية',
-        message: 'تعذّر إكمال العملية، حاول مرة أخرى',
-        type: NotificationType.error,
-      );
-    } finally {
-      if (mounted) setState(() => _backupBusy = false);
-    }
-  }
-
-  bool _backupBusy = false;
 
   Widget _buildSettingsTile({
     required IconData icon,
@@ -413,20 +374,15 @@ class _SettingsPageState extends State<SettingsPage> {
               _buildSettingsTile(
                 icon: CupertinoIcons.archivebox,
                 iconColor: Colors.grey,
-                title: _backupBusy
-                    ? 'جارٍ إنشاء النسخة…'
-                    : 'إنشاء نسخة احتياطية الآن',
-                onTap: _backupBusy
-                    ? () {}
-                    : () => _runBackup(restore: false),
-              ),
-              _buildSettingsTile(
-                icon: CupertinoIcons.arrow_counterclockwise,
-                iconColor: Colors.grey,
-                title: 'استعادة من النسخة المحلية',
-                onTap: _backupBusy
-                    ? () {}
-                    : () => _runBackup(restore: true),
+                title: 'النسخة الاحتياطية',
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    CupertinoPageRoute(
+                      builder: (_) => const LocalBackupPage(),
+                    ),
+                  );
+                },
                 showDivider: false,
               ),
             ]),
@@ -611,3 +567,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 }
+
+
+

@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
-import 'package:crypto/crypto.dart';
+import 'package:crypto/crypto.dart' as sha;
+import 'package:cryptography/cryptography.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/resume_store.dart';
@@ -25,6 +29,8 @@ class LocalBackupService {
   static LocalBackupService instance = LocalBackupService._();
 
   static const String _key = 'mj_local_backup_v1';
+  static const String _fileKeyStore = 'mj_backup_file_key_v1';
+  static const String _fileHeader = 'MJFASEL-BACKUP-1';
   static const int _version = 1;
 
   final FlutterSecureStorage _storage = const FlutterSecureStorage(
@@ -34,29 +40,10 @@ class LocalBackupService {
 
   Future<void> backupNow() async {
     try {
-      final account = await LocalAccountStore.current();
-      final payload = {
-        'v': _version,
-        'at': DateTime.now().toUtc().toIso8601String(),
-        'account': account == null
-            ? null
-            : {
-                'email': account.email,
-                'name': account.name,
-                'avatar': account.avatarUrl,
-              },
-        'resume': [
-          for (final entry in await ResumeStore.forSync()) entry.toJson(),
-        ],
-        'finished': [
-          for (final entry in await ResumeStore.finishedForSync())
-            entry.toJson(),
-        ],
-        'watchlist': await WatchlistStore.rawItems(),
-      };
+      final payload = await _buildPayload();
       final body = jsonEncode(payload);
       final envelope = jsonEncode({
-        'sha256': sha256.convert(utf8.encode(body)).toString(),
+        'sha256': sha.sha256.convert(utf8.encode(body)).toString(),
         'body': body,
       });
       await _storage.write(key: _key, value: envelope);
@@ -64,6 +51,120 @@ class LocalBackupService {
     } catch (e) {
       debugPrint('[Backup] write failed: $e');
     }
+  }
+
+  Future<Map<String, dynamic>> _buildPayload() async {
+    final account = await LocalAccountStore.current();
+    return {
+      'v': _version,
+      'at': DateTime.now().toUtc().toIso8601String(),
+      'account': account == null
+          ? null
+          : {
+              'email': account.email,
+              'name': account.name,
+              'avatar': account.avatarUrl,
+            },
+      'resume': [for (final entry in await ResumeStore.forSync()) entry.toJson()],
+      'finished': [
+        for (final entry in await ResumeStore.finishedForSync()) entry.toJson(),
+      ],
+      'watchlist': await WatchlistStore.rawItems(),
+    };
+  }
+
+  /// Creates an **encrypted** backup file and returns its path.
+  ///
+  /// AES-GCM with a 256-bit key kept in the platform keystore; the file itself
+  /// is portable only after that key exists on the device. The header makes the
+  /// format recognizable, and the GCM tag rejects any tampering.
+  Future<String?> exportToFile() async {
+    try {
+      final body = jsonEncode(await _buildPayload());
+      final sealed = await _encrypt(body);
+      final dir = await getApplicationDocumentsDirectory();
+      final stamp = DateTime.now()
+          .toUtc()
+          .toIso8601String()
+          .replaceAll(RegExp(r'[:.]'), '-');
+      final file = File('${dir.path}/mj_fasel_backup_$stamp.mjbackup');
+      await file.writeAsString('$_fileHeader\n$sealed', flush: true);
+      return file.path;
+    } catch (e) {
+      debugPrint('[Backup] export failed: $e');
+      return null;
+    }
+  }
+
+  Future<void> shareFile(String path) => SharePlus.instance.share(
+    ShareParams(files: [XFile(path)], subject: 'نسخة احتياطية — MJ FASEL'),
+  );
+
+  /// Restores an encrypted backup file the user picked from Files.
+  Future<bool> importFromFile(String path) async {
+    try {
+      final raw = await File(path).readAsString();
+      if (!raw.startsWith('$_fileHeader\n')) return false;
+      final body = await _decrypt(raw.substring(_fileHeader.length + 1));
+      final decoded = jsonDecode(body);
+      if (decoded is! Map) return false;
+      return await _restorePayload(Map<String, dynamic>.from(decoded));
+    } catch (e) {
+      debugPrint('[Backup] import failed: $e');
+      return false;
+    }
+  }
+
+  Future<bool> _restorePayload(Map<String, dynamic> decoded) async {
+    for (final raw in _rows(decoded['finished'])) {
+      await ResumeStore.restoreFinished(raw);
+    }
+    for (final raw in _rows(decoded['resume'])) {
+      await ResumeStore.restore(raw);
+    }
+    for (final raw in _rows(decoded['watchlist'])) {
+      await WatchlistStore.restore(raw);
+    }
+    return true;
+  }
+
+  Future<SecretKey> _fileKey() async {
+    final stored = await _storage.read(key: _fileKeyStore);
+    if (stored != null && stored.isNotEmpty) {
+      return SecretKey(base64Decode(stored));
+    }
+    final key = await AesGcm.with256bits().newSecretKey();
+    await _storage.write(
+      key: _fileKeyStore,
+      value: base64Encode(await key.extractBytes()),
+    );
+    return key;
+  }
+
+  Future<String> _encrypt(String body) async {
+    final algorithm = AesGcm.with256bits();
+    final box = await algorithm.encrypt(
+      utf8.encode(body),
+      secretKey: await _fileKey(),
+    );
+    return base64Encode([
+      ...box.nonce,
+      ...box.cipherText,
+      ...box.mac.bytes,
+    ]);
+  }
+
+  Future<String> _decrypt(String encoded) async {
+    final bytes = base64Decode(encoded);
+    if (bytes.length <= 28) throw const FormatException('short backup');
+    final nonce = bytes.sublist(0, 12);
+    final mac = bytes.sublist(bytes.length - 16);
+    final cipher = bytes.sublist(12, bytes.length - 16);
+    final clear = await AesGcm.with256bits().decrypt(
+      SecretBox(cipher, nonce: nonce, mac: Mac(mac)),
+      secretKey: await _fileKey(),
+    );
+    return utf8.decode(clear);
   }
 
   /// Manual restore: merges the backup into the local stores.
@@ -111,7 +212,7 @@ class LocalBackupService {
     final body = envelope['body'];
     final digest = envelope['sha256'];
     if (body is! String || digest is! String) return null;
-    if (sha256.convert(utf8.encode(body)).toString() != digest) {
+    if (sha.sha256.convert(utf8.encode(body)).toString() != digest) {
       debugPrint('[Backup] checksum mismatch, ignoring backup');
       return null;
     }
@@ -126,3 +227,5 @@ class LocalBackupService {
     }
   }
 }
+
+

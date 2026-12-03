@@ -1,6 +1,8 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/widgets/tv_text_field.dart';
@@ -214,14 +216,19 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
           ),
         ),
         body: ListView(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 36),
           children: [
+            if (account != null) ...[
+              _profileHeader(account),
+              const SizedBox(height: 18),
+            ],
+            _sectionTitle('حالة الاشتراك'),
             SubscriptionStatusCard(
               snapshot: _subscription,
               loading: _loadingSubscription,
               onRenew: _openRenewDialog,
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 26),
             if (account == null)
               const Padding(
                 padding: EdgeInsets.only(top: 24),
@@ -232,6 +239,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                 ),
               )
             else ...[
+              _sectionTitle('بيانات الحساب'),
               _label('البريد الإلكتروني'),
               TVTextField(
                 controller: _email,
@@ -253,6 +261,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
               const SizedBox(height: 20),
               _primary('تغيير البريد الإلكتروني', _changeEmail),
               const SizedBox(height: 32),
+              _sectionTitle('الأمان'),
               _label('تغيير كلمة المرور'),
               TVTextField(
                 controller: _newPassword,
@@ -263,6 +272,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
               const SizedBox(height: 20),
               _primary('تغيير كلمة المرور', _changePassword),
               const SizedBox(height: 36),
+              _sectionTitle('إدارة الحساب'),
               _label(
                 'حذف الحساب يسمح بإنشاء حساب آخر على هذا الجهاز. '
                 'يتطلب كلمة المرور الحالية.',
@@ -298,6 +308,79 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     );
   }
 
+  /// Compact identity header: the page starts with who the account is before
+  /// any editable field or subscription status.
+  Widget _profileHeader(LocalAccount account) {
+    final avatar = account.avatarUrl;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 28,
+            backgroundColor: AppColors.surfaceElevated,
+            backgroundImage:
+                avatar.isNotEmpty ? CachedNetworkImageProvider(avatar) : null,
+            child: avatar.isEmpty
+                ? const Icon(
+                    CupertinoIcons.person_fill,
+                    color: AppColors.primary,
+                  )
+                : null,
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  account.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    fontFamily: 'ThmanyahSans',
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  account.email,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionTitle(String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 10, top: 4),
+    child: Text(
+      text,
+      style: const TextStyle(
+        color: AppColors.textPrimary,
+        fontSize: 15,
+        fontWeight: FontWeight.w700,
+        fontFamily: 'ThmanyahSans',
+      ),
+    ),
+  );
+
   Widget _label(String text) => Padding(
     padding: const EdgeInsets.only(bottom: 8),
     child: Text(
@@ -323,3 +406,5 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     ),
   );
 }
+
+
