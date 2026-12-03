@@ -135,18 +135,24 @@ class ResumeStore {
 
   /// A title counts as finished once this share of it was watched.
   ///
-  /// No service publishes a percentage: Netflix raises its next-episode prompt
-  /// when the credits start (server-side credits markers), and Google's Cast
-  /// design checklist only requires that prompt "at least 30 seconds before the
-  /// end of the video or immediately when the credits start"; Apple's tvOS
-  /// sample uses 10 s before the end.
+  /// No service publishes a percentage; the field settles on a window before
+  /// the end instead. The comparable rules found:
+  /// * Netflix raises the prompt when the credits start (server-side markers)
+  ///   and post-play jumps 15 s later.
+  /// * Google Cast requires the up-next prompt at least 30 s before the end, or
+  ///   at the credits start.
+  /// * Emby Web's native fallback is 30 / 35 / 40 s before the end by duration.
+  /// * Plex marks an item watched at a configurable threshold capped at 95 %,
+  ///   or from credits markers.
+  /// * Trakt counts an episode watched at 80 %.
   ///
-  /// Without credits markers, 98 % is the practical equivalent: on a 50-minute
-  /// episode it leaves about a minute — a typical credits card — and on a film
-  /// about two minutes. It is the high end of what trackers use (92–98 %), so a
-  /// title is never marked watched while story is still playing, and reaching
-  /// the real end always counts even when the advertised duration is longer.
-  static const double finishedFraction = 0.98;
+  /// 95 % is the highest official threshold (Plex) and the practical equivalent
+  /// of the credits window: about two minutes on a 42-minute episode, one
+  /// minute on a 22-minute one, and 4.5 minutes on a 90-minute film. It is not
+  /// late like 98 % (which left the confirmation to the final seconds) and not
+  /// early like 80 % (which cuts into the episode). Reaching the real end always
+  /// counts, even when the advertised duration is longer than the last frame.
+  static const double finishedFraction = 0.95;
 
   /// Decides whether a position counts as watched-to-the-end.
   ///

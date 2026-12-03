@@ -1723,7 +1723,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
     // Completion is authoritative over the metadata. Some HLS streams report a
     // duration longer than their last frame (the screenshot case: 49:10 of
-    // 50:55), so a position at the real end is under the 98 % rule and the
+    // 50:55), so a position at the real end is under the 95 % rule and the
     // title stayed "unfinished": the resume row was rewritten instead of moved
     // to «تمت مشاهدتها», and the cloud got an unfinished/removal record.
     final position = ResumeStore.savedEndPosition(
