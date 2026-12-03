@@ -69,11 +69,12 @@ class _SeriesPageState extends State<SeriesPage> {
       setState(() {
         _featuredContent = featured;
         _sections = filteredSections;
-        _isLoading = false;
       });
 
-      // Progressive loading: max 3 concurrent section fetches
+      // All sections are fetched before the loading screen is dismissed, so the
+      // page never shows a few rows while the rest are still skeletons.
       await _loadSectionsProgressively(filteredSections);
+      if (mounted) setState(() => _isLoading = false);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -85,20 +86,16 @@ class _SeriesPageState extends State<SeriesPage> {
   }
 
   Future<void> _loadSectionsProgressively(List<SliderSection> sections) async {
-    const maxConcurrency = 3;
+    const maxConcurrency = 5;
+    final fetched = <String, List<Movie>>{};
 
-    // Sections with initial data first
-    final withData = <String, List<Movie>>{};
-    for (var section in sections) {
+    // Sections that arrive with their first page of rows.
+    for (final section in sections) {
       if (section.initialMovies.isNotEmpty) {
-        withData[section.requestKey] = section.initialMovies;
+        fetched[section.requestKey] = section.initialMovies;
       }
     }
-    if (withData.isNotEmpty && mounted) {
-      setState(() => _sectionMovies.addAll(withData));
-    }
 
-    // Fetch remaining with concurrency limit
     final needsFetch = sections.where((s) => s.initialMovies.isEmpty).toList();
     for (var i = 0; i < needsFetch.length; i += maxConcurrency) {
       final chunk = needsFetch.skip(i).take(maxConcurrency);
@@ -114,14 +111,11 @@ class _SeriesPageState extends State<SeriesPage> {
           }
         }),
       );
-
-      if (!mounted) return;
-      setState(() {
-        for (var entry in results) {
-          _sectionMovies[entry.key] = entry.value;
-        }
-      });
+      fetched.addEntries(results);
     }
+
+    if (!mounted) return;
+    setState(() => _sectionMovies.addAll(fetched));
   }
 
   Widget _buildSection(SliderSection section) {

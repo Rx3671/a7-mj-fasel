@@ -64,11 +64,11 @@ class _MoviesPageState extends State<MoviesPage> {
         setState(() {
           _featuredContent = results[0] as List<FeaturedContent>;
           _sections = filteredSections;
-          _isLoading = false;
         });
 
-        // Progressive loading: max 3 concurrent section fetches, single setState at end
+        // Keep the single loading state until every section has its rows.
         await _loadSectionsProgressively(_sections);
+        if (mounted) setState(() => _isLoading = false);
       }
     } catch (e) {
       if (mounted) {
@@ -78,23 +78,15 @@ class _MoviesPageState extends State<MoviesPage> {
   }
 
   Future<void> _loadSectionsProgressively(List<SliderSection> sections) async {
-    const maxConcurrency = 3;
-    final Map<String, List<Movie>> batch = {};
+    const maxConcurrency = 5;
+    final fetched = <String, List<Movie>>{};
 
-    // Separate sections with initial data from those needing fetch
-    for (var section in sections) {
+    for (final section in sections) {
       if (section.initialMovies.isNotEmpty) {
-        batch[section.requestKey] = section.initialMovies;
+        fetched[section.requestKey] = section.initialMovies;
       }
     }
 
-    // Apply initial data immediately if any
-    if (batch.isNotEmpty && mounted) {
-      setState(() => _sectionMovies.addAll(batch));
-      batch.clear();
-    }
-
-    // Load remaining sections with concurrency limit
     final needsFetch = sections.where((s) => s.initialMovies.isEmpty).toList();
     for (var i = 0; i < needsFetch.length; i += maxConcurrency) {
       final chunk = needsFetch.skip(i).take(maxConcurrency);
@@ -110,14 +102,11 @@ class _MoviesPageState extends State<MoviesPage> {
           }
         }),
       );
-
-      if (!mounted) return;
-      setState(() {
-        for (var entry in results) {
-          _sectionMovies[entry.key] = entry.value;
-        }
-      });
+      fetched.addEntries(results);
     }
+
+    if (!mounted) return;
+    setState(() => _sectionMovies.addAll(fetched));
   }
 
   Widget _buildEmptyState() {

@@ -1,10 +1,12 @@
-import 'package:fasel_plus/features/profile/settings_page.dart';
-import 'package:fasel_plus/services/fasel_service.dart';
+import 'package:fasel_plus/features/profile/account_settings_page.dart';
+import 'package:fasel_plus/features/profile/widgets/renew_subscription_dialog.dart';
+import 'package:fasel_plus/features/profile/widgets/subscription_status_card.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class _User implements User {
   @override
@@ -15,112 +17,129 @@ class _User implements User {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _NoNetworkService implements FaselService {
-  @override
-  dynamic noSuchMethod(Invocation invocation) =>
-      throw StateError('Settings must not call the service in this test');
-}
-
 class _FakeStatus extends SubscriptionStatusService {
   _FakeStatus(this.snapshot);
-
   SubscriptionSnapshot snapshot;
-  int redeems = 0;
-  String? lastCode;
-
   @override
   Future<SubscriptionSnapshot> load() async => snapshot;
-
   @override
   Future<User?> user() async => _User();
-
-  @override
-  Future<SubscriptionSnapshot> redeem(User user, String code) async {
-    redeems++;
-    lastCode = code;
-    return snapshot;
-  }
-
   @override
   void close() {}
 }
 
-Future<void> mount(WidgetTester tester, _FakeStatus status) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      home: SettingsPage(
-        service: _NoNetworkService(),
-        subscriptionService: status,
-      ),
-    ),
-  );
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 50));
-}
+Widget harness(Widget child) => MaterialApp(
+  home: Scaffold(body: Center(child: SizedBox(width: 400, child: child))),
+);
 
 void main() {
-  testWidgets('an active subscription shows its expiry and disables renew', (
-    tester,
-  ) async {
+  testWidgets('account settings hosts the subscription card', (tester) async {
+    SharedPreferences.setMockInitialValues({});
     final status = _FakeStatus(
       SubscriptionSnapshot(
         status: SubscriptionStatus.active,
         expiresAt: DateTime.utc(2027, 1, 2, 12),
       ),
     );
-    await mount(tester, status);
+    await tester.pumpWidget(
+      MaterialApp(home: AccountSettingsPage(subscriptionService: status)),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.text('الاشتراك'), findsOneWidget);
+    expect(find.text('ساري'), findsOneWidget);
+    expect(find.text('2027/01/02'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an active subscription shows its expiry and disables renew', (
+    tester,
+  ) async {
+    var renewTaps = 0;
+    await tester.pumpWidget(
+      harness(
+        SubscriptionStatusCard(
+          snapshot: SubscriptionSnapshot(
+            status: SubscriptionStatus.active,
+            expiresAt: DateTime.utc(2027, 1, 2, 12),
+          ),
+          loading: false,
+          onRenew: () => renewTaps++,
+        ),
+      ),
+    );
     expect(find.text('ساري'), findsOneWidget);
     expect(find.text('2027/01/02'), findsOneWidget);
     final button = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'تجديد الاشتراك').first,
+      find.widgetWithText(FilledButton, 'تجديد الاشتراك'),
     );
     expect(button.onPressed, isNull);
     expect(find.text('التجديد يتاح عند انتهاء الاشتراك الحالي.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('an expired subscription enables renew and asks for the code', (
-    tester,
-  ) async {
-    final status = _FakeStatus(
-      SubscriptionSnapshot(
-        status: SubscriptionStatus.expired,
-        expiresAt: DateTime.utc(2026, 11, 1, 12),
+  testWidgets('an expired subscription enables renew', (tester) async {
+    var renewTaps = 0;
+    await tester.pumpWidget(
+      harness(
+        SubscriptionStatusCard(
+          snapshot: SubscriptionSnapshot(
+            status: SubscriptionStatus.expired,
+            expiresAt: DateTime.utc(2026, 11, 1, 12),
+          ),
+          loading: false,
+          onRenew: () => renewTaps++,
+        ),
       ),
     );
-    await mount(tester, status);
     expect(find.text('منتهي'), findsOneWidget);
     expect(find.text('2026/11/01'), findsOneWidget);
-    final buttonFinder = find.widgetWithText(FilledButton, 'تجديد الاشتراك').first;
-    expect(tester.widget<FilledButton>(buttonFinder).onPressed, isNotNull);
+    await tester.tap(find.widgetWithText(FilledButton, 'تجديد الاشتراك'));
+    expect(renewTaps, 1);
+    await tester.pumpWidget(const SizedBox());
+  });
 
-    await tester.tap(buttonFinder);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    // The dialog asks for the code before any server call.
-    expect(find.text('تجديد الاشتراك'), findsWidgets);
+  testWidgets('the renew dialog validates the code before submitting it', (
+    tester,
+  ) async {
+    final submitted = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showDialog<bool>(
+                context: context,
+                builder: (_) => RenewSubscriptionDialog(
+                  onSubmit: (code) async {
+                    submitted.add(code);
+                    return SubscriptionSnapshot(
+                      status: SubscriptionStatus.active,
+                      expiresAt: DateTime.utc(2028, 1, 2, 12),
+                    );
+                  },
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
-    expect(status.redeems, 0);
 
-    // A malformed code is rejected locally.
     await tester.enterText(find.byType(TextField), 'abc');
     await tester.tap(find.widgetWithText(FilledButton, 'تجديد'));
     await tester.pump();
-    expect(status.redeems, 0);
+    expect(submitted, isEmpty);
     expect(find.textContaining('صيغة الكود غير صحيحة'), findsOneWidget);
 
-    // A valid code is redeemed once and the card flips to active.
-    status.snapshot = SubscriptionSnapshot(
-      status: SubscriptionStatus.active,
-      expiresAt: DateTime.utc(2028, 1, 2, 12),
-    );
     await tester.enterText(find.byType(TextField), 'mj-abcde-23456');
     await tester.tap(find.widgetWithText(FilledButton, 'تجديد'));
     await tester.pumpAndSettle();
-    expect(status.redeems, 1);
-    expect(status.lastCode, 'MJ-ABCDE-23456');
-    expect(find.text('ساري'), findsOneWidget);
-    expect(find.text('2028/01/02'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+    expect(submitted, ['MJ-ABCDE-23456']);
+    expect(find.byType(TextField), findsNothing);
   });
 }

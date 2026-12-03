@@ -64,11 +64,11 @@ class _ShowsPageState extends State<ShowsPage> {
       setState(() {
         _featuredContent = featured;
         _sections = sections;
-        _isLoading = false;
       });
 
-      // Progressive loading: max 3 concurrent section fetches
+      // Fetch every section first, then dismiss the loader once.
       await _loadSectionsProgressively(sections);
+      if (mounted) setState(() => _isLoading = false);
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -80,20 +80,15 @@ class _ShowsPageState extends State<ShowsPage> {
   }
 
   Future<void> _loadSectionsProgressively(List<SliderSection> sections) async {
-    const maxConcurrency = 3;
+    const maxConcurrency = 5;
+    final fetched = <String, List<Movie>>{};
 
-    // Sections with initial data first
-    final withData = <String, List<Movie>>{};
-    for (var section in sections) {
+    for (final section in sections) {
       if (section.initialMovies.isNotEmpty) {
-        withData[section.requestKey] = section.initialMovies;
+        fetched[section.requestKey] = section.initialMovies;
       }
     }
-    if (withData.isNotEmpty && mounted) {
-      setState(() => _sectionMovies.addAll(withData));
-    }
 
-    // Fetch remaining with concurrency limit
     final needsFetch = sections.where((s) => s.initialMovies.isEmpty).toList();
     for (var i = 0; i < needsFetch.length; i += maxConcurrency) {
       final chunk = needsFetch.skip(i).take(maxConcurrency);
@@ -109,14 +104,11 @@ class _ShowsPageState extends State<ShowsPage> {
           }
         }),
       );
-
-      if (!mounted) return;
-      setState(() {
-        for (var entry in results) {
-          _sectionMovies[entry.key] = entry.value;
-        }
-      });
+      fetched.addEntries(results);
     }
+
+    if (!mounted) return;
+    setState(() => _sectionMovies.addAll(fetched));
   }
 
   Widget _buildSection(SliderSection section) {

@@ -1,10 +1,8 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/widgets/content_column.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
-import 'package:fasel_plus/core/widgets/update_dialog.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import 'package:fasel_plus/features/profile/account_settings_page.dart';
@@ -18,9 +16,6 @@ import 'package:fasel_plus/core/widgets/app_back_button.dart';
 import 'package:fasel_plus/features/profile/contact_page.dart';
 import 'package:fasel_plus/features/profile/request_content_page.dart';
 import 'package:fasel_plus/features/profile/local_list_page.dart';
-import 'package:fasel_plus/services/subscription_access.dart';
-import 'package:fasel_plus/services/subscription_status_service.dart';
-import 'package:fasel_plus/features/profile/widgets/renew_subscription_dialog.dart';
 
 class SettingsPage extends StatefulWidget {
   final FaselService service;
@@ -28,16 +23,12 @@ class SettingsPage extends StatefulWidget {
   final bool embedded;
   final ValueChanged<UserProfile>? onProfileChanged;
 
-  /// Injectable for tests; production uses the default server-backed reader.
-  final SubscriptionStatusService? subscriptionService;
-
   const SettingsPage({
     super.key,
     required this.service,
     this.profile,
     this.embedded = false,
     this.onProfileChanged,
-    this.subscriptionService,
   });
 
   @override
@@ -47,45 +38,12 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late UserProfile? _currentProfile;
 
-  bool _checkingUpdate = false;
-  String _appVersion = '';
-
-  late final SubscriptionStatusService _subscriptionService =
-      widget.subscriptionService ?? SubscriptionStatusService();
-  SubscriptionSnapshot? _subscription;
-  bool _loadingSubscription = true;
-
   @override
   void initState() {
     super.initState();
     _currentProfile = widget.profile;
     _loadResumeFlag();
     _loadLocalAccount();
-    _loadAppVersion();
-    _loadSubscription();
-  }
-
-  Future<void> _loadSubscription() async {
-    if (mounted) setState(() => _loadingSubscription = true);
-    final snapshot = await _subscriptionService.load();
-    if (!mounted) return;
-    setState(() {
-      _subscription = snapshot;
-      _loadingSubscription = false;
-    });
-  }
-
-  @override
-  void dispose() {
-    _subscriptionService.close();
-    super.dispose();
-  }
-
-  Future<void> _loadAppVersion() async {
-    final version = await UpdateService.instance.currentVersion();
-    if (mounted && version.isNotEmpty) {
-      setState(() => _appVersion = version);
-    }
   }
 
   bool _resumeEnabled = true;
@@ -127,43 +85,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  /// Manual update check: always asks the published manifest and reports the
-  /// result — an update dialog when a newer build exists, otherwise a toast.
-  Future<void> _checkForUpdates() async {
-    if (_checkingUpdate) return;
-    setState(() => _checkingUpdate = true);
-    final manifest = await UpdateService.instance.checkNow();
-    if (!mounted) return;
-    setState(() => _checkingUpdate = false);
-
-    if (manifest == null) {
-      TopNotification.show(
-        context,
-        title: 'التحديثات',
-        message: 'تعذّر التحقق من التحديثات، تحقق من الاتصال',
-        type: NotificationType.error,
-      );
-      return;
-    }
-
-    final currentBuild = await UpdateService.instance.currentBuild();
-    if (!mounted) return;
-
-    if (manifest.build > currentBuild) {
-      await UpdateService.instance.markNotified(manifest);
-      if (!mounted) return;
-      await showAppUpdateDialog(context, manifest);
-    } else {
-      TopNotification.show(
-        context,
-        title: 'التحديثات',
-        message: 'أنت على أحدث إصدار (${manifest.version})',
-        type: NotificationType.success,
-      );
-    }
-  }
-
-
   /// Opens the local profile screen (avatar + name).
   ///
   /// The faselplus profile manager is bypassed: the app has one local profile
@@ -176,187 +97,6 @@ class _SettingsPageState extends State<SettingsPage> {
     final profile = localProfileOf(account);
     setState(() => _currentProfile = profile);
     widget.onProfileChanged?.call(profile);
-  }
-
-  /// Subscription status + end date, with the renew action under them.
-  ///
-  /// Renew is disabled while the server reports an active subscription and
-  /// enabled once it expires (or when there is none). Pressing it asks for the
-  /// renewal code instead of calling the server for anything else.
-  Widget _buildSubscriptionCard() {
-    final snapshot = _subscription;
-    final loading = _loadingSubscription && snapshot == null;
-    final active = snapshot?.isActive ?? false;
-    final canRenew = !loading && (snapshot?.canRenew ?? true);
-    final statusColor = active
-        ? Colors.green
-        : snapshot?.status == SubscriptionStatus.expired
-        ? Colors.orange
-        : Colors.grey;
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSizes.paddingMedium,
-        vertical: AppSizes.paddingSmall,
-      ),
-      child: Container(
-        padding: const EdgeInsets.all(AppSizes.paddingMedium),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          color: AppColors.surfaceElevated,
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  CupertinoIcons.creditcard,
-                  size: 18,
-                  color: AppColors.textPrimary,
-                ),
-                const SizedBox(width: 10),
-                const Expanded(
-                  child: Text(
-                    'الاشتراك',
-                    style: TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: 'ThmanyahSans',
-                    ),
-                  ),
-                ),
-                if (loading)
-                  const AppLoader(size: AppLoader.tiny, centered: false)
-                else
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: statusColor.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: statusColor.withValues(alpha: 0.5),
-                      ),
-                    ),
-                    child: Text(
-                      snapshot?.statusLabel ?? 'غير معروف',
-                      style: TextStyle(
-                        color: statusColor,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        fontFamily: 'ThmanyahSans',
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Icon(
-                  CupertinoIcons.time,
-                  size: 15,
-                  color: AppColors.textSecondary,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'تاريخ الانتهاء',
-                  style: TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 13,
-                    fontFamily: 'ThmanyahSans',
-                  ),
-                ),
-                const Spacer(),
-                Text(
-                  loading ? '…' : snapshot?.expiresLabel ?? '—',
-                  textDirection: TextDirection.ltr,
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    fontFamily: 'ThmanyahSans',
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-            SizedBox(
-              height: 40,
-              child: FilledButton.icon(
-                onPressed: canRenew ? _openRenewDialog : null,
-                icon: const Icon(CupertinoIcons.refresh, size: 16),
-                label: const Text(
-                  'تجديد الاشتراك',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                    fontFamily: 'ThmanyahSans',
-                  ),
-                ),
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.primary,
-                  disabledBackgroundColor: Colors.white.withValues(alpha: 0.08),
-                  disabledForegroundColor: AppColors.textSecondary.withValues(
-                    alpha: 0.6,
-                  ),
-                  shape: const StadiumBorder(),
-                ),
-              ),
-            ),
-            if (active) ...[
-              const SizedBox(height: 8),
-              Text(
-                'التجديد يتاح عند انتهاء الاشتراك الحالي.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 11.5,
-                  fontFamily: 'ThmanyahSans',
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Asks for the renewal code, validates its shape locally, then redeems it.
-  Future<void> _openRenewDialog() async {
-    final user = await _subscriptionService.user();
-    if (!mounted) return;
-    if (user == null) {
-      TopNotification.show(
-        context,
-        title: 'الاشتراك',
-        message: 'سجّل الدخول أولًا لتجديد الاشتراك.',
-        type: NotificationType.error,
-      );
-      return;
-    }
-    final renewed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: true,
-      builder: (_) => RenewSubscriptionDialog(
-        onSubmit: (code) => _subscriptionService.redeem(user, code),
-      ),
-    );
-    if (!mounted) return;
-    if (renewed == true) {
-      await _loadSubscription();
-      if (!mounted) return;
-      TopNotification.show(
-        context,
-        title: 'الاشتراك',
-        message: 'تم تجديد الاشتراك بنجاح.',
-        type: NotificationType.success,
-      );
-    }
   }
 
   /// Groups tiles on one rounded surface.
@@ -481,10 +221,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ? MediaQuery.paddingOf(context).top + 16.0
         : 0.0;
 
-    final content = RefreshIndicator(
-      onRefresh: _loadSubscription,
-      color: AppColors.primary,
-      child: ListView(
+    final content = ListView(
       physics: const AlwaysScrollableScrollPhysics(
         parent: BouncingScrollPhysics(),
       ),
@@ -571,9 +308,6 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
 
-            // Subscription status, end date and the renew action.
-            _buildSubscriptionCard(),
-
             // Watch Section
             _buildSettingsGroup([
               _buildSettingsTile(
@@ -631,60 +365,6 @@ class _SettingsPageState extends State<SettingsPage> {
                   );
                 },
                 showDivider: false,
-              ),
-            ]),
-
-            // App Section
-            _buildSettingsGroup([
-              ListTile(
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: AppSizes.paddingMedium,
-                  vertical: 4,
-                ),
-                leading: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    CupertinoIcons.arrow_down_circle,
-                    color: AppColors.primary,
-                    size: 22,
-                  ),
-                ),
-                title: const Text(
-                  'التحقق من التحديثات',
-                  style: TextStyle(
-                    color: AppColors.onSurface,
-                    fontSize: AppSizes.bodyLarge,
-                  ),
-                ),
-                subtitle: Text(
-                  _appVersion.isEmpty
-                      ? 'آخر إصدار من المتجر'
-                      : 'الإصدار $_appVersion',
-                  style: const TextStyle(
-                    color: Colors.white54,
-                    fontSize: 12,
-                    fontFamily: 'ThmanyahSans',
-                  ),
-                ),
-                trailing: _checkingUpdate
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: AppLoader(
-                          size: AppLoader.tiny,
-                          centered: false,
-                        ),
-                      )
-                    : const Icon(
-                        CupertinoIcons.chevron_forward,
-                        color: Colors.white38,
-                        size: 18,
-                      ),
-                onTap: _checkForUpdates,
               ),
             ]),
 
@@ -838,7 +518,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
             const SizedBox(height: 32),
           ],
-      ),
     );
 
     if (widget.embedded) {

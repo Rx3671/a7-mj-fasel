@@ -59,24 +59,31 @@ class _AnimePageState extends State<AnimePage> {
       final featured = results[0] as List<FeaturedContent>;
       final sections = results[1] as List<SliderSection>;
 
-      final Map<String, List<Movie>> moviesMap = {};
-      final futures = sections.map((section) async {
+      // Bounded concurrency, one publish: every section appears together.
+      const maxConcurrency = 5;
+      final moviesMap = <String, List<Movie>>{};
+      for (final section in sections) {
         if (section.initialMovies.isNotEmpty) {
           moviesMap[section.requestKey] = section.initialMovies;
-          return;
         }
-
-        try {
-          final movies = await widget.service.fetchAnimeSectionContent(
-            section.requestKey,
-          );
-          moviesMap[section.requestKey] = movies;
-        } catch (_) {
-          moviesMap[section.requestKey] = <Movie>[];
-        }
-      });
-
-      await Future.wait(futures);
+      }
+      final needsFetch = sections.where((s) => s.initialMovies.isEmpty).toList();
+      for (var i = 0; i < needsFetch.length; i += maxConcurrency) {
+        final chunk = needsFetch.skip(i).take(maxConcurrency);
+        final batch = await Future.wait(
+          chunk.map((section) async {
+            try {
+              final movies = await widget.service.fetchAnimeSectionContent(
+                section.requestKey,
+              );
+              return MapEntry(section.requestKey, movies);
+            } catch (_) {
+              return MapEntry(section.requestKey, <Movie>[]);
+            }
+          }),
+        );
+        moviesMap.addEntries(batch);
+      }
 
       if (!mounted) return;
 

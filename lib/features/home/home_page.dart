@@ -302,19 +302,10 @@ class _HomeContentState extends State<_HomeContent>
           _isHomeLoading = false;
         });
       }
-      for (int i = 0; i < sections.length; i++) {
-        if (!mounted || loadId != _homeLoadId) break;
-        final section = sections[i];
-        if (i < 2) {
-          await _loadSectionContent(section, loadId);
-        } else {
-          Future.microtask(() {
-            if (mounted && loadId == _homeLoadId) {
-              _loadSectionContent(section, loadId);
-            }
-          });
-        }
-      }
+      // Fetch every section up front with bounded concurrency, then publish the
+      // whole set in one update. Sections used to fill in one by one, so half the
+      // page was content and the other half skeletons.
+      await _prefetchSections(sections, loadId);
     } catch (e) {
       if (mounted && loadId == _homeLoadId) {
         setState(() {
@@ -325,15 +316,36 @@ class _HomeContentState extends State<_HomeContent>
     }
   }
 
-  Future<void> _loadSectionContent(SliderSection section, int loadId) async {
-    try {
-      final movies = await widget.service.fetchSectionContent(section.requestKey);
-      if (mounted && loadId == _homeLoadId) {
-        setState(() {
-          _homeSectionMovies[section.requestKey] = movies;
-        });
-      }
-    } catch (_) {}
+  /// Loads every section's rows concurrently (max 4 at a time) and publishes
+  /// them together, so the page never mixes finished rows with skeletons.
+  Future<void> _prefetchSections(
+    List<SliderSection> sections,
+    int loadId,
+  ) async {
+    const maxConcurrency = 4;
+    final fetched = <String, List<Movie>>{};
+    for (var i = 0; i < sections.length; i += maxConcurrency) {
+      if (!mounted || loadId != _homeLoadId) return;
+      final chunk = sections.skip(i).take(maxConcurrency);
+      final results = await Future.wait(
+        chunk.map((section) async {
+          if (section.initialMovies.isNotEmpty) {
+            return MapEntry(section.requestKey, section.initialMovies);
+          }
+          try {
+            final movies = await widget.service.fetchSectionContent(
+              section.requestKey,
+            );
+            return MapEntry(section.requestKey, movies);
+          } catch (_) {
+            return MapEntry(section.requestKey, <Movie>[]);
+          }
+        }),
+      );
+      fetched.addEntries(results);
+    }
+    if (!mounted || loadId != _homeLoadId) return;
+    setState(() => _homeSectionMovies.addAll(fetched));
   }
 
   void _onTabSelected(int index) {
