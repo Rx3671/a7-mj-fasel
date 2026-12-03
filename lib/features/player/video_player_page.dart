@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 import 'dart:io';
 import 'dart:ui' hide TextStyle, Gradient;
 import 'dart:math' as math;
@@ -1723,7 +1723,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
     // Completion is authoritative over the metadata. Some HLS streams report a
     // duration longer than their last frame (the screenshot case: 49:10 of
-    // 50:55), so a position at the real end is under the 97 % rule and the
+    // 50:55), so a position at the real end is under the 98 % rule and the
     // title stayed "unfinished": the resume row was rewritten instead of moved
     // to «تمت مشاهدتها», and the cloud got an unfinished/removal record.
     final position = ResumeStore.savedEndPosition(
@@ -2521,7 +2521,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
               // === Next Episode Button ===
               if (_showNextEpisode && !_showAutoplay)
                 Positioned(
-                  bottom: btnBottom,
+                  bottom: btnBottom + 14,
                   right: hPad + 8,
                   child: _buildAnimatedSlide(
                     controller: _nextEpAnimController,

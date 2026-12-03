@@ -349,44 +349,47 @@ void main() {
     );
   });
 
-  group('finished position rule (97 % watched)', () {
+  group('finished position rule (98 % watched)', () {
     const hour = Duration(hours: 1);
     const film90 = Duration(minutes: 90);
 
-    test('threshold is 97 percent', () {
-      expect(ResumeStore.finishedFraction, 0.97);
+    test('threshold is 98 percent', () {
+      expect(ResumeStore.finishedFraction, 0.98);
     });
 
-    test('a 42-minute episode at 40:45 is finished', () {
+    test('a 42-minute episode at 41:10 is finished', () {
       expect(
         ResumeStore.isFinishedPosition(
-          const Duration(minutes: 40, seconds: 45),
+          const Duration(minutes: 41, seconds: 10),
           const Duration(minutes: 42),
         ),
         isTrue,
       );
     });
 
-    test('a 42-minute episode at 40:00 is not finished', () {
+    test('a 42-minute episode at 40:45 is not finished', () {
       expect(
         ResumeStore.isFinishedPosition(
-          const Duration(minutes: 40),
+          const Duration(minutes: 40, seconds: 45),
           const Duration(minutes: 42),
         ),
         isFalse,
       );
     });
 
-    test('a 90-minute film becomes finished at 87:18', () {
+    test('a 90-minute film becomes finished at 88:12', () {
       expect(
         ResumeStore.isFinishedPosition(
-          const Duration(minutes: 87, seconds: 18),
+          const Duration(minutes: 88, seconds: 12),
           film90,
         ),
         isTrue,
       );
       expect(
-        ResumeStore.isFinishedPosition(const Duration(minutes: 87), film90),
+        ResumeStore.isFinishedPosition(
+          const Duration(minutes: 87, seconds: 18),
+          film90,
+        ),
         isFalse,
       );
     });
@@ -413,13 +416,16 @@ void main() {
       );
     });
 
-    test('the next-episode cue is the same 97 % mark', () {
+    test('the next-episode cue is the same 98 % mark', () {
       const episode42 = Duration(minutes: 42);
       final cue = ResumeStore.nextEpisodeCue(episode42);
-      expect(cue.inMilliseconds, (episode42.inMilliseconds * 0.97).round());
+      expect(
+        cue.inMilliseconds,
+        (episode42.inMilliseconds * ResumeStore.finishedFraction).ceil(),
+      );
       // The regression: the cue used to sit at 3 % of the duration, so any seek
       // past the opening seconds revealed «الحلقة التالية».
-      expect(cue, greaterThan(const Duration(minutes: 40)));
+      expect(cue, greaterThan(const Duration(minutes: 41)));
       expect(
         ResumeStore.isFinishedPosition(cue, episode42),
         isTrue,

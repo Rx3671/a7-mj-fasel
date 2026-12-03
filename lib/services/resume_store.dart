@@ -135,11 +135,18 @@ class ResumeStore {
 
   /// A title counts as finished once this share of it was watched.
   ///
-  /// The old rule used a flat thirteen minutes left, which marked a 41-minute
-  /// episode as finished at 68 % and pulled it out of «متابعة المشاهدة» too
-  /// early. A fraction is the industry-standard signal (Netflix-class apps mark
-  /// watched in the high nineties) and scales to films and short episodes.
-  static const double finishedFraction = 0.97;
+  /// No service publishes a percentage: Netflix raises its next-episode prompt
+  /// when the credits start (server-side credits markers), and Google's Cast
+  /// design checklist only requires that prompt "at least 30 seconds before the
+  /// end of the video or immediately when the credits start"; Apple's tvOS
+  /// sample uses 10 s before the end.
+  ///
+  /// Without credits markers, 98 % is the practical equivalent: on a 50-minute
+  /// episode it leaves about a minute — a typical credits card — and on a film
+  /// about two minutes. It is the high end of what trackers use (92–98 %), so a
+  /// title is never marked watched while story is still playing, and reaching
+  /// the real end always counts even when the advertised duration is longer.
+  static const double finishedFraction = 0.98;
 
   /// Decides whether a position counts as watched-to-the-end.
   ///

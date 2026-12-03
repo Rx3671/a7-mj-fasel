@@ -2789,22 +2789,22 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         _playNextEpisode();
       },
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(10),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+          filter: ImageFilter.blur(sigmaX: 8, sigmaY: 8),
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
             decoration: BoxDecoration(
               color: const Color(0xFF1C1C1E).withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(10),
               border: Border.all(
                 color: Colors.white.withValues(alpha: 0.15),
                 width: 1.0,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.2),
-                  blurRadius: 10,
+                  color: Colors.black.withValues(alpha: 0.18),
+                  blurRadius: 8,
                 ),
               ],
             ),
@@ -2812,7 +2812,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Container(
-                  padding: const EdgeInsets.all(4),
+                  padding: const EdgeInsets.all(3),
                   decoration: BoxDecoration(
                     color: const Color(0xFFFFFFFF).withValues(alpha: 0.2),
                     shape: BoxShape.circle,
@@ -2820,16 +2820,16 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                   child: const Icon(
                     CupertinoIcons.play_fill,
                     color: AppColors.primary,
-                    size: 14,
+                    size: 12,
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 const Text(
                   'الحلقة التالية',
                   style: TextStyle(
                     color: Color(0xFFFFFFFF),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
                     fontFamily: 'ThmanyahSans',
                   ),
                 ),
