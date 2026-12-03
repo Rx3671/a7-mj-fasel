@@ -658,10 +658,13 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           onHorizontalDragStart: (details) {
             _isSeeking = true;
             _hideControlsTimer?.cancel();
+            _startSeekPreview();
           },
           onHorizontalDragUpdate: (details) {
             final dx = details.localPosition.dx;
-            setState(() => _seekPosition = (dx / barWidth).clamp(0.0, 1.0));
+            final fraction = (dx / barWidth).clamp(0.0, 1.0);
+            setState(() => _seekPosition = fraction);
+            _previewSeekTo(fraction);
           },
           onHorizontalDragEnd: (_) {
             if (duration.inMilliseconds > 0) {
@@ -676,6 +679,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               }
             }
             _isSeeking = false;
+            _endSeekPreview();
             _startHideControlsTimer();
           },
           onTapDown: (details) {
@@ -745,11 +749,92 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                     ),
                   ),
                 ),
+                // 5. Frame preview above the thumb while scrubbing.
+                if (_isSeeking && _previewUrl != null)
+                  Positioned(
+                    left: ((currentFraction * barWidth) - 85).clamp(
+                      -8.0,
+                      barWidth - 162,
+                    ),
+                    bottom: 30,
+                    child: _buildSeekPreview(duration),
+                  ),
               ],
             ),
           ),
         );
       },
+    );
+  }
+
+  /// Small landscape frame + time, shown above the progress bar while dragging.
+  Widget _buildSeekPreview(Duration duration) {
+    final controller = _previewController;
+    final ready = controller != null && controller.value.isInitialized;
+    final targetMs = (_seekPosition * duration.inMilliseconds).round();
+    return Container(
+      width: 158,
+      height: 90,
+      decoration: BoxDecoration(
+        color: const Color(0xFF101013),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.18)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.45),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(9),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (ready)
+              ClipRect(
+                child: FittedBox(
+                  fit: BoxFit.cover,
+                  child: SizedBox(
+                    width: controller.value.size.width,
+                    height: controller.value.size.height,
+                    child: VideoPlayer(controller),
+                  ),
+                ),
+              )
+            else if ((widget.posterUrl ?? _watchData?.posterUrl ?? '').isNotEmpty)
+              AppCachedImage(
+                imageUrl: widget.posterUrl ?? _watchData!.posterUrl!,
+                fit: BoxFit.cover,
+              )
+            else
+              const ColoredBox(color: Color(0xFF15151A)),
+            if (_previewLoading || !ready)
+              const Center(child: AppLoader(size: AppLoader.small)),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                color: Colors.black.withValues(alpha: 0.55),
+                child: Text(
+                  _formatDuration(Duration(milliseconds: targetMs)),
+                  textAlign: TextAlign.center,
+                  textDirection: TextDirection.ltr,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2624,99 +2709,137 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   Widget _buildAutoplayCountdown() {
     final safePadding = MediaQuery.of(context).padding;
     final screenHeight = MediaQuery.of(context).size.height;
+    final screenWidth = MediaQuery.of(context).size.width;
     final hPad = safePadding.left > 0 ? safePadding.left : 16.0;
-    final bottomPos = (screenHeight * 0.18).clamp(60.0, 90.0);
+    // Sits just above the timeline (the bottom bar is ~90 px on a phone), right
+    // aligned like a streaming-service "next episode" card.
+    final bottom = screenHeight < 500 ? 64.0 : 98.0;
+    final maxWidth = (screenWidth - hPad * 2 - 8).clamp(240.0, 380.0);
+    final nextTitle = _nextFromSeason?.title;
+    final total = _autoplayCountdownTotal <= 0 ? 6 : _autoplayCountdownTotal;
 
     return Positioned(
-      bottom: bottomPos,
-      left: hPad,
       right: hPad,
-      child: Center(
+      bottom: bottom,
+      child: Semantics(
+        liveRegion: true,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(16),
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              width: maxWidth,
+              padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
               decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.65),
-                borderRadius: BorderRadius.circular(14),
+                color: const Color(0xFF1C1C1E).withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(16),
                 border: Border.all(
-                  color: const Color(0xFFFFFFFF).withValues(alpha: 0.5),
-                  width: 1,
+                  color: Colors.white.withValues(alpha: 0.10),
                 ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.35),
+                    blurRadius: 24,
+                    offset: const Offset(0, 10),
+                  ),
+                ],
               ),
               child: Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(
-                    'NEXT EPISODE',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
+                  // Countdown ring: the number is the promise, the ring shows
+                  // how much time is left to cancel.
+                  SizedBox(
+                    width: 34,
+                    height: 34,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        SizedBox(
+                          width: 34,
+                          height: 34,
+                          child: CircularProgressIndicator(
+                            value: (_autoplayCountdown / total).clamp(0.0, 1.0),
+                            strokeWidth: 2.4,
+                            color: AppColors.primary,
+                            backgroundColor: Colors.white.withValues(alpha: 0.12),
+                          ),
+                        ),
+                        Text(
+                          '$_autoplayCountdown',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            fontFeatures: [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Text(
+                          'الحلقة التالية',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            fontFamily: 'ThmanyahSans',
+                          ),
+                        ),
+                        if (nextTitle != null && nextTitle.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            nextTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.55),
+                              fontSize: 11.5,
+                              fontFamily: 'ThmanyahSans',
+                            ),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: const Color(0xFFFFFFFF).withValues(alpha: 0.2),
-                      border: Border.all(
-                        color: const Color(0xFFFFFFFF),
-                        width: 2,
-                      ),
-                    ),
-                    child: Center(
-                      child: Text(
-                        '$_autoplayCountdown',
-                        style: const TextStyle(
-                          color: Color(0xFFFFFFFF),
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  const Text(
-                    'ثوان',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
                   GestureDetector(
-                    onTap: () {
-                      VideoLogger.log(
-                        PlayerOp.ui,
-                        'Cancelled Autoplay Countdown',
-                      );
-                      _cancelAutoplay();
-                    },
+                    onTap: _playNextEpisode,
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 6,
+                        horizontal: 12,
+                        vertical: 7,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.25),
-                        ),
+                        color: AppColors.primary,
+                        borderRadius: BorderRadius.circular(9),
                       ),
                       child: const Text(
-                        'الغاء',
+                        'تشغيل',
                         style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
+                          color: Colors.black,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          fontFamily: 'ThmanyahSans',
                         ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  GestureDetector(
+                    onTap: _cancelAutoplay,
+                    behavior: HitTestBehavior.opaque,
+                    child: Padding(
+                      padding: const EdgeInsets.all(6),
+                      child: Icon(
+                        CupertinoIcons.xmark,
+                        color: Colors.white.withValues(alpha: 0.55),
+                        size: 15,
                       ),
                     ),
                   ),

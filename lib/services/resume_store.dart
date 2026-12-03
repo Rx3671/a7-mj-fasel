@@ -129,24 +129,25 @@ class ResumeStore {
   /// the player asks whether to continue or restart instead of deciding alone.
   static const double nearEndFraction = 0.90;
 
-  /// A title counts as finished once this much or less remains.
+  /// A title counts as finished once this share of it was watched.
   ///
-  /// Thirteen minutes covers the credits and outro of a film or episode, so the
-  /// row moves to «تمت مشاهدتها» while the viewer is still watching the tail
-  /// rather than only at the very last second.
-  static const Duration finishedRemaining = Duration(minutes: 13);
+  /// The old rule used a flat thirteen minutes left, which marked a 41-minute
+  /// episode as finished at 68 % and pulled it out of «متابعة المشاهدة» too
+  /// early. A fraction is the industry-standard signal (Netflix-class apps mark
+  /// watched in the high nineties) and scales to films and short episodes.
+  static const double finishedFraction = 0.97;
 
   /// Decides whether a position counts as watched-to-the-end.
   ///
-  /// Two conditions, both required: no more than [finishedRemaining] is left,
-  /// **and** the viewer is past the midpoint. Without the midpoint guard a
-  /// 15-minute clip would be "finished" after five minutes of watching.
+  /// At least one minute must be watched (so opening a title never counts) and
+  /// the position must pass [finishedFraction]. Reaching the end of the stream
+  /// always counts, even if the duration metadata is slightly off.
   static bool isFinishedPosition(Duration position, Duration duration) {
     if (duration <= Duration.zero) return false;
     if (position < const Duration(milliseconds: minMs)) return false;
-    if (position * 2 < duration) return false;
-    final remaining = duration - position;
-    return remaining <= finishedRemaining;
+    if (position >= duration) return true;
+    return position.inMilliseconds / duration.inMilliseconds >=
+        finishedFraction;
   }
 
   /// Whether [entry] is close enough to the end that restarting matters.
@@ -243,6 +244,9 @@ class ResumeStore {
     // Local write first (fast, always), then the upload queue. The cloud is not
     // touched here: that is what keeps a two-hour film at a handful of writes.
     await _write(entries, syncCloud: false);
+    // Watching a finished title again moves it out of «تمت المشاهدة» as soon as
+    // the new position is below the finished threshold.
+    await _clearFinishedMarker(key);
     final entry = entries[key];
     if (entry != null &&
         PlaybackSyncPolicy.shouldQueueProgress(entry.positionMs)) {
@@ -440,6 +444,10 @@ class ResumeStore {
 
 
   /// Marks a title as finished and drops its resume point.
+  ///
+  /// The final position and duration are kept on the finished record so the
+  /// player can offer «تكملة» the next time the title is opened instead of only
+  /// «من البداية».
   static Future<void> markFinished({
     required String title,
     int? season,
@@ -447,6 +455,8 @@ class ResumeStore {
     String? posterUrl,
     String? watchUrl,
     bool isSeries = true,
+    Duration? position,
+    Duration? duration,
     bool syncCloud = true,
   }) => _mutate(() async {
     if (title.trim().isEmpty) return;
@@ -465,8 +475,8 @@ class ResumeStore {
         posterUrl: posterUrl ?? previous?.posterUrl,
         watchUrl: watchUrl ?? previous?.watchUrl,
         isSeries: isSeries,
-        positionMs: 0,
-        durationMs: 0,
+        positionMs: position?.inMilliseconds ?? previous?.positionMs ?? 0,
+        durationMs: duration?.inMilliseconds ?? previous?.durationMs ?? 0,
         updatedAt: DateTime.now(),
       );
     await _writeFinished(map);
@@ -489,6 +499,76 @@ class ResumeStore {
   static Future<List<ResumeEntry>> finishedForSync() async =>
       (await _readFinished()).values.toList()
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
+  /// The completion record for one title, or null when it is not finished.
+  ///
+  /// The player uses this before playback starts: a finished title gets the
+  /// «تكمل أم تعيد من البداية؟» prompt instead of silently restarting.
+  static Future<ResumeEntry?> finishedEntryFor({
+    required String title,
+    int? season,
+    int? episode,
+    String? watchUrl,
+    bool isSeries = true,
+  }) async {
+    final map = await _readFinished();
+    final key = _entryKey(title, season, episode, watchUrl, isSeries);
+    final direct = map[key];
+    if (direct != null) return direct.isFinishedRemoval ? null : direct;
+
+    final url = _watchIdentity(watchUrl);
+    if (url == null) return null;
+    ResumeEntry? match;
+    for (final candidate in map.values) {
+      if (candidate.isFinishedRemoval || candidate.isSeries != isSeries) {
+        continue;
+      }
+      if (_watchIdentity(candidate.watchUrl) != url) continue;
+      if (season != null &&
+          candidate.season != null &&
+          candidate.season != season) {
+        continue;
+      }
+      if (episode != null &&
+          candidate.episode != null &&
+          candidate.episode != episode) {
+        continue;
+      }
+      if (match == null || candidate.updatedAt.isAfter(match.updatedAt)) {
+        match = candidate;
+      }
+    }
+    return match;
+  }
+
+  /// Drops a completion marker when the same title is being watched again.
+  ///
+  /// A removal marker (duration −1) is stored and queued so other devices also
+  /// stop showing it as finished; the title returns to «متابعة المشاهدة» once
+  /// the new position passes the one-minute floor.
+  static Future<void> _clearFinishedMarker(String key) async {
+    final map = await _readFinished();
+    final existing = map[key];
+    if (existing == null || existing.isFinishedRemoval) return;
+    map[key] = ResumeEntry(
+      key: key,
+      title: existing.title,
+      season: existing.season,
+      episode: existing.episode,
+      posterUrl: existing.posterUrl,
+      watchUrl: existing.watchUrl,
+      isSeries: existing.isSeries,
+      positionMs: 0,
+      durationMs: -1,
+      updatedAt: DateTime.now(),
+    );
+    await _writeFinished(map);
+    await PlaybackSyncQueue.instance.put(
+      kind: PlaybackSyncQueue.kindFinished,
+      entryKey: key,
+      entry: map[key]!.toJson(),
+    );
+  }
 
   static Future<Map<String, ResumeEntry>> _readFinished() async {
     final prefs = await SharedPreferences.getInstance();

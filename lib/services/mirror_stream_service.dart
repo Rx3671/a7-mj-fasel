@@ -24,7 +24,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 class MirrorResult {
   final String url;
   final String title;
-  final bool isSeries;
+
+  /// `null` when the catalogue card carries no type label at all (anime cards
+  /// often show only "انمي"). Exact-title matching decides then; the label wins
+  /// when it exists.
+  final bool? isSeries;
 
   const MirrorResult({
     required this.url,
@@ -825,6 +829,36 @@ class MirrorStreamService {
     var value = text;
     value = value.replaceAll(RegExp(r'\s*(?:الموسم|موسم)\s+[^\s\-–]+.*$'), '');
     value = value.replaceAll(RegExp(r'\s*(?:الحلقة|حلقة)\s+[^\s\-–]+.*$'), '');
+    // The mirror labels some seasons/episodes in English too:
+    // "X - Season 2 - Episode 5", "X 2nd Season", "X S02E05".
+    value = value.replaceAll(
+      RegExp(r'\s*\bseason\s*\d+\b.*$', caseSensitive: false),
+      '',
+    );
+    value = value.replaceAll(
+      RegExp(
+        r'\s*\b\d{1,2}(?:st|nd|rd|th)\s+season\b.*$',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    value = value.replaceAll(
+      RegExp(
+        r'\s*\b(?:second|third|fourth|fifth)\s+season\b.*$',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    value = value.replaceAll(
+      RegExp(r'\s*\bs\s*\d{1,2}\s*e\s*\d{1,3}\b.*$', caseSensitive: false),
+      '',
+    );
+    // "الجزء الثاني" and "Part 2" are the same marker; translate instead of
+    // dropping so the number stays available to the matcher.
+    value = value.replaceFirstMapped(RegExp(r'\s*الجزء\s+(\S+)'), (match) {
+      final number = _arabicNumber(match.group(1));
+      return number == null ? match.group(0)! : ' part $number';
+    });
     // `\b` is ASCII-only, so match on whitespace boundaries for Arabic words.
     value = value.replaceAll(
       RegExp(
@@ -943,7 +977,7 @@ class MirrorStreamService {
   }) async {
     final pageUrl = await _findContentPage(query, isSeries: isSeries);
     if (pageUrl == null) {
-      _fail('http:no-search-match');
+      _fail(_isCoolingDown ? 'http:challenge' : 'http:no-search-match');
       AppLogger.warning(
         'Mirror',
         'Search had no ${isSeries ? 'series' : 'movie'} match for "$query"',
@@ -1105,7 +1139,7 @@ class MirrorStreamService {
       if (targetPageUrl == null) {
         String? pageUrl;
         var renderedSearch = false;
-        for (final term in searchQueries(query)) {
+        for (final term in [...searchQueries(query), ..._aliasQueries(query)]) {
           final document = await bridge
               .grabDocument(
                 _searchUrl(term),
@@ -1354,6 +1388,35 @@ class MirrorStreamService {
     return '$_base/?s=$encoded';
   }
 
+  /// Measured: the mirror prints 24 cards per search page.
+  static const int _searchPageSize = 24;
+
+  /// One extra page is enough for the titles the first page buries; anything
+  /// deeper would cost more hops than the disk index saves.
+  static const int _maxSearchPages = 2;
+
+  /// Search page URL for [page] (1-based). Page 2 uses `&paged=2`, which is the
+  /// shape the mirror's own pagination links use.
+  static String searchPageUrl(String searchUrl, int page) =>
+      page <= 1 ? searchUrl : '$searchUrl&paged=$page';
+
+  /// App title → the mirror's own card title, for localized anime whose English
+  /// name is nowhere in the catalogue (a data fact, not a matching rule).
+  static const Map<String, List<String>> _mirrorAliases = {
+    'a returner s magic should be special': [
+      'Kikansha no Mahou wa Tokubetsu desu',
+    ],
+    'the garden of sinners a study in murder part 2': [
+      'Kara no Kyoukai 7 – Murder Speculation',
+    ],
+  };
+
+  /// Public for tests: mirror titles that should also be searched for [title].
+  static List<String> mirrorAliasQueries(String title) =>
+      _mirrorAliases[_normalize(searchTitleFrom(title))] ?? const [];
+
+  static List<String> _aliasQueries(String title) => mirrorAliasQueries(title);
+
   /// `/?s=<query>` → best matching page URL for the requested content type.
   ///
   /// The result is stored on disk: the search hop (~1 s) only answers "where is
@@ -1366,16 +1429,19 @@ class MirrorStreamService {
     final cachedPage = await MirrorIndexCache.instance.contentPage(indexKey);
     if (cachedPage != null) return cachedPage;
 
-    for (final term in searchQueries(query)) {
-      final results = await _search(term);
-      if (_isCoolingDown) break;
-      final page = bestSearchMatch(results, query, isSeries: isSeries)?.url;
-      if (page == null) continue;
-      await MirrorIndexCache.instance.putContentPage(
-        _contentKey(query, isSeries),
-        page,
-      );
-      return page;
+    for (final term in [...searchQueries(query), ..._aliasQueries(query)]) {
+      for (var page = 1; page <= _maxSearchPages; page++) {
+        final results = await _search(term, page: page);
+        // A challenge is not a missing title; the caller reports it as such.
+        if (_isCoolingDown) return null;
+        final match = bestSearchMatch(results, term, isSeries: isSeries);
+        if (match != null) {
+          await MirrorIndexCache.instance.putContentPage(indexKey, match.url);
+          return match.url;
+        }
+        // A short page is the last one; never ask for a page that cannot exist.
+        if (results.length < _searchPageSize) break;
+      }
     }
     return null;
   }
@@ -1383,15 +1449,28 @@ class MirrorStreamService {
   String _contentKey(String query, bool isSeries) =>
       'v3|$_base|${isSeries ? 's' : 'm'}|$query';
 
-  static String _stripTypePrefix(String query) => query
-      .replaceFirst(
-        RegExp(
-          r'^(?:مسلسل|فيلم|مسلسلة|برنامج|انمي|أنمي|movie|series|anime)\s+',
-          caseSensitive: false,
-        ),
-        '',
-      )
-      .trim();
+  static String _stripTypePrefix(String query) {
+    var value = query
+        .replaceFirst(
+          RegExp(
+            r'^(?:مسلسل|فيلم|مسلسلة|برنامج|انمي|أنمي|movie|series|anime)\s+',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
+    // Weekly/latest cards often append the type after the title.
+    value = value
+        .replaceFirst(
+          RegExp(
+            r'\s*(?:مسلسل|فيلم|مسلسلة|برنامج|انمي|أنمي|movie|series|anime)\s*$',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
+    return value.isEmpty ? query : value;
+  }
 
   static final _releaseYear = RegExp(r'\s+\(?(?:19|20)\d{2}\)?$');
 
@@ -1399,6 +1478,21 @@ class MirrorStreamService {
     final query = searchTitleFrom(title);
     final bare = _stripTypePrefix(query);
     final noYear = bare.replaceFirst(_releaseYear, '').trim();
+    final withoutArticle = noYear
+        .replaceFirst(RegExp(r'^(?:the|a|an)\s+', caseSensitive: false), '')
+        .trim();
+    final withoutPart = noYear
+        .replaceFirst(
+          RegExp(
+            r'\s*[-–:]?\s*(?:part|chapter)\s*\d+\s*$',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .trim();
+    final withoutArabicPart = noYear
+        .replaceFirst(RegExp(r'\s*[-–:]?\s*(?:الجزء|جزء)\s+[^\s]+.*$'), '')
+        .trim();
     final words = noYear
         .split(RegExp(r'[\s:–-]+'))
         .where((word) => word.length >= 3)
@@ -1408,13 +1502,18 @@ class MirrorStreamService {
       (longest, word) => word.length > longest.length ? word : longest,
     );
     return [
+          // The card label ("مسلسل From") is how the mirror tags the entry; the
+          // bare form only finds it when it happens to be early in the list.
+          query,
           bare,
           noYear,
           noYear
               .replaceAll(RegExp(r'[-–—:]'), ' ')
               .replaceAll(RegExp(r'\s+'), ' '),
+          if (withoutArticle.isNotEmpty) withoutArticle,
+          if (withoutPart.isNotEmpty) withoutPart,
+          if (withoutArabicPart.isNotEmpty) withoutArabicPart,
           if (words.length > 1) longestWord,
-          query,
         ]
         .map((term) => term.trim())
         .where((term) => term.isNotEmpty)
@@ -1422,27 +1521,32 @@ class MirrorStreamService {
         .toList();
   }
 
-  Future<List<MirrorResult>> _search(String query) async {
-    final cached = _searchCache.get(query);
+  Future<List<MirrorResult>> _search(String query, {int page = 1}) async {
+    final cacheKey = page <= 1 ? query : '$query#p$page';
+    final cached = _searchCache.get(cacheKey);
     if (cached != null) return cached;
 
     await _loadSessionOverrides();
     final firstHost = _base;
-    var html = await _fetchHtml(_searchUrl(query), referer: '$_base/');
+    final searchUrl = searchPageUrl(_searchUrl(query), page);
+    var html = await _fetchHtml(searchUrl, referer: '$_base/');
     if (html == null && firstHost != _base) {
-      html = await _fetchHtml(_searchUrl(query), referer: '$_base/');
+      html = await _fetchHtml(searchUrl, referer: '$_base/');
     }
     if (html == null) return const [];
 
     var results = parseSearchResults(html, Uri.parse('$_base/'));
     if (results.isEmpty && !_isCoolingDown) {
-      final retry = await _fetchHtml(_searchUrl(query), referer: '$_base/');
+      final retry = await _fetchHtml(searchUrl, referer: '$_base/');
       if (retry != null) {
         results = parseSearchResults(retry, Uri.parse('$_base/'));
       }
     }
-    if (results.isNotEmpty) _searchCache.put(query, results);
-    AppLogger.info('Mirror', 'Search "$query" → ${results.length} results');
+    if (results.isNotEmpty) _searchCache.put(cacheKey, results);
+    AppLogger.info(
+      'Mirror',
+      'Search "$query" p$page → ${results.length} results',
+    );
     return results;
   }
 
@@ -1859,9 +1963,10 @@ class MirrorStreamService {
         isSeries = true;
       } else {
         // An anime label alone does not distinguish a feature from a series.
+        // Keep the card with an unknown type and let exact-title matching
+        // decide; dropping it made every unlabelled anime card invisible.
         isSeries = null;
       }
-      if (isSeries == null) continue;
       for (final anchor in card.querySelectorAll('a[href]')) {
         // Ignore genre/navigation links that do not contain the title.
         if (!anchor.querySelectorAll('.h1').contains(heading)) continue;
@@ -2038,39 +2143,85 @@ class MirrorStreamService {
     String query, {
     required bool isSeries,
   }) {
-    final target = _normalize(_stripTypePrefix(searchTitleFrom(query)));
-    String? releaseYear(String title) =>
-        RegExp(r'\d{4}').stringMatch(_releaseYear.stringMatch(title) ?? '');
-    final year = releaseYear(target);
-    final name = target.replaceFirst(_releaseYear, '').trim();
-    if (name.isEmpty) return null;
-    final matches = <MirrorResult>[];
+    final target = _splitYear(
+      _normalize(_stripTypePrefix(searchTitleFrom(query))),
+    );
+    if (target.name.isEmpty) return null;
+
+    final sameType = <MirrorResult>[];
+    final anyType = <MirrorResult>[];
     final years = <String?>{};
     for (final result in results) {
-      if (result.isSeries != isSeries) continue;
-      final candidate = _normalize(
-        _stripTypePrefix(searchTitleFrom(result.title)),
+      final candidate = _splitYear(
+        _normalize(_stripTypePrefix(searchTitleFrom(result.title))),
       );
-      final candidateYear = releaseYear(candidate);
-      if (candidate.replaceFirst(_releaseYear, '').trim() != name) continue;
-      if (year != null && candidateYear != null && year != candidateYear) {
+      if (candidate.name != target.name) continue;
+      if (target.year != null &&
+          candidate.year != null &&
+          candidate.year != target.year) {
         continue;
       }
-      matches.add(result);
-      years.add(candidateYear);
-    }
-    if (matches.isEmpty) return null;
-    if (year != null) {
-      for (final result in matches) {
-        final candidate = _normalize(
-          _stripTypePrefix(searchTitleFrom(result.title)),
-        );
-        if (releaseYear(candidate) == year) return result;
+      anyType.add(result);
+      years.add(candidate.year);
+      // A card the catalogue did not label is not a type mismatch.
+      if (result.isSeries == null || result.isSeries == isSeries) {
+        sameType.add(result);
       }
     }
-    // Without a release year, multiple remakes are ambiguous; never let the
-    // server's search order choose a different film for the viewer.
-    return years.length == 1 ? matches.first : null;
+    if (anyType.isEmpty) return null;
+
+    if (sameType.isNotEmpty) {
+      if (target.year != null) {
+        for (final result in sameType) {
+          final candidate = _splitYear(
+            _normalize(_stripTypePrefix(searchTitleFrom(result.title))),
+          );
+          if (candidate.year == target.year) return result;
+        }
+      }
+      // Without a release year, multiple remakes are ambiguous; never let the
+      // server's search order choose a different film for the viewer.
+      return years.length == 1 ? sameType.first : null;
+    }
+    // The catalogue labelled this title the other way (anime features are
+    // routinely listed as series and vice versa): only an exact, unique name may
+    // cross the type line, and a wrong-kind page fails later before playback.
+    // A requested release year must still match exactly; otherwise a same-name
+    // entry of another year could be chosen.
+    final crossType = <MirrorResult>[];
+    for (final result in anyType) {
+      if (target.year != null) {
+        final candidate = _splitYear(
+          _normalize(_stripTypePrefix(searchTitleFrom(result.title))),
+        );
+        if (candidate.year != target.year) continue;
+      }
+      crossType.add(result);
+    }
+    return crossType.length == 1 ? crossType.first : null;
+  }
+
+  /// Splits a normalized title into (name, release year).
+  ///
+  /// A four-digit number that is the whole title ("1917") is a name, not a
+  /// year. The year may also sit before a trailing Arabic part marker.
+  static ({String name, String? year}) _splitYear(String normalized) {
+    final trailing =
+        RegExp(r'\s+\(?((?:19|20)\d{2})\)?$').firstMatch(normalized);
+    if (trailing != null) {
+      final name = normalized.substring(0, trailing.start).trim();
+      if (name.isNotEmpty) return (name: name, year: trailing.group(1));
+    }
+    final inner = RegExp(r'(?:^|\s)((?:19|20)\d{2})(?=\s|$)')
+        .firstMatch(normalized);
+    if (inner != null) {
+      final rest = (normalized.substring(0, inner.start) +
+              normalized.substring(inner.end))
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      if (rest.isNotEmpty) return (name: rest, year: inner.group(1));
+    }
+    return (name: normalized, year: null);
   }
 
   // ── Helpers ─────────────────────────────────────────────────────────────────
@@ -2167,9 +2318,12 @@ class MirrorStreamService {
   /// Normalizes text and supported separators for exact title-name comparison.
   static String _normalize(String input) => input
       .toLowerCase()
-      // Only the supported title separators are interchangeable. Preserve all
-      // scripts and semantic punctuation (for example +, &, and apostrophes).
-      .replaceAll(RegExp(r'[:\-–—]'), ' ')
+      // Tashkeel/tatweel never distinguish two works.
+      .replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '')
+      // The mirror serves &#8217; for apostrophes while the app source writes
+      // U+0027; every quote form becomes one separator on both sides.
+      .replaceAll(RegExp('[\u0027\u2018\u2019\u201B\u2032\u00B4\u02BC`]'), ' ')
+      .replaceAll(RegExp(r'[:\-–—_]'), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
 

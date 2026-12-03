@@ -132,7 +132,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   // Autoplay countdown
   bool _showAutoplay = false;
-  int _autoplayCountdown = 5;
+  int _autoplayCountdown = 6;
+  int _autoplayCountdownTotal = 6;
   Timer? _autoplayTimer;
   bool _autoplayCancelled = false;
 
@@ -187,6 +188,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   bool _smartDownloadTriggered = false;
   String? _currentResolvedStreamUrl;
   final Set<String> _loadingEpisodeDownloads = {};
+
+  /// Seeking preview: a second, paused player renders the frame under the thumb
+  /// (Netflix-style). It is created only when a drag starts and released shortly
+  /// after the drag ends, so normal playback never pays for it.
+  VideoPlayerController? _previewController;
+  String? _previewUrl;
+  Map<String, String>? _previewHeaders;
+  Timer? _previewDisposeTimer;
+  bool _previewLoading = false;
+  DateTime _lastPreviewSeek = DateTime.fromMillisecondsSinceEpoch(0);
 
   @override
   void initState() {
@@ -333,7 +344,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _showNextEpisode = false;
     _showAutoplay = false;
     _autoplayCancelled = false;
-    _autoplayCountdown = 5;
+    _autoplayCountdown = 6;
     _isSeeking = false;
     _seekPosition = 0;
     _showForwardSeek = false;
@@ -989,6 +1000,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       _controller = controller;
       controller.addListener(_onControllerChanged);
 
+      // The preview player reuses the exact stream the main one opened; it is
+      // only constructed when the viewer starts scrubbing.
+      _previewUrl = resolvedUrl;
+      _previewHeaders = headers;
+      _disposePreviewController();
+
       await _playbackRecovery.withTimeout(
         controller.initialize(),
         PlaybackRecovery.playerInitializationTimeout,
@@ -1135,6 +1152,52 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       includeRemoval: true,
     );
     if (!mounted || !identical(controller, _controller)) return;
+
+    // Already marked as watched: ask before the first frame instead of silently
+    // restarting from zero.
+    final finished = await ResumeStore.finishedEntryFor(
+      title: title,
+      season: season,
+      episode: episode,
+      watchUrl: widget.watchUrl,
+      isSeries: isSeries,
+    );
+    if (!mounted || !identical(controller, _controller)) return;
+    if (finished != null) {
+      await controller.pause();
+      if (!mounted) return;
+      final restart = await _askFinishedAction(finished);
+      if (!mounted || !identical(controller, _controller)) return;
+      if (restart == true) {
+        VideoLogger.log(
+          PlayerOp.playback,
+          'Restart chosen for a finished title',
+        );
+        await ResumeStore.unmarkFinished(finished.key);
+        unawaited(CloudAccount.instance.requestPlaybackSync(force: true));
+        unawaited(_resetServerProgress());
+        await controller.seekTo(Duration.zero);
+        return;
+      }
+      var target = Duration(milliseconds: finished.positionMs);
+      final duration = controller.value.duration;
+      // Older completion records stored no position; continuing then means the
+      // end of the title, not the beginning.
+      if (target <= Duration.zero && duration > Duration.zero) {
+        target = Duration(
+          milliseconds: (duration.inMilliseconds * 0.95).round(),
+        );
+      }
+      if (target > Duration.zero && target < duration) {
+        VideoLogger.log(
+          PlayerOp.playback,
+          'Continue finished title at ${target.inSeconds}s',
+        );
+        await controller.seekTo(target);
+      }
+      return;
+    }
+
     final legacyFraction = _watchData?.resumePercentage;
     final duration = controller.value.duration;
     if (entry == null) {
@@ -1172,6 +1235,156 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     }
     VideoLogger.log(PlayerOp.playback, 'Resume at ${savedAt.inSeconds}s');
     await controller.seekTo(savedAt);
+  }
+
+  /// Asks what to do with a title that is already marked watched.
+  ///
+  /// Returns `true` to restart from zero, `false`/`null` to continue from the
+  /// stored final position.
+  Future<bool?> _askFinishedAction(ResumeEntry finished) {
+    final isEpisode = finished.isSeries && finished.episode != null;
+    final label = isEpisode
+        ? 'الموسم ${finished.season ?? 1} : الحلقة ${finished.episode}'
+        : 'الفيلم';
+    return showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: const Color(0xFF1C1C1E),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
+        ),
+        title: Text(
+          'تمت مشاهدة $label',
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            fontFamily: 'ThmanyahSans',
+          ),
+        ),
+        content: Text(
+          'هل تريد إكماله من حيث توقّفت، أم إعادته من البداية؟',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: Colors.white.withValues(alpha: 0.7),
+            fontSize: 13.5,
+            height: 1.5,
+            fontFamily: 'ThmanyahSans',
+          ),
+        ),
+        actionsAlignment: MainAxisAlignment.center,
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(
+              'من البداية',
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.65),
+                fontFamily: 'ThmanyahSans',
+              ),
+            ),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.black,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text(
+              'إكمال',
+              style: TextStyle(
+                fontWeight: FontWeight.w800,
+                fontFamily: 'ThmanyahSans',
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ==============================================================
+  // SEEK PREVIEW (Netflix-style frame under the thumb)
+  // ==============================================================
+
+  /// Starts the thumbnail player on the first drag of the progress bar.
+  void _startSeekPreview() {
+    final url = _previewUrl;
+    final headers = _previewHeaders;
+    if (url == null || headers == null || CastService().isCasting) return;
+    _previewDisposeTimer?.cancel();
+    if (_previewController != null) return;
+    unawaited(_createPreviewController(url, headers));
+  }
+
+  Future<void> _createPreviewController(
+    String url,
+    Map<String, String> headers,
+  ) async {
+    if (mounted) setState(() => _previewLoading = true);
+    final controller = _createController(url, headers);
+    _previewController = controller;
+    try {
+      await controller.initialize().timeout(const Duration(seconds: 8));
+      await controller.setVolume(0);
+      await controller.pause();
+    } catch (e) {
+      VideoLogger.log(PlayerOp.playback, 'Seek preview unavailable: $e');
+      await controller.dispose();
+      if (identical(_previewController, controller)) {
+        _previewController = null;
+      }
+      if (mounted) setState(() => _previewLoading = false);
+      return;
+    }
+    if (!mounted || !identical(_previewController, controller)) {
+      unawaited(controller.dispose());
+      return;
+    }
+    setState(() => _previewLoading = false);
+    _previewSeekTo(_seekPosition);
+  }
+
+  void _previewSeekTo(double fraction) {
+    final controller = _previewController;
+    if (controller == null || !controller.value.isInitialized) return;
+    final now = DateTime.now();
+    // Throttle: HLS seeks are expensive and the frame lags anyway.
+    if (now.difference(_lastPreviewSeek) <
+        const Duration(milliseconds: 160)) {
+      return;
+    }
+    _lastPreviewSeek = now;
+    final durationMs = controller.value.duration.inMilliseconds;
+    if (durationMs <= 0) return;
+    final targetMs = (fraction.clamp(0.0, 1.0) * durationMs).round();
+    unawaited(controller.seekTo(Duration(milliseconds: targetMs)));
+  }
+
+  /// Keeps the preview for a moment after the drag, then releases the decoder.
+  void _endSeekPreview() {
+    _previewDisposeTimer?.cancel();
+    _previewDisposeTimer = Timer(const Duration(seconds: 2), () {
+      final controller = _previewController;
+      _previewController = null;
+      unawaited(controller?.dispose());
+      if (mounted) setState(() => _previewLoading = false);
+    });
+  }
+
+  void _disposePreviewController() {
+    _previewDisposeTimer?.cancel();
+    _previewDisposeTimer = null;
+    final controller = _previewController;
+    _previewController = null;
+    if (controller != null) unawaited(controller.dispose());
+    _previewLoading = false;
   }
 
   /// Tells the server the viewer restarted this title from zero, so a replay
@@ -1234,26 +1447,27 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       }
     }
 
-    // Next episode & Autoplay
+    // Next episode & autoplay alert.
+    //
+    // The alert must appear at the finished threshold even when the page has no
+    // server-side cue: 3 % of the runtime is the same signal that marks the
+    // title watched, so «shows next episode» and «marked finished» agree.
     if (_nextEpisodeUrl != null && controller.value.duration > Duration.zero) {
+      final durationMs = controller.value.duration.inMilliseconds;
+      final positionMs = controller.value.position.inMilliseconds;
       final cue = _watchData?.nextEpisodeShowTime;
-      final shouldShow =
-          cue != null &&
-              cue.isFinite &&
-              cue > 0 &&
-              cue <= controller.value.duration.inMilliseconds / 1000
-          ? posSeconds >= cue
-          : controller.value.duration - controller.value.position <=
-                const Duration(seconds: 30);
+      final fractionCueMs =
+          (durationMs * (1 - ResumeStore.finishedFraction)).round();
+      final cueMs = cue != null && cue.isFinite && cue > 0
+          ? (cue * 1000).round().clamp(0, durationMs)
+          : fractionCueMs;
+      final shouldShow = positionMs >= cueMs;
       if (shouldShow != _showNextEpisode) {
         _showNextEpisode = shouldShow;
         needsRebuild = true;
         if (shouldShow) {
           _nextEpAnimController.forward();
-          if (_watchData?.hasAutoplay == true &&
-              cue != null &&
-              posSeconds >= cue &&
-              !_autoplayCancelled) {
+          if (!_autoplayCancelled) {
             _startAutoplayCountdown();
           }
         } else {
@@ -1283,7 +1497,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   void _startAutoplayCountdown() {
     if (_autoplayTimer != null) return;
-    _autoplayCountdown = _watchData?.autoplayCountdown ?? 5;
+    // Six seconds: enough to read «الحلقة التالية» and cancel, short enough not
+    // to feel like a stall.
+    final configured = _watchData?.autoplayCountdown;
+    _autoplayCountdown =
+        configured != null && configured >= 3 && configured <= 15
+        ? configured
+        : 6;
+    _autoplayCountdownTotal = _autoplayCountdown;
     setState(() => _showAutoplay = true);
 
     _autoplayTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
@@ -1409,6 +1630,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
             posterUrl: posterUrl,
             watchUrl: widget.watchUrl,
             isSeries: isSeries,
+            position: position,
+            duration: duration,
           );
         } else if (!finished) {
           await ResumeStore.save(
@@ -1764,6 +1987,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // Release the active controller (deferred so teardown never races the
     // VideoPlayer widget).
     _disposeController();
+    _disposePreviewController();
 
     _controlsAnimController.dispose();
     _skipIntroAnimController.dispose();
@@ -2059,10 +2283,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
               if (_showNextEpisode && !_showAutoplay)
                 Positioned(
                   bottom: btnBottom,
-                  left: hPad + 8,
+                  right: hPad + 8,
                   child: _buildAnimatedSlide(
                     controller: _nextEpAnimController,
-                    fromLeft: true,
+                    fromLeft: false,
                     child: Semantics(
                       liveRegion: true,
                       button: true,

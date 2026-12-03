@@ -23,6 +23,10 @@ class EpisodesSection extends StatefulWidget {
   /// Newest resume point for this title; marks the episode with an «أكمل» badge.
   final ResumeEntry? resumeEntry;
 
+  /// Completed episodes for this title. Draws the gold check under the episode
+  /// number so «تمت المشاهدة» is visible inside the list too.
+  final List<ResumeEntry> finishedEntries;
+
   const EpisodesSection({
     super.key,
     required this.details,
@@ -31,6 +35,7 @@ class EpisodesSection extends StatefulWidget {
     this.initialSeasonId,
     this.highlightEpisodeUrl,
     this.resumeEntry,
+    this.finishedEntries = const [],
   });
 
   @override
@@ -856,24 +861,38 @@ class _EpisodesSectionState extends State<EpisodesSection> {
             ),
           )
         else
-          Container(
-            height: AppSizes.responsiveValue(context, 550, 650, 700),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1C1C1E).withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
-            ),
-            child: ListView.separated(
-              controller: _scrollController,
-              padding: const EdgeInsets.all(12),
-              itemCount: _currentEpisodes.length,
-              separatorBuilder: (c, i) =>
-                  const Divider(color: Colors.white10, height: 16),
-              itemBuilder: (context, index) {
-                final ep = _currentEpisodes[index];
-                return _buildEpisodeCard(ep);
-              },
-            ),
+          Builder(
+            builder: (context) {
+              // Size the list to its content instead of a fixed 550 px box: a
+              // five-episode season had a huge empty area under the rows.
+              final rowExtent =
+                  AppSizes.responsiveValue(context, 78.0, 92.0, 104.0) + 16;
+              final desired = _currentEpisodes.length * rowExtent + 20;
+              final cap = AppSizes.responsiveValue(context, 470.0, 560.0, 640.0);
+              return Container(
+                height: desired.clamp(160.0, cap),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF1C1C1E).withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.05),
+                  ),
+                ),
+                child: ListView.separated(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.all(10),
+                  itemCount: _currentEpisodes.length,
+                  separatorBuilder: (c, i) => Divider(
+                    color: Colors.white.withValues(alpha: 0.06),
+                    height: 8,
+                  ),
+                  itemBuilder: (context, index) {
+                    final ep = _currentEpisodes[index];
+                    return _buildEpisodeCard(ep);
+                  },
+                ),
+              );
+            },
           ),
       ],
     );
@@ -887,171 +906,205 @@ class _EpisodesSectionState extends State<EpisodesSection> {
         MirrorStreamService.parseEpisodeMarkers(
           Uri.decodeFull(ep.watchUrl).replaceAll(RegExp(r'[-–_]'), ' '),
         ).episode;
-    final showResumeBadge = resume?.episode != null &&
+    final seasonNumber = _seasonNumber;
+    final showResumeBadge =
+        resume?.episode != null &&
         epNumber == resume!.episode &&
         (resume.season == null ||
-            _seasonNumber == null ||
-            resume.season == _seasonNumber);
+            seasonNumber == null ||
+            resume.season == seasonNumber);
+    final isFinished = widget.finishedEntries.any(
+      (entry) =>
+          epNumber != null &&
+          entry.episode == epNumber &&
+          (entry.season == null ||
+              seasonNumber == null ||
+              entry.season == seasonNumber),
+    );
 
     return Container(
       decoration: isHighlighted
           ? BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.08),
+              color: Colors.white.withValues(alpha: 0.06),
               border: Border.all(
-                color: Colors.white.withValues(alpha: 0.8),
-                width: 1.5,
+                color: Colors.white.withValues(alpha: 0.55),
+                width: 1,
               ),
               borderRadius: BorderRadius.circular(10),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.white.withValues(alpha: 0.1),
-                  blurRadius: 10,
-                  spreadRadius: 1,
-                ),
-              ],
             )
           : null,
-      padding: isHighlighted
-          ? const EdgeInsets.all(6)
-          : const EdgeInsets.all(2),
-      child: Row(
-        children: [
-          Expanded(
-            child: CupertinoButton(
-              padding: EdgeInsets.zero,
-              onPressed: () =>
-                  _openWatchLink(ep.watchUrl, episodeTitle: ep.title),
-              child: Row(
-                children: [
-                  // Thumbnail
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Stack(
-                      children: [
-                        Container(
-                          height: AppSizes.responsiveValue(context, 70, 90, 100),
-                          width: AppSizes.responsiveValue(context, 120, 160, 180),
+      padding: EdgeInsets.all(isHighlighted ? 4 : 2),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _openWatchLink(ep.watchUrl, episodeTitle: ep.title),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Row(
+            children: [
+              // Thumbnail — the first child of an RTL row, so it sits right.
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox(
+                  width: AppSizes.responsiveValue(context, 118.0, 150.0, 172.0),
+                  height: AppSizes.responsiveValue(context, 66.0, 84.0, 96.0),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (ep.imageUrl != null && ep.imageUrl!.isNotEmpty)
+                        CachedNetworkImage(
+                          imageUrl: ep.imageUrl!,
+                          fit: BoxFit.cover,
+                          alignment: Alignment.topCenter,
+                          placeholder: (c, u) =>
+                              const ColoredBox(color: Color(0xFF1C1C1E)),
+                          errorWidget: (c, u, e) =>
+                              const ColoredBox(color: Color(0xFF1C1C1E)),
+                        )
+                      else
+                        const ColoredBox(color: Color(0xFF1C1C1E)),
+                      Center(
+                        child: Container(
+                          width: 30,
+                          height: 30,
                           decoration: BoxDecoration(
-                            color: const Color(0xFF1C1C1E),
-                            image:
-                                ep.imageUrl != null && ep.imageUrl!.isNotEmpty
-                                ? DecorationImage(
-                                    image: CachedNetworkImageProvider(
-                                      ep.imageUrl!,
-                                    ),
-                                    fit: BoxFit.cover,
-                                    alignment: Alignment.topCenter,
-                                  )
-                                : null,
+                            color: Colors.white.withValues(alpha: 0.92),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            CupertinoIcons.play_fill,
+                            color: Colors.black,
+                            size: 15,
                           ),
                         ),
-                        // Play icon overlay
-                        Positioned.fill(
-                          child: Center(
-                            child: Container(
-                              width: 28,
-                              height: 28,
-                              decoration: BoxDecoration(
-                                color: Colors.white.withValues(alpha: 0.9),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                CupertinoIcons.play_fill,
+                      ),
+                      // «أكمل» sits on the top-right corner of the artwork.
+                      if (showResumeBadge)
+                        Positioned(
+                          top: 4,
+                          right: 4,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              'أكمل',
+                              style: TextStyle(
                                 color: Colors.black,
-                                size: 14,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w800,
+                                fontFamily: 'ThmanyahSans',
                               ),
                             ),
                           ),
                         ),
-                        // Resume badge on the poster corner.
-                        if (showResumeBadge)
-                          Positioned(
-                            top: 4,
-                            left: 4,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: AppColors.primary,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: const Text(
-                                'أكمل',
-                                style: TextStyle(
-                                  color: Colors.black,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w800,
-                                  fontFamily: 'ThmanyahSans',
-                                ),
+                      if (ep.duration != null && ep.duration!.isNotEmpty)
+                        Positioned(
+                          bottom: 4,
+                          right: 4,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.72),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              ep.duration!,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 9,
+                                fontWeight: FontWeight.w500,
                               ),
                             ),
                           ),
-                        // Duration badge
-                        if (ep.duration != null && ep.duration!.isNotEmpty)
-                          Positioned(
-                            bottom: 4,
-                            right: 4,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.7),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                ep.duration!,
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 9,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                        ),
+                    ],
                   ),
-                  const SizedBox(width: 12),
-                  // Episode Title
-                  Expanded(
-                    child: Text(
+                ),
+              ),
+              const SizedBox(width: 12),
+              // Episode number and its state. «تمت المشاهدة» is a gold check
+              // directly under the number so the row reads at a glance.
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
                       ep.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         color: CupertinoColors.white,
                         fontSize: AppSizes.responsiveValue(context, 15, 17, 18),
-                        fontWeight: FontWeight.w500,
+                        fontWeight: FontWeight.w600,
                         height: 1.3,
+                        fontFamily: 'ThmanyahSans',
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isFinished) ...[
+                          const Icon(
+                            CupertinoIcons.checkmark_seal_fill,
+                            color: AppColors.primary,
+                            size: 14,
+                          ),
+                          const SizedBox(width: 4),
+                          const Text(
+                            'تمت المشاهدة',
+                            style: TextStyle(
+                              color: AppColors.primary,
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              fontFamily: 'ThmanyahSans',
+                            ),
+                          ),
+                        ] else if (ep.duration != null &&
+                            ep.duration!.isNotEmpty)
+                          Text(
+                            ep.duration!,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.45),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
-            ),
+              const SizedBox(width: 6),
+              // Download is intentionally disabled until the feature ships.
+              CupertinoButton(
+                padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                onPressed: () {
+                  TopNotification.show(
+                    context,
+                    title: 'التحميلات',
+                    message: 'التحميل تحت التطوير',
+                    type: NotificationType.info,
+                  );
+                },
+                child: Icon(
+                  CupertinoIcons.cloud_download,
+                  color: Colors.white.withValues(alpha: 0.3),
+                  size: 22,
+                ),
+              ),
+            ],
           ),
-          // Download is intentionally disabled until the feature ships.
-          CupertinoButton(
-            padding: const EdgeInsets.symmetric(horizontal: 14.0),
-            onPressed: () {
-              TopNotification.show(
-                context,
-                title: 'التحميلات',
-                message: 'التحميل تحت التطوير',
-                type: NotificationType.info,
-              );
-            },
-            child: Icon(
-              CupertinoIcons.cloud_download,
-              color: Colors.white.withValues(alpha: 0.35),
-              size: 24,
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

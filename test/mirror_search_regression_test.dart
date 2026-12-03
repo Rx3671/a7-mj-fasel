@@ -46,7 +46,7 @@ void main() {
         <a href="/anime/ambiguous"><div class="h1">انمي Unknown Format</div></a>
       </div>
     ''', base);
-    expect(cards.map((e) => e.isSeries), [true, false, true]);
+    expect(cards.map((e) => e.isSeries), [true, false, true, null]);
     expect(cards.first.url, 'https://mirror.example/new-catalog/entry');
   });
 
@@ -255,6 +255,93 @@ void main() {
         isSeries: false,
       )?.isSeries,
       isFalse,
+    );
+  });
+
+  test('keeps an unlabelled anime card and lets the exact title decide', () {
+    final cards = MirrorStreamService.parseSearchResults('''
+      <div class="postDiv"><a href="/anime/kara-7">
+        <div class="h1">انمي Kara no Kyoukai 7 &#8211; Murder Speculation</div></a></div>
+    ''', base);
+    expect(cards, hasLength(1));
+    expect(cards.single.isSeries, isNull);
+    expect(
+      MirrorStreamService.bestSearchMatch(
+        cards,
+        'Kara no Kyoukai 7 – Murder Speculation',
+        isSeries: false,
+      )?.url,
+      'https://mirror.example/anime/kara-7',
+    );
+  });
+
+  test('strips an English Nth Season marker before matching', () {
+    const card = MirrorResult(
+      url: 'https://mirror.example/anime/returner',
+      title: 'انمي Kikansha no Mahou wa Tokubetsu desu 2nd Season',
+      isSeries: true,
+    );
+    expect(
+      MirrorStreamService.bestSearchMatch(
+        [card],
+        'Kikansha no Mahou wa Tokubetsu desu',
+        isSeries: true,
+      )?.url,
+      'https://mirror.example/anime/returner',
+    );
+  });
+
+  test('folds every apostrophe form', () {
+    const card = MirrorResult(
+      url: 'https://mirror.example/series/gabby',
+      title: 'مسلسل Gabby’s Dollhouse',
+      isSeries: true,
+    );
+    expect(
+      MirrorStreamService.bestSearchMatch(
+        [card],
+        "مسلسل Gabby's Dollhouse",
+        isSeries: true,
+      )?.url,
+      'https://mirror.example/series/gabby',
+    );
+  });
+
+  test('builds the second search page URL and matches its cards', () {
+    final first = MirrorStreamService.searchPageUrl('https://m/?s=From', 1);
+    final second = MirrorStreamService.searchPageUrl('https://m/?s=From', 2);
+    expect(first, 'https://m/?s=From');
+    expect(second, 'https://m/?s=From&paged=2');
+    final pageTwo = MirrorStreamService.parseSearchResults('''
+      <div class="postDiv"><a href="/seasons/from">
+        <div class="h1">مسلسل From</div></a></div>
+    ''', base);
+    expect(
+      MirrorStreamService.bestSearchMatch(
+        pageTwo,
+        'From',
+        isSeries: true,
+      )?.url,
+      'https://mirror.example/seasons/from',
+    );
+  });
+
+  test('tries the card-labelled query before the bare one', () {
+    expect(MirrorStreamService.searchQueries('مسلسل From').first, 'مسلسل From');
+  });
+
+  test('aliases localized anime to the mirror title', () {
+    expect(
+      MirrorStreamService.mirrorAliasQueries(
+        "A Returner's Magic Should Be Special",
+      ),
+      contains('Kikansha no Mahou wa Tokubetsu desu'),
+    );
+    expect(
+      MirrorStreamService.mirrorAliasQueries(
+        'The Garden of Sinners: A Study in Murder - Part 2',
+      ),
+      contains('Kara no Kyoukai 7 – Murder Speculation'),
     );
   });
 }

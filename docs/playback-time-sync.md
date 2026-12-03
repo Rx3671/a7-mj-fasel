@@ -122,7 +122,8 @@ Daily estimate at 100 viewers × 2 h: **≈ 2,600 operations** instead of
 | player error / stream or quality change | controller teardown saves | the event path runs on exit |
 | subscription lock while playing | `_onSubscriptionBlocked` saves | forced |
 | replay chosen near the end | `remove()` writes a removal marker | forced |
-| finished (≥95 %, or ≤13 min left) | `markFinished` moves it to the finished list | queued + scheduled immediately |
+| finished (97 % watched, or the stream reached its end) | `markFinished` stores the final position and moves it to the finished list | queued + scheduled immediately |
+| re-opening a finished title | — | local `finishedEntryFor` drives the «إكمال / من البداية» prompt; the stored final position is resumed on «إكمال» |
 | force-quit from the app switcher | last lifecycle save, then local record | queue survives, pushed on next launch |
 | OS kill / crash / battery dead | last local save is at most ~15 s old; queue record was written with it | pushed on next launch (hydration read + one write) |
 | offline the whole session | local + queue | retried with backoff, then on next launch/foreground |

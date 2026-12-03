@@ -259,63 +259,100 @@ void main() {
       await ResumeStore.unmarkFinished(key);
       expect(await ResumeStore.finished(), isEmpty);
     });
+
+    test('keeps the final position so the player can offer «إكمال»', () async {
+      const lastPosition = Duration(minutes: 43, seconds: 20);
+      const runtime = Duration(minutes: 45);
+      await ResumeStore.markFinished(
+        title: title,
+        season: 1,
+        episode: 2,
+        position: lastPosition,
+        duration: runtime,
+      );
+
+      final done = await ResumeStore.finishedEntryFor(
+        title: title,
+        season: 1,
+        episode: 2,
+      );
+      expect(done, isNotNull);
+      expect(done!.positionMs, lastPosition.inMilliseconds);
+      expect(done.durationMs, runtime.inMilliseconds);
+    });
+
+    test('watching again below the threshold clears the finished marker',
+        () async {
+      await ResumeStore.markFinished(
+        title: title,
+        season: 1,
+        episode: 2,
+        position: const Duration(minutes: 44),
+        duration: const Duration(minutes: 45),
+      );
+      expect(
+        await ResumeStore.finishedEntryFor(title: title, season: 1, episode: 2),
+        isNotNull,
+      );
+
+      await save(watched); // 2 minutes: a re-watch, not a completion
+
+      expect(
+        await ResumeStore.finishedEntryFor(title: title, season: 1, episode: 2),
+        isNull,
+      );
+      expect(await ResumeStore.finished(), isEmpty);
+    });
   });
 
-  group('finished position rule (13 minutes remaining)', () {
+  group('finished position rule (97 % watched)', () {
     const hour = Duration(hours: 1);
     const film90 = Duration(minutes: 90);
 
-    test('threshold is thirteen minutes', () {
-      expect(ResumeStore.finishedRemaining, const Duration(minutes: 13));
+    test('threshold is 97 percent', () {
+      expect(ResumeStore.finishedFraction, 0.97);
     });
 
-    test('a 90-minute film at 13 minutes remaining is finished', () {
+    test('a 42-minute episode at 40:45 is finished', () {
       expect(
         ResumeStore.isFinishedPosition(
-          film90 - const Duration(minutes: 13),
-          film90,
+          const Duration(minutes: 40, seconds: 45),
+          const Duration(minutes: 42),
         ),
         isTrue,
       );
     });
 
-    test('a 90-minute film at 14 minutes remaining is not finished', () {
+    test('a 42-minute episode at 40:00 is not finished', () {
       expect(
         ResumeStore.isFinishedPosition(
-          film90 - const Duration(minutes: 14),
-          film90,
+          const Duration(minutes: 40),
+          const Duration(minutes: 42),
         ),
         isFalse,
       );
     });
 
-    test('an episode at 12 minutes remaining is finished', () {
+    test('a 90-minute film becomes finished at 87:18', () {
       expect(
         ResumeStore.isFinishedPosition(
-          hour - const Duration(minutes: 12),
-          hour,
+          const Duration(minutes: 87, seconds: 18),
+          film90,
         ),
         isTrue,
       );
-    });
-
-    test('the midpoint guard protects short clips', () {
-      const clip = Duration(minutes: 15);
-      // 5 minutes in: 10 remain, but only a third watched.
       expect(
-        ResumeStore.isFinishedPosition(
-          const Duration(minutes: 5),
-          clip,
-        ),
+        ResumeStore.isFinishedPosition(const Duration(minutes: 87), film90),
         isFalse,
       );
     });
 
-    test('the five-minute floor protects a freshly opened title', () {
-      expect(
-        ResumeStore.isFinishedPosition(Duration.zero, film90),
-        isFalse,
-      );
+    test('reaching the exact end always counts', () {
+      expect(ResumeStore.isFinishedPosition(hour, hour), isTrue);
+    });
+
+    test('the one-minute floor protects a freshly opened title', () {
+      expect(ResumeStore.isFinishedPosition(Duration.zero, film90), isFalse);
       expect(
         ResumeStore.isFinishedPosition(const Duration(minutes: 2), film90),
         isFalse,
@@ -324,7 +361,10 @@ void main() {
 
     test('a zero duration is never finished', () {
       expect(
-        ResumeStore.isFinishedPosition(const Duration(minutes: 80), Duration.zero),
+        ResumeStore.isFinishedPosition(
+          const Duration(minutes: 80),
+          Duration.zero,
+        ),
         isFalse,
       );
     });

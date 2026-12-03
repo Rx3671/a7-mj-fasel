@@ -59,6 +59,10 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
   /// into «أكمل الحلقة» and resume the exact episode and second.
   ResumeEntry? _resumeEntry;
 
+  /// Completed episodes/films for this title, used for the gold check on the
+  /// episode row and the «تمت المشاهدة» state.
+  List<ResumeEntry> _finishedEntries = const [];
+
   @override
   void initState() {
     super.initState();
@@ -93,6 +97,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
   Future<void> _loadResumeEntry() async {
     try {
       final entries = await ResumeStore.all();
+      final finished = await ResumeStore.finished();
       if (!mounted) return;
       final title = _normalizedTitle(_details?.title ?? widget.movie.title);
       final isSeries = _details?.isSeries ?? false;
@@ -104,9 +109,16 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
         match = entry;
         break;
       }
+      final finishedForTitle = finished.where((entry) {
+        if (entry.isSeries != isSeries) return false;
+        if (_normalizedTitle(entry.title) != title) return false;
+        if (isSeries && entry.episode == null) return false;
+        return true;
+      }).toList(growable: false);
       if (!mounted) return;
       setState(() {
         _resumeEntry = match;
+        _finishedEntries = finishedForTitle;
         // Keep the episode list on the season the viewer is resuming and mark
         // the exact episode.
         final details = _details;
@@ -944,6 +956,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                         highlightEpisodeUrl:
                                             _highlightEpisodeUrl,
                                         resumeEntry: resumeEntry,
+                                        finishedEntries: _finishedEntries,
                                       ),
                                     ),
                                     if (_selectedTabIndex == 1)
