@@ -100,6 +100,17 @@ void main() {
 
       expect(check.status, SubscriptionStatus.active);
       expect(check.validFor, const Duration(days: 31));
+      expect(check.expiresAt, DateTime.utc(2027, 1, 1));
+    });
+
+    test('an expired response keeps its expiry for display', () {
+      final check = SubscriptionCheck.fromJson({
+        'status': 'expired',
+        'serverTime': '2026-12-02T00:00:00Z',
+        'expiresAt': '2026-11-30T00:00:00Z',
+      });
+      expect(check.status, SubscriptionStatus.expired);
+      expect(check.expiresAt, DateTime.utc(2026, 11, 30));
     });
 
     test('fails closed for malformed or already-expired active responses', () {

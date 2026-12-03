@@ -22,32 +22,40 @@ class SubscriptionCheck {
     this.status, {
     this.validFor = Duration.zero,
     this.otherDeviceSignedOut = false,
+    this.expiresAt,
   });
 
   factory SubscriptionCheck.fromJson(Map<String, dynamic> body) {
+    final expiresAt = DateTime.tryParse(body['expiresAt']?.toString() ?? '');
     switch (body['status']) {
       case 'active':
         final serverTime = DateTime.tryParse(
           body['serverTime']?.toString() ?? '',
         );
-        final expiration = DateTime.tryParse(
-          body['expiresAt']?.toString() ?? '',
-        );
+        final expiration =
+            expiresAt ?? DateTime.tryParse(body['expiresAt']?.toString() ?? '');
         if (serverTime == null || expiration == null) {
           return const SubscriptionCheck(SubscriptionStatus.unavailable);
         }
         final remaining = expiration.difference(serverTime);
         if (remaining <= Duration.zero) {
-          return const SubscriptionCheck(SubscriptionStatus.expired);
+          return SubscriptionCheck(
+            SubscriptionStatus.expired,
+            expiresAt: expiration,
+          );
         }
         return SubscriptionCheck(
           SubscriptionStatus.active,
           validFor: remaining,
+          expiresAt: expiration,
         );
       case 'required':
         return const SubscriptionCheck(SubscriptionStatus.required);
       case 'expired':
-        return const SubscriptionCheck(SubscriptionStatus.expired);
+        return SubscriptionCheck(
+          SubscriptionStatus.expired,
+          expiresAt: expiresAt,
+        );
       case 'invalid_code':
         return const SubscriptionCheck(SubscriptionStatus.invalidCode);
       case 'other_device':
@@ -60,6 +68,9 @@ class SubscriptionCheck {
   final SubscriptionStatus status;
   final Duration validFor;
   final bool otherDeviceSignedOut;
+
+  /// End of the subscription as reported by the server, when it sent one.
+  final DateTime? expiresAt;
 }
 
 /// The token is a bearer credential; never store it in SharedPreferences.
