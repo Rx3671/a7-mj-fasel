@@ -14,7 +14,7 @@ import 'package:fasel_plus/services/admin_sync_mode.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/features/profile/settings_page.dart';
-import 'package:fasel_plus/features/profile/widgets/renew_subscription_dialog.dart';
+import 'package:fasel_plus/features/profile/widgets/renew_subscription_sheet.dart';
 import 'package:fasel_plus/services/streaming_access.dart';
 import 'package:fasel_plus/features/home/explore_page.dart';
 import 'package:fasel_plus/features/home/movies_page.dart';
@@ -108,11 +108,9 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _renewFromHome() async {
     final access = StreamingAccess();
-    final renewed = await showDialog<bool>(
-      context: context,
-      builder: (_) => RenewSubscriptionDialog(
-        onSubmit: (code) => access.redeemSnapshot(code),
-      ),
+    final renewed = await showRenewSubscriptionSheet(
+      context,
+      onSubmit: (code) => access.redeemSnapshot(code),
     );
     access.close();
     if (!mounted) return;

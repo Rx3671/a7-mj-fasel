@@ -2,7 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'package:fasel_plus/core/theme/design_system.dart';
-import 'package:fasel_plus/features/profile/widgets/renew_subscription_dialog.dart';
+import 'package:fasel_plus/features/profile/widgets/renew_subscription_sheet.dart';
 import 'package:fasel_plus/services/streaming_access.dart';
 
 /// Shown inside the player when the account may not start a network stream.
@@ -87,12 +87,9 @@ class _StreamingBlockedViewState extends State<StreamingBlockedView> {
   Future<void> _openCodeDialog() async {
     if (_busy) return;
     setState(() => _busy = true);
-    final renewed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: true,
-      builder: (_) => RenewSubscriptionDialog(
-        onSubmit: (code) => _access.redeemSnapshot(code),
-      ),
+    final renewed = await showRenewSubscriptionSheet(
+      context,
+      onSubmit: (code) => _access.redeemSnapshot(code),
     );
     if (!mounted) return;
     setState(() => _busy = false);

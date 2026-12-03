@@ -6,7 +6,7 @@ import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/widgets/tv_text_field.dart';
-import 'package:fasel_plus/features/profile/widgets/renew_subscription_dialog.dart';
+import 'package:fasel_plus/features/profile/widgets/renew_subscription_sheet.dart';
 import 'package:fasel_plus/features/profile/widgets/subscription_status_card.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
@@ -64,12 +64,9 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       _toast('سجّل الدخول أولًا لتجديد الاشتراك.', false);
       return;
     }
-    final renewed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: true,
-      builder: (_) => RenewSubscriptionDialog(
-        onSubmit: (code) => _subscriptionService.redeem(user, code),
-      ),
+    final renewed = await showRenewSubscriptionSheet(
+      context,
+      onSubmit: (code) => _subscriptionService.redeem(user, code),
     );
     if (!mounted || renewed != true) return;
     await _loadSubscription();
@@ -324,8 +321,9 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
           CircleAvatar(
             radius: 28,
             backgroundColor: AppColors.surfaceElevated,
-            backgroundImage:
-                avatar.isNotEmpty ? CachedNetworkImageProvider(avatar) : null,
+            backgroundImage: avatar.isNotEmpty
+                ? CachedNetworkImageProvider(avatar)
+                : null,
             child: avatar.isEmpty
                 ? const Icon(
                     CupertinoIcons.person_fill,
@@ -406,6 +404,3 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     ),
   );
 }
-
-
-

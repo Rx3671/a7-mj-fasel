@@ -1,0 +1,275 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+
+import 'package:fasel_plus/core/theme/design_system.dart';
+import 'package:fasel_plus/services/subscription_access.dart';
+import 'package:fasel_plus/services/subscription_status_service.dart';
+
+/// Opens the code entry as a bottom sheet, not an alert dialog.
+///
+/// A centred alert on a dark player read as a foreign popup (grey Material box
+/// over the video). The sheet matches the rest of the app: dark surface, gold
+/// action, drag handle, and it rises with the keyboard.
+Future<bool?> showRenewSubscriptionSheet(
+  BuildContext context, {
+  required Future<SubscriptionSnapshot> Function(String code) onSubmit,
+}) {
+  return showModalBottomSheet<bool>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: const Color(0x99000000),
+    builder: (_) => RenewSubscriptionSheet(onSubmit: onSubmit),
+  );
+}
+
+/// Code entry for activating or renewing the subscription.
+///
+/// Pops `true` once the server reports an active subscription; failures stay in
+/// the sheet with a specific message.
+class RenewSubscriptionSheet extends StatefulWidget {
+  const RenewSubscriptionSheet({super.key, required this.onSubmit});
+
+  final Future<SubscriptionSnapshot> Function(String code) onSubmit;
+
+  /// Same formats the subscription server mints: the classic `MJ-XXXXX-XXXXX`
+  /// and the three-day trial `MJ-TRAIL-XXXXX`.
+  static final RegExp codePattern = RegExp(
+    r'^MJ-(?:TRAIL-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5})$',
+  );
+
+  @override
+  State<RenewSubscriptionSheet> createState() => _RenewSubscriptionSheetState();
+}
+
+class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
+  final _controller = TextEditingController();
+  bool _checking = false;
+  String? _error;
+
+  /// A rejected attempt waits briefly before the next server request, so rapid
+  /// taps cannot drain the server's per-email rate limit.
+  DateTime? _nextAttemptAt;
+  static const Duration _retryDelay = Duration(seconds: 2);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_checking) return;
+    final next = _nextAttemptAt;
+    if (next != null && DateTime.now().isBefore(next)) {
+      setState(() => _error = 'انتظر لحظات قبل إعادة المحاولة.');
+      return;
+    }
+    final code = _controller.text.trim().toUpperCase();
+    if (!RenewSubscriptionSheet.codePattern.hasMatch(code)) {
+      setState(() => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.');
+      return;
+    }
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    final snapshot = await widget.onSubmit(code);
+    if (!mounted) return;
+    if (snapshot.status == SubscriptionStatus.active) {
+      Navigator.of(context).pop(true);
+      return;
+    }
+    _nextAttemptAt = DateTime.now().add(_retryDelay);
+    setState(() {
+      _checking = false;
+      _error = switch (snapshot.status) {
+        SubscriptionStatus.invalidCode => 'الكود غير صالح أو سبق استخدامه.',
+        SubscriptionStatus.otherDevice => 'الحساب مفعّل على جهاز آخر.',
+        SubscriptionStatus.required => 'لم يُعثر على اشتراك لهذا الحساب.',
+        _ => 'تعذّر التحقق من الكود. تحقق من الاتصال وحاول مرة أخرى.',
+      };
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: bottomInset),
+        child: Container(
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(AppRadius.xl),
+            ),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(22, 10, 22, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'تجديد الاشتراك',
+                          style: TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                            fontFamily: 'ThmanyahSans',
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: _checking
+                            ? null
+                            : () => Navigator.of(context).pop(false),
+                        icon: const Icon(
+                          CupertinoIcons.xmark,
+                          color: AppColors.textSecondary,
+                          size: 18,
+                        ),
+                        tooltip: 'إغلاق',
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'أدخل كود التجديد لمواصلة المشاهدة.',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 13,
+                      height: 1.6,
+                      fontFamily: 'ThmanyahSans',
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  const Text(
+                    'كود التجديد',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 12,
+                      fontFamily: 'ThmanyahSans',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _controller,
+                    enabled: !_checking,
+                    autofocus: true,
+                    textDirection: TextDirection.ltr,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    maxLength: 15,
+                    textCapitalization: TextCapitalization.characters,
+                    style: const TextStyle(
+                      color: AppColors.textPrimary,
+                      fontSize: 15,
+                      letterSpacing: 1.2,
+                      fontFamily: 'ThmanyahSans',
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'أدخل كود الاشتراك',
+                      hintStyle: const TextStyle(
+                        color: AppColors.textMuted,
+                        letterSpacing: 0,
+                        fontFamily: 'ThmanyahSans',
+                      ),
+                      counterText: '',
+                      filled: true,
+                      fillColor: AppColors.background,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        borderSide: const BorderSide(color: AppColors.border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        borderSide: const BorderSide(color: AppColors.primary),
+                      ),
+                    ),
+                    onSubmitted: (_) => _submit(),
+                  ),
+                  if (_error != null) ...[
+                    const SizedBox(height: 10),
+                    Text(
+                      _error!,
+                      style: const TextStyle(
+                        color: Color(0xFFFF6B6B),
+                        fontSize: 12.5,
+                        height: 1.5,
+                        fontFamily: 'ThmanyahSans',
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    height: 50,
+                    child: ElevatedButton(
+                      onPressed: _checking ? null : _submit,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.black,
+                        disabledBackgroundColor: AppColors.surfaceElevated,
+                        elevation: 0,
+                        shape: const StadiumBorder(),
+                      ),
+                      child: _checking
+                          ? const CupertinoActivityIndicator(
+                              color: Colors.black,
+                            )
+                          : const Text(
+                              'تجديد',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w700,
+                                fontFamily: 'ThmanyahSans',
+                              ),
+                            ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _checking
+                        ? null
+                        : () => Navigator.of(context).pop(false),
+                    child: const Text(
+                      'إلغاء',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 13,
+                        fontFamily: 'ThmanyahSans',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

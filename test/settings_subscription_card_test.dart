@@ -1,5 +1,5 @@
 import 'package:fasel_plus/features/profile/account_settings_page.dart';
-import 'package:fasel_plus/features/profile/widgets/renew_subscription_dialog.dart';
+import 'package:fasel_plus/features/profile/widgets/renew_subscription_sheet.dart';
 import 'package:fasel_plus/features/profile/widgets/subscription_status_card.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
@@ -29,7 +29,9 @@ class _FakeStatus extends SubscriptionStatusService {
 }
 
 Widget harness(Widget child) => MaterialApp(
-  home: Scaffold(body: Center(child: SizedBox(width: 400, child: child))),
+  home: Scaffold(
+    body: Center(child: SizedBox(width: 400, child: child)),
+  ),
 );
 
 void main() {
@@ -74,7 +76,10 @@ void main() {
       find.widgetWithText(FilledButton, 'تجديد الاشتراك'),
     );
     expect(button.onPressed, isNull);
-    expect(find.text('التجديد يتاح عند انتهاء الاشتراك الحالي.'), findsOneWidget);
+    expect(
+      find.text('التجديد يتاح عند انتهاء الاشتراك الحالي.'),
+      findsOneWidget,
+    );
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -99,7 +104,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('the renew dialog validates the code before submitting it', (
+  testWidgets('the renew sheet validates the code before submitting it', (
     tester,
   ) async {
     final submitted = <String>[];
@@ -108,17 +113,15 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
-              onPressed: () => showDialog<bool>(
-                context: context,
-                builder: (_) => RenewSubscriptionDialog(
-                  onSubmit: (code) async {
-                    submitted.add(code);
-                    return SubscriptionSnapshot(
-                      status: SubscriptionStatus.active,
-                      expiresAt: DateTime.utc(2028, 1, 2, 12),
-                    );
-                  },
-                ),
+              onPressed: () => showRenewSubscriptionSheet(
+                context,
+                onSubmit: (code) async {
+                  submitted.add(code);
+                  return SubscriptionSnapshot(
+                    status: SubscriptionStatus.active,
+                    expiresAt: DateTime.utc(2028, 1, 2, 12),
+                  );
+                },
               ),
               child: const Text('open'),
             ),
@@ -129,15 +132,17 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
+    // A bottom sheet, not a centred alert dialog.
+    expect(find.byType(AlertDialog), findsNothing);
 
     await tester.enterText(find.byType(TextField), 'abc');
-    await tester.tap(find.widgetWithText(FilledButton, 'تجديد'));
+    await tester.tap(find.widgetWithText(ElevatedButton, 'تجديد'));
     await tester.pump();
     expect(submitted, isEmpty);
     expect(find.textContaining('صيغة الكود غير صحيحة'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'mj-abcde-23456');
-    await tester.tap(find.widgetWithText(FilledButton, 'تجديد'));
+    await tester.tap(find.widgetWithText(ElevatedButton, 'تجديد'));
     await tester.pumpAndSettle();
     expect(submitted, ['MJ-ABCDE-23456']);
     expect(find.byType(TextField), findsNothing);
