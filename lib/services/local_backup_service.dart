@@ -66,20 +66,14 @@ class LocalBackupService {
     }
   }
 
-  /// Restores the backup only when the local stores are empty.
+  /// Manual restore: merges the backup into the local stores.
   ///
-  /// Returns true when data was restored. Never touches an existing position, so
-  /// a backup from another account cannot override fresher local progress.
-  Future<bool> restoreIfEmpty() async {
+  /// Every store's own restore keeps the newer record, so this cannot roll back
+  /// fresher progress; it only fills what is missing.
+  Future<bool> restoreNow() async {
     try {
-      final hasResume = (await ResumeStore.forSync()).isNotEmpty;
-      final hasFinished = (await ResumeStore.finishedForSync()).isNotEmpty;
-      final hasWatchlist = (await WatchlistStore.rawItems()).isNotEmpty;
-      if (hasResume || hasFinished || hasWatchlist) return false;
-
       final decoded = await _readVerified();
       if (decoded == null) return false;
-
       for (final raw in _rows(decoded['finished'])) {
         await ResumeStore.restoreFinished(raw);
       }
@@ -89,12 +83,24 @@ class LocalBackupService {
       for (final raw in _rows(decoded['watchlist'])) {
         await WatchlistStore.restore(raw);
       }
-      debugPrint('[Backup] local backup restored');
+      debugPrint('[Backup] local backup restored (manual)');
       return true;
     } catch (e) {
       debugPrint('[Backup] restore failed: $e');
       return false;
     }
+  }
+
+  /// Restores the backup only when the local stores are empty.
+  ///
+  /// Returns true when data was restored. Never touches an existing position, so
+  /// a backup from another account cannot override fresher local progress.
+  Future<bool> restoreIfEmpty() async {
+    final hasResume = (await ResumeStore.forSync()).isNotEmpty;
+    final hasFinished = (await ResumeStore.finishedForSync()).isNotEmpty;
+    final hasWatchlist = (await WatchlistStore.rawItems()).isNotEmpty;
+    if (hasResume || hasFinished || hasWatchlist) return false;
+    return restoreNow();
   }
 
   Future<Map<String, dynamic>?> _readVerified() async {
