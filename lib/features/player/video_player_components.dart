@@ -560,6 +560,20 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 children: [
                   Row(
                     children: [
+                      // RTL: the total runtime is the starting side (right) and
+                      // the elapsed time closes the row on the left.
+                      Text(
+                        _formatDuration(duration),
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.5),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(child: _buildProgressBar(progress, duration)),
+                      const SizedBox(width: 12),
                       Text(
                         _formatDuration(
                           _isSeeking
@@ -574,18 +588,6 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                           color: Colors.white.withValues(alpha: 0.9),
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(child: _buildProgressBar(progress, duration)),
-                      const SizedBox(width: 12),
-                      Text(
-                        _formatDuration(duration),
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.5),
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
@@ -1066,6 +1068,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     // Opening the sheet twice stacks two copies of it; ignore re-entrant taps.
     if (_episodesSheetOpen) return;
     _episodesSheetOpen = true;
+    // The first open may fetch seasons/episodes from the title page; without
+    // this the button looked dead for a second or more.
+    if (mounted) setState(() => _panelLoading = true);
 
     if ((_watchData?.isPartial ?? false) &&
         ((_watchData?.episodes.isEmpty ?? true) &&
@@ -1108,6 +1113,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
 
     if (currentEpisodes.isEmpty && seasons.isEmpty) {
       _episodesSheetOpen = false;
+      if (mounted) setState(() => _panelLoading = false);
       TopNotification.show(
         context,
         message: 'لا توجد حلقات متاحة',
@@ -1132,6 +1138,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     bool isLoadingEpisodes = false;
     final Set<String> attemptedSeasons = {};
 
+    if (mounted) setState(() => _panelLoading = false);
     final sheet = showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1591,12 +1598,24 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   // QUALITY SELECTOR
   // ==============================================================
 
-  void _showQualitySelector() {
+  Future<void> _showQualitySelector() async {
     VideoLogger.log(PlayerOp.ui, 'Opening Settings (Quality/Speed) Menu');
+    if (mounted) setState(() => _panelLoading = true);
+    try {
+      // A partial watch page can arrive without the quality map; resolving it
+      // now is exactly what the spinner covers.
+      final knownQualities = _watchData?.qualities;
+      if (knownQualities == null ||
+          knownQualities.isEmpty ||
+          (_watchData?.streamUrl ?? '').isEmpty) {
+        await _ensureFullWatchData();
+      }
+    } finally {
+      if (mounted) setState(() => _panelLoading = false);
+    }
+    if (!mounted) return;
 
     final Map<String, String> qualities = {};
-    // Cached links for this item win: they are the set resolved for exactly
-    // this season/episode, so a re-open or a switch never waits on the mirror.
     final websiteQualities =
         _watchData?.qualities ?? <String, String>{};
     final speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];

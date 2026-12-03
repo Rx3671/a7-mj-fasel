@@ -120,6 +120,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// Guards the one-time "mark as finished" write.
   bool _finishedMarked = false;
 
+  /// Record found by watch URL when the title/season/episode spellings did not
+  /// match. Subsequent saves reuse its identity so a second record is not
+  /// created next to the real one.
+  ResumeEntry? _resumeFallback;
+
+  /// True while a player panel (episodes/settings) is preparing its data.
+  bool _panelLoading = false;
+
   // Controls visibility
   bool _showControls = true;
   Timer? _hideControlsTimer;
@@ -979,6 +987,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // A fresh load may belong to another title, so allow one new metadata lookup.
     _seriesMetadataTried = false;
     _finishedMarked = false;
+    _resumeFallback = null;
     VideoPlayerController? controller;
 
     try {
@@ -1143,7 +1152,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     final controller = _controller;
     if (controller == null || !mounted) return;
 
-    final entry = await ResumeStore.entryFor(
+    var entry = await ResumeStore.entryFor(
       title: title,
       season: season,
       episode: episode,
@@ -1151,6 +1160,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       isSeries: isSeries,
       includeRemoval: true,
     );
+    if (!mounted || !identical(controller, _controller)) return;
+    // Last resort: the same page is already recorded, but the card opened the
+    // player with a cleaned title or without markers, so the title key missed.
+    if (entry == null) {
+      final byUrl = await ResumeStore.entryForWatchUrl(widget.watchUrl);
+      if (byUrl != null) {
+        entry = byUrl;
+        _resumeFallback = byUrl;
+      }
+    }
     if (!mounted || !identical(controller, _controller)) return;
 
     // Already marked as watched: ask before the first frame instead of silently
@@ -1669,6 +1688,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// Title used for the local resume record: the series/movie name where the
   /// app knows it, falling back to the page title.
   String? _resumeTitle() {
+    // A record matched by URL owns the identity: saving under the card's
+    // cleaned title would create a second entry next to the real one.
+    final fallback = _resumeFallback;
+    if (fallback != null) return fallback.title;
     final movie = widget.fallbackMovie;
     if (movie != null) return movie.title;
     final t = widget.title?.trim();
@@ -1684,6 +1707,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// startup path skipped that page, and rows were stored and synced without an
   /// episode.
   int? _resumeEpisodeNumber() {
+    final fallback = _resumeFallback;
+    if (fallback != null) return fallback.episode;
     if (_seriesHint() == false) return null;
     final fromWidget = widget.episode;
     if (fromWidget != null && fromWidget > 0) return fromWidget;
@@ -1701,6 +1726,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// Widget argument first, for the same reason as [_resumeEpisodeNumber]: it is
   /// the season actually chosen in the list.
   int? _resumeSeasonNumber() {
+    final fallback = _resumeFallback;
+    if (fallback != null) return fallback.season;
     if (_seriesHint() == false) return null;
     final fromWidget = widget.season;
     if (fromWidget != null && fromWidget > 0) return fromWidget;
@@ -2233,6 +2260,17 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                   ),
                 ),
 
+              // === Panel loading (episodes/settings preparing their data) ===
+              if (_panelLoading)
+                Positioned.fill(
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: 0.32),
+                    child: const Center(
+                      child: AppLoader(size: AppLoader.medium),
+                    ),
+                  ),
+                ),
+
               // === Lock button (when locked) ===
               if (_isLocked && _showControls)
                 Positioned(
@@ -2416,7 +2454,9 @@ class QualityChangeHUD extends StatelessWidget {
                     ),
                     const SizedBox(width: 8),
                     Text(
-                      failed ? 'تعذر تغيير الجودة' : 'جودة $qualityLabel',
+                      failed
+                          ? 'تعذر تغيير الجودة'
+                          : 'جاري التبديل إلى $qualityLabel',
                       style: const TextStyle(
                         color: AppColors.textPrimary,
                         fontSize: 13.5,
@@ -2428,7 +2468,7 @@ class QualityChangeHUD extends StatelessWidget {
                 if (!failed) ...[
                   const SizedBox(height: 8),
                   SizedBox(
-                    width: 108,
+                    width: 132,
                     height: 2,
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(2),
@@ -2440,6 +2480,15 @@ class QualityChangeHUD extends StatelessWidget {
                     ),
                   ),
                 ],
+                const SizedBox(height: 6),
+                Text(
+                  failed ? 'حاول مرة أخرى' : 'وقت المشاهدة محفوظ',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
               ],
             ),
           ),

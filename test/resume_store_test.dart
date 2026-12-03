@@ -57,6 +57,19 @@ void main() {
       expect((await ResumeStore.all()).single.watchUrl, 'https://site/watch/abc');
     });
 
+    test('finds the record by watch URL when the title card is cleaned',
+        () async {
+      await save(watched, url: 'https://site/watch/abc?b=2&a=1');
+      // A server continue-watching card opens with a cleaned title and no
+      // markers; the URL is the only reliable identity left.
+      final found = await ResumeStore.entryForWatchUrl(
+        'https://site/watch/abc?a=1&b=2',
+      );
+      expect(found, isNotNull);
+      expect(found!.positionMs, watched * 1000);
+      expect(found.title, title);
+    });
+
     test('the finished copy keeps the URL too', () async {
       await save(watched, url: 'https://site/watch/abc', poster: 'p.jpg');
       await ResumeStore.markFinished(title: title, season: 1, episode: 2);

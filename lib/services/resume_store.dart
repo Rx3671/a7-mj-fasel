@@ -258,6 +258,27 @@ class ResumeStore {
     }
   });
 
+  /// Newest record whose stored watch URL is the same page, ignoring the title
+  /// spelling, season and episode.
+  ///
+  /// Some entry points (a server-provided continue-watching card, a weekly
+  /// episode card) open the player with a cleaned title or without episode
+  /// markers, and the title-keyed lookup then missed the saved time. The watch
+  /// URL is the record's real identity, so it is the last-resort lookup.
+  static Future<ResumeEntry?> entryForWatchUrl(String? watchUrl) async {
+    final url = _watchIdentity(watchUrl);
+    if (url == null) return null;
+    ResumeEntry? best;
+    for (final entry in (await _read()).values) {
+      if (entry.positionMs < minMs || entry.isFinished) continue;
+      if (_watchIdentity(entry.watchUrl) != url) continue;
+      if (best == null || entry.updatedAt.isAfter(best.updatedAt)) {
+        best = entry;
+      }
+    }
+    return best;
+  }
+
   /// Position to resume from, or null when nothing usable is stored.
   static Future<Duration?> resumeFor({
     required String title,

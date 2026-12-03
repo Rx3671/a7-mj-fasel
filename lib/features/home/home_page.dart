@@ -10,6 +10,7 @@ import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/features/search/search_page.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/features/profile/settings_page.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/features/profile/subscription_gate.dart';
@@ -474,11 +475,18 @@ class _HomeContentState extends State<_HomeContent>
   List<({Movie movie, ResumeEntry? resume})> _mergedContinueWatching(
     List<Movie>? serverMovies,
   ) {
-    String titleKey(String title) => ResumeStore.buildKey(title, null, null);
-    final localTitles = _localResume
-        .where((entry) => !_hiddenContinueWatching.contains(entry.watchUrl))
-        .map((entry) => titleKey(entry.title))
-        .toSet();
+    // Compare works, not raw card titles: a server card usually carries
+    // "X - الموسم 2 الحلقة 5" while the local record is "X", and the old exact
+    // key made both appear. Tapping the server copy then played from zero.
+    String titleKey(String title) => ResumeStore.buildKey(
+      MirrorStreamService.searchTitleFrom(title),
+      null,
+      null,
+    );
+    final localByTitle = <String, ResumeEntry>{
+      for (final entry in _localResume) titleKey(entry.title): entry,
+    };
+    final localTitles = localByTitle.keys.toSet();
     return [
       for (final entry in _localResume)
         if (!_hiddenContinueWatching.contains(entry.watchUrl ?? ''))
