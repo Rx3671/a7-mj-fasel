@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
 import 'dart:math' show Random;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -9,6 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart' show debugPrint, defaultTargetPlatform;
 
 import 'package:fasel_plus/firebase_options.dart';
+import 'package:fasel_plus/services/playback_sync_policy.dart';
+import 'package:fasel_plus/services/playback_sync_queue.dart';
 import 'package:fasel_plus/services/resume_store.dart';
 import 'package:fasel_plus/services/watchlist_store.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
@@ -39,14 +42,13 @@ class CloudAccount {
   int _watchlistRevision = 0;
   int _syncedWatchlistRevision = 0;
 
-  /// Coalesces the frequent progress writes (a position update fires on every
-  /// seek) into one cloud write at most this often.
-  static const Duration _debounce = Duration(seconds: 4);
+  /// One transaction at a time; a second pass is remembered, not stacked.
+  bool _syncInFlight = false;
+  bool _syncAgain = false;
 
-  /// Non-forced cloud syncs are spaced at least this far apart. Position
-  /// updates fire constantly while watching, and the free Firestore tier is
-  /// tight on writes; pause/exit/lifecycle flushes ignore this gap.
-  static const Duration _minCloudSyncGap = Duration(seconds: 60);
+  /// Consecutive failed cloud writes, used to back off instead of retrying every
+  /// minute while the device is offline.
+  int _syncFailures = 0;
 
   DateTime? _lastCloudSyncAt;
 
@@ -397,6 +399,7 @@ class CloudAccount {
     if (!_enabled) return;
     _syncTimer?.cancel();
     _lastCloudSyncAt = null;
+    _syncFailures = 0;
     _syncedWatchlistRevision = _watchlistRevision;
     final user = FirebaseAuth.instance.currentUser;
     final subscription = SubscriptionAccess();
@@ -423,11 +426,15 @@ class CloudAccount {
   }
 
   // ──────────────────────────────────────────────────────────────────────────
-  // DATA SYNC (single document, debounced)
+  // DATA SYNC (single document, event driven)
   // ──────────────────────────────────────────────────────────────────────────
 
+  /// A burst of local changes (a pause right before leaving the player) folds
+  /// into one cloud write.
+  static const Duration _debounce = Duration(seconds: 4);
+
   /// Schedules a cloud write that folds the three local stores into the one
-  /// user document. Rapid changes (progress ticks) collapse into one write.
+  /// user document. Rapid changes collapse into one write.
   void scheduleDataSync({bool watchlistChanged = true}) {
     if (watchlistChanged) _watchlistRevision++;
     if (!_enabled && _initialization == null) {
@@ -445,54 +452,114 @@ class CloudAccount {
     });
   }
 
-  /// Writes immediately, bypassing the debounce and the minimum gap.
+  /// Writes immediately, bypassing the debounce and the normal gap.
   ///
-  /// Called on pause/exit/lifecycle changes so the final position reaches the
-  /// cloud even when the app is suspended before the debounce fires.
+  /// Called when playback really stops (leaving the player, backgrounding, the
+  /// end of an episode) so the final position reaches the cloud even when the
+  /// app is suspended before the debounce fires.
   Future<void> flushNow() {
     _syncTimer?.cancel();
     _syncTimer = null;
     return syncNow(force: true);
   }
 
+  /// Uploads the queued playback time after a playback event.
+  ///
+  /// Costs nothing while the local queue is empty (a title under five minutes
+  /// never reaches the queue) and at most one read plus one write otherwise.
+  /// [force] is for events where playback really ended; a plain pause uses the
+  /// normal coalescing gap.
+  Future<void> requestPlaybackSync({bool force = false}) async {
+    if (!await init()) return;
+    if (auth.currentUser == null) return;
+    if (!await PlaybackSyncQueue.instance.hasPending) return;
+    if (force) return flushNow();
+    scheduleDataSync(watchlistChanged: false);
+  }
+
+  /// Safety net for a very long continuous play: refresh the cloud copy at most
+  /// once per [PlaybackSyncPolicy.checkpoint]. Local storage already has the
+  /// exact position, so this only keeps other devices close.
+  Future<void> requestPlaybackCheckpoint() async {
+    final last = _lastCloudSyncAt;
+    if (last != null &&
+        DateTime.now().difference(last) < PlaybackSyncPolicy.checkpoint) {
+      return;
+    }
+    await requestPlaybackSync();
+  }
+
   /// Reads the local stores and writes them into `users/{uid}` in one shot.
+  ///
+  /// The read+write pair is only spent when something actually changed: a queue
+  /// entry is waiting or the watchlist was edited. A foreground, a re-render or
+  /// a hydration that restored the same data costs nothing.
   Future<void> syncNow({bool force = false}) async {
     if (!await init()) return;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
 
-    // While watching, keep at least the minimum gap between writes. A forced
-    // flush (pause/exit) skips the gap.
-    if (!force && _lastCloudSyncAt != null) {
-      final remaining =
-          _minCloudSyncGap - DateTime.now().difference(_lastCloudSyncAt!);
-      if (remaining > Duration.zero) {
+    // One transaction at a time: stacking them only spends reads and loses the
+    // last-writer race.
+    if (_syncInFlight) {
+      _syncAgain = true;
+      return;
+    }
+
+    final lastWrite = _lastCloudSyncAt;
+    if (lastWrite != null) {
+      final wait = PlaybackSyncPolicy.waitBeforeWrite(
+        sinceLastWrite: DateTime.now().difference(lastWrite),
+        forced: force,
+      );
+      if (wait != null) {
         _syncTimer?.cancel();
-        _syncTimer = Timer(remaining, () => unawaited(syncNow()));
+        _syncTimer = Timer(wait, () => unawaited(syncNow(force: force)));
         return;
       }
     }
-    _lastCloudSyncAt = DateTime.now();
 
+    final watchlistRevision = _watchlistRevision;
+    final watchlistChanged = watchlistRevision != _syncedWatchlistRevision;
+    final hasQueued = await PlaybackSyncQueue.instance.hasPending;
+    if (!watchlistChanged && !hasQueued) {
+      _syncTimer?.cancel();
+      return;
+    }
+
+    // Captured *before* the stores are read: every entry with a sequence up to
+    // this one is already persisted, so it is included in the write below and
+    // may be cleared afterwards. A save that lands later keeps a higher
+    // sequence and stays queued for the next write.
+    final pendingSeq = await PlaybackSyncQueue.instance.seq;
+
+    _syncInFlight = true;
+    _syncAgain = false;
+    // Records the attempt, not only the success: the gaps above must also space
+    // out retries when the device is offline.
+    _lastCloudSyncAt = DateTime.now();
     try {
       final resume = await ResumeStore.forSync();
       final finished = await ResumeStore.finishedForSync();
-      final watchlistRevision = _watchlistRevision;
-      final watchlist = watchlistRevision == _syncedWatchlistRevision
-          ? null
-          : await WatchlistStore.rawItems();
+      final watchlist = watchlistChanged
+          ? await WatchlistStore.rawItems()
+          : null;
       if (auth.currentUser?.uid != uid) return;
       final doc = _doc(uid);
+      var wrote = false;
+      var playbackInSync = false;
       await firestore.runTransaction((transaction) async {
         final data = (await transaction.get(doc)).data();
         if (auth.currentUser?.uid != uid) return;
+        final remoteResume = _playbackRows(data?['resume']).toList();
+        final remoteFinished = _playbackRows(data?['finished']).toList();
         final mergedResume = _mergePlayback(
-          data?['resume'],
+          remoteResume,
           resume,
           ResumeStore.resumeRetention,
         );
         final mergedFinished = _mergePlayback(
-          data?['finished'],
+          remoteFinished,
           finished,
           ResumeStore.finishedRetention,
         );
@@ -504,28 +571,68 @@ class CloudAccount {
             mergedResume.remove(entry.key);
           }
         }
+        final nextResume = mergedResume.values.map((e) => e.toJson()).toList();
+        final nextFinished = mergedFinished.values
+            .map((e) => e.toJson())
+            .toList();
+        final resumeChanged = !_samePlaybackRows(nextResume, remoteResume);
+        final finishedChanged = !_samePlaybackRows(
+          nextFinished,
+          remoteFinished,
+        );
+        playbackInSync = !resumeChanged && !finishedChanged;
+        final writeWatchlist =
+            watchlist != null && watchlistRevision == _watchlistRevision;
+        if (playbackInSync && !writeWatchlist) return;
         transaction.set(doc, {
-          if (watchlist != null && watchlistRevision == _watchlistRevision)
-            'watchlist': watchlist,
-          'resume': mergedResume.values.map((e) => e.toJson()).toList(),
-          'finished': mergedFinished.values.map((e) => e.toJson()).toList(),
+          if (writeWatchlist) 'watchlist': watchlist,
+          if (resumeChanged) 'resume': nextResume,
+          if (finishedChanged) 'finished': nextFinished,
           'updatedAt': FieldValue.serverTimestamp(),
         }, SetOptions(merge: true));
+        wrote = true;
       });
-      if (auth.currentUser?.uid == uid &&
-          watchlistRevision == _watchlistRevision) {
+      if (auth.currentUser?.uid != uid) return;
+      if (wrote || playbackInSync) {
+        // Clear exactly what the cloud accepted (or already had). An entry
+        // queued while the transaction ran stays pending for the next write.
+        await PlaybackSyncQueue.instance.clearUpTo(pendingSeq);
+      }
+      if (watchlistRevision == _watchlistRevision) {
         _syncedWatchlistRevision = watchlistRevision;
       }
+      _syncFailures = 0;
       debugPrint(
         '[Cloud] synced watchlist=${watchlist?.length ?? 0} '
-        'resume=${resume.length} finished=${finished.length}',
+        'resume=${resume.length} finished=${finished.length} wrote=$wrote',
       );
     } catch (e) {
-      debugPrint('[Cloud] data mirror failed: $e');
+      _syncFailures++;
+      debugPrint('[Cloud] data mirror failed ($_syncFailures): $e');
       if (auth.currentUser?.uid == uid && !(_syncTimer?.isActive ?? false)) {
-        _syncTimer = Timer(_minCloudSyncGap, () => unawaited(syncNow()));
+        _syncTimer = Timer(_retryDelay(_syncFailures), () {
+          unawaited(syncNow(force: true));
+        });
+      }
+    } finally {
+      _syncInFlight = false;
+      if (_syncAgain) {
+        _syncAgain = false;
+        unawaited(syncNow(force: true));
       }
     }
+  }
+
+  /// Offline devices back off instead of retrying every minute forever.
+  static Duration _retryDelay(int failures) {
+    const steps = [
+      Duration(seconds: 60),
+      Duration(minutes: 2),
+      Duration(minutes: 5),
+      Duration(minutes: 10),
+    ];
+    final index = failures <= steps.length ? failures - 1 : steps.length - 1;
+    return steps[index];
   }
 
   static Iterable<Map<String, dynamic>> _playbackRows(Object? rows) sync* {
@@ -555,19 +662,85 @@ class CloudAccount {
     return merged;
   }
 
+  /// Order-insensitive comparison of the stored playback lists.
+  ///
+  /// Parsed entries are compared, so unknown fields from a different build and
+  /// a re-ordered merge do not cost a write; only changed data does.
+  static bool _samePlaybackRows(
+    List<Map<String, dynamic>> next,
+    List<Map<String, dynamic>> remote,
+  ) {
+    if (next.length != remote.length) return false;
+    final signatures = <String, String>{};
+    for (final row in remote) {
+      final entry = ResumeEntry.fromJson(row);
+      if (entry == null) return false;
+      signatures[entry.key] = _rowSignature(entry);
+    }
+    for (final row in next) {
+      final entry = ResumeEntry.fromJson(row);
+      if (entry == null) return false;
+      if (signatures.remove(entry.key) != _rowSignature(entry)) return false;
+    }
+    return signatures.isEmpty;
+  }
+
+  static String _rowSignature(ResumeEntry entry) {
+    final json = entry.toJson();
+    final keys = json.keys.toList()..sort();
+    return jsonEncode({for (final key in keys) key: json[key]});
+  }
+
   /// Refresh playback on startup, sign-in, and return from the background.
   Future<bool> hydratePlayback() => _playbackHydration ??= _refreshPlayback()
       .whenComplete(() => _playbackHydration = null);
 
   Future<bool> _refreshPlayback() async {
     final restored = await _hydrate(includeWatchlist: false);
+    await _seedPlaybackQueueOnce();
     if (_enabled &&
         auth.currentUser != null &&
-        ((await ResumeStore.forSync()).isNotEmpty ||
-            (await ResumeStore.finishedForSync()).isNotEmpty)) {
+        await PlaybackSyncQueue.instance.hasPending) {
       scheduleDataSync(watchlistChanged: false);
     }
     return restored;
+  }
+
+  /// Pref that records the one-time seed of the upload queue.
+  ///
+  /// Installs that predate [PlaybackSyncQueue] have positions in the local
+  /// store but nothing queued; without this seed their progress would only
+  /// reach the cloud after the next watched title.
+  static const String _kQueueSeeded = 'playback_queue_seeded_v1';
+
+  Future<void> _seedPlaybackQueueOnce() async {
+    if (!_enabled || auth.currentUser == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_kQueueSeeded) == true) return;
+
+    final floor = PlaybackSyncPolicy.watchedFloor.inMilliseconds;
+    final items =
+        <({String kind, String entryKey, Map<String, dynamic> entry})>[];
+    for (final entry in await ResumeStore.forSync()) {
+      // Removal markers (position 0) are explicit user actions and always sync;
+      // a progress record only matters past the five-minute floor.
+      if (entry.positionMs != 0 && entry.positionMs < floor) continue;
+      items.add((
+        kind: PlaybackSyncQueue.kindResume,
+        entryKey: entry.key,
+        entry: entry.toJson(),
+      ));
+    }
+    for (final entry in await ResumeStore.finishedForSync()) {
+      items.add((
+        kind: PlaybackSyncQueue.kindFinished,
+        entryKey: entry.key,
+        entry: entry.toJson(),
+      ));
+    }
+    await PlaybackSyncQueue.instance.putAll(items);
+    await prefs.setBool(_kQueueSeeded, true);
+    debugPrint('[Cloud] seeded playback queue with ${items.length} entries');
   }
 
   Future<void> waitForPlaybackHydration() async {
@@ -584,10 +757,10 @@ class CloudAccount {
     _playbackHydration = hydration;
     try {
       final restored = await hydration;
+      await _seedPlaybackQueueOnce();
       if (_enabled &&
           auth.currentUser != null &&
-          ((await ResumeStore.forSync()).isNotEmpty ||
-              (await ResumeStore.finishedForSync()).isNotEmpty)) {
+          await PlaybackSyncQueue.instance.hasPending) {
         scheduleDataSync(watchlistChanged: false);
       }
       return restored;

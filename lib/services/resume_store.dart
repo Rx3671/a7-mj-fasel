@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/playback_sync_policy.dart';
+import 'package:fasel_plus/services/playback_sync_queue.dart';
 
 /// One saved playback position.
 ///
@@ -91,6 +93,11 @@ class ResumeEntry {
 /// * a title seen past [maxFraction] later restarts from zero,
 /// * a position under [minMs] is not offered (nothing to resume yet),
 /// * the store is capped at [maxEntries], oldest dropped first.
+///
+/// Cloud mirroring is deliberately *not* triggered here on every tick. A
+/// progress save only appends to the durable upload queue
+/// ([PlaybackSyncQueue]); the cloud write happens when playback stops or the app
+/// leaves the foreground, and not before [PlaybackSyncPolicy.watchedFloor].
 class ResumeStore {
   const ResumeStore._();
 
@@ -233,7 +240,18 @@ class ResumeStore {
         );
     }
 
-    await _write(entries);
+    // Local write first (fast, always), then the upload queue. The cloud is not
+    // touched here: that is what keeps a two-hour film at a handful of writes.
+    await _write(entries, syncCloud: false);
+    final entry = entries[key];
+    if (entry != null &&
+        PlaybackSyncPolicy.shouldQueueProgress(entry.positionMs)) {
+      await PlaybackSyncQueue.instance.put(
+        kind: PlaybackSyncQueue.kindResume,
+        entryKey: entry.key,
+        entry: entry.toJson(),
+      );
+    }
   });
 
   /// Position to resume from, or null when nothing usable is stored.
@@ -377,11 +395,24 @@ class ResumeStore {
       updatedAt: DateTime.now(),
     );
     await _write(entries, syncCloud: syncCloud);
+    if (syncCloud) {
+      final tombstone = entries[key];
+      if (tombstone != null) {
+        await PlaybackSyncQueue.instance.put(
+          kind: PlaybackSyncQueue.kindResume,
+          entryKey: key,
+          entry: tombstone.toJson(),
+        );
+      }
+    }
   }
 
   static Future<void> clear() => _mutate(() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kEntries);
+    // The cloud queue belongs to the same account: leaving it behind would
+    // upload the previous account's titles after a switch.
+    await PlaybackSyncQueue.instance.clearEntries();
     _changes.add(null);
   });
 
@@ -439,6 +470,14 @@ class ResumeStore {
         updatedAt: DateTime.now(),
       );
     await _writeFinished(map);
+    final finishedEntry = map[key];
+    if (finishedEntry != null) {
+      await PlaybackSyncQueue.instance.put(
+        kind: PlaybackSyncQueue.kindFinished,
+        entryKey: key,
+        entry: finishedEntry.toJson(),
+      );
+    }
     await _remove(key, syncCloud: false);
     if (syncCloud) CloudAccount.instance.scheduleDataSync(watchlistChanged: false);
   });
@@ -490,6 +529,14 @@ class ResumeStore {
       updatedAt: DateTime.now(),
     );
     await _writeFinished(entries);
+    final tombstone = entries[key];
+    if (tombstone != null) {
+      await PlaybackSyncQueue.instance.put(
+        kind: PlaybackSyncQueue.kindFinished,
+        entryKey: key,
+        entry: tombstone.toJson(),
+      );
+    }
     CloudAccount.instance.scheduleDataSync(watchlistChanged: false);
   });
 

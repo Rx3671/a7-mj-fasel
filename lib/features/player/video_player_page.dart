@@ -12,6 +12,7 @@ import 'package:fasel_plus/core/models/watch_data.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
+import 'package:fasel_plus/services/playback_sync_policy.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/utils/video_logger.dart';
 import 'package:fasel_plus/core/utils/html_parser.dart';
@@ -176,6 +177,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   int _lastSentPercent = -1;
   DateTime _lastSentTime = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _localSaveTimer;
+
+  /// Safety checkpoint for a very long continuous play. The cloud copy is
+  /// otherwise refreshed only when playback stops or the app leaves the
+  /// foreground; the local record itself is written every few seconds.
+  Timer? _checkpointTimer;
   bool _isDisposed = false;
   bool _isTransitioningToNext = false;
   bool _smartDownloadTriggered = false;
@@ -221,6 +227,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       const Duration(seconds: 30),
       (_) => _saveAndSyncProgress(localOnly: true),
     );
+    _checkpointTimer = Timer.periodic(
+      PlaybackSyncPolicy.checkpoint,
+      (_) => _playbackCheckpoint(),
+    );
     WidgetsBinding.instance.addObserver(this);
     SubscriptionGate.playbackBlocked.addListener(_onSubscriptionBlocked);
 
@@ -232,7 +242,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// page must not be popped or rebuilt.
   void _onSubscriptionBlocked() {
     if (!SubscriptionGate.playbackBlocked.value || _isDisposed) return;
-    _saveAndSyncProgress(forced: true);
+    _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
     _stallTimer?.cancel();
     unawaited(_controller?.pause());
   }
@@ -242,7 +252,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
-      _saveAndSyncProgress(forced: true);
+      // The viewer is leaving the foreground: this is exactly the moment the
+      // saved time should reach the cloud (the local write is already durable).
+      _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
       // Background time must not count against the start-up watchdog: iOS
       // suspends the app, so a 20 s budget could expire while the user is away.
       _stallTimer?.cancel();
@@ -1152,7 +1164,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           'Replay chosen: zeroing the synced time',
         );
         await ResumeStore.remove(entry.key);
-        unawaited(CloudAccount.instance.flushNow());
+        unawaited(CloudAccount.instance.requestPlaybackSync(force: true));
         unawaited(_resetServerProgress());
         await controller.seekTo(Duration.zero);
         return;
@@ -1259,7 +1271,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (_watchData?.hasAutoplay == true && !_autoplayCancelled) {
       _playNextEpisode();
     } else {
-      _saveAndSyncProgress(forced: true);
+      _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
       _endedNotifier.value = true;
       _setControlsVisible(true);
     }
@@ -1306,7 +1318,19 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   // WATCH PROGRESS LOGGING
   // ==============================================================
 
-  void _saveAndSyncProgress({bool localOnly = false, bool forced = false}) {
+  /// Records the position locally and, on a playback event, uploads it.
+  ///
+  /// [pushCloud] asks for a cloud write once the local save finished; [urgent]
+  /// means playback really ended (leaving the player, backgrounding, the end of
+  /// the episode) and the write should not wait for the normal coalescing gap.
+  /// A paused tick or an ordinary progress save never touches Firestore, and a
+  /// title under five minutes is never queued for upload at all.
+  void _saveAndSyncProgress({
+    bool localOnly = false,
+    bool forced = false,
+    bool pushCloud = false,
+    bool urgent = false,
+  }) {
     if (_isDisposed || !_resumeApplied || widget.isLocalPage) return;
 
     final controller = _controller;
@@ -1398,13 +1422,25 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
             duration: duration,
           );
         }
-        if (forced) await CloudAccount.instance.flushNow();
+        if (pushCloud) {
+          await CloudAccount.instance.requestPlaybackSync(force: urgent);
+        }
       }());
     }
 
     if (percent >= 90 && !_smartDownloadTriggered) {
       _triggerSmartDownloads();
     }
+  }
+
+  /// Long continuous playback: one cheap cloud checkpoint, no more often than
+  /// [PlaybackSyncPolicy.checkpoint]. Nothing is written while the title is
+  /// still under the five-minute floor, since the queue is empty then.
+  void _playbackCheckpoint() {
+    if (_isDisposed || !_resumeApplied) return;
+    final controller = _controller;
+    if (controller == null || !controller.value.isPlaying) return;
+    unawaited(CloudAccount.instance.requestPlaybackCheckpoint());
   }
 
   /// Title used for the local resume record: the series/movie name where the
@@ -1535,7 +1571,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       controller.play();
       _startHideControlsTimer();
     } else if (isPlaying) {
-      _saveAndSyncProgress(forced: true);
+      _saveAndSyncProgress(forced: true, pushCloud: true);
       controller.pause();
       _setControlsVisible(true);
       _hideControlsTimer?.cancel();
@@ -1629,7 +1665,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     final url = _nextEpisodeUrl;
     if (url == null || _isTransitioningToNext) return;
     _cancelAutoplayTimer();
-    _saveAndSyncProgress(forced: true);
+    _saveAndSyncProgress(forced: true, pushCloud: true);
     _controller?.pause();
     setState(() => _isTransitioningToNext = true);
     final next = [
@@ -1709,7 +1745,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // Save the final position BEFORE setting _isDisposed: _saveAndSyncProgress
     // bails out on that flag, so saving after it silently lost the last
     // minutes of progress on exit.
-    _saveAndSyncProgress(forced: true);
+    _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
     _isDisposed = true; // Prevent callbacks from firing from here on
     SubscriptionGate.playbackBlocked.removeListener(_onSubscriptionBlocked);
     CastService().removeListener(_onCastServiceChanged);
@@ -1719,6 +1755,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
     WakelockPlus.disable();
     _localSaveTimer?.cancel();
+    _checkpointTimer?.cancel();
     _stallTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _hideControlsTimer?.cancel();
