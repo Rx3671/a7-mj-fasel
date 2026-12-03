@@ -1,10 +1,15 @@
+import 'dart:convert';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
+import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/local_backup_service.dart';
+import 'package:fasel_plus/services/subscription_access.dart';
 
 /// Dedicated screen for the protected backup: it no longer lives as two buttons
 /// inside Settings.
@@ -17,7 +22,57 @@ class LocalBackupPage extends StatefulWidget {
 
 class _LocalBackupPageState extends State<LocalBackupPage> {
   bool _busy = false;
+  bool _serverUp = false;
+  bool _checkingServer = true;
   String? _lastExportPath;
+
+  @override
+  void initState() {
+    super.initState();
+    _probeServer();
+  }
+
+  /// The cloud-sync action is only allowed while the subscription service (the
+  /// authority for accounts) answers; otherwise it stays disabled instead of
+  /// failing halfway through a merge.
+  Future<void> _probeServer() async {
+    var up = false;
+    try {
+      final endpoint = Uri.tryParse(SubscriptionAccess.endpoint);
+      if (endpoint != null && endpoint.host.isNotEmpty) {
+        final settings = endpoint.replace(
+          path: endpoint.path.replaceFirst(RegExp(r'/subscription$'), '/settings'),
+        );
+        final response = await http
+            .get(settings, headers: const {'Accept': 'application/json'})
+            .timeout(const Duration(seconds: 6));
+        up = response.statusCode == 200 &&
+            jsonDecode(response.body) is Map;
+      }
+    } catch (_) {
+      up = false;
+    }
+    if (!mounted) return;
+    setState(() {
+      _serverUp = up;
+      _checkingServer = false;
+    });
+  }
+
+  Future<void> _syncCloud() async {
+    if (_busy || !_serverUp) return;
+    setState(() => _busy = true);
+    try {
+      await CloudAccount.instance.reconcileLocalToCloud();
+      if (!mounted) return;
+      _notify('تمت مزامنة أحدث البيانات مع حسابك', NotificationType.success);
+    } catch (_) {
+      if (!mounted) return;
+      _notify('تعذّرت المزامنة، حاول لاحقًا', NotificationType.error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _run(Future<Object?> Function() task, String success) async {
     if (_busy) return;
@@ -160,6 +215,16 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
               title: 'استعادة النسخة المحمية',
               subtitle: 'دمج أحدث بيانات محفوظة على هذا الجهاز',
               onTap: _busy ? null : () => _run(_secureRestore, 'تمت الاستعادة'),
+            ),
+            _actionTile(
+              icon: CupertinoIcons.cloud,
+              title: _checkingServer
+                  ? 'جارٍ التحقق من خدمة الحساب…'
+                  : 'مزامنة مع الحساب',
+              subtitle: _serverUp
+                  ? 'يرفع الأحدث ويحافظ على أحدث نسخة في كل مكان'
+                  : 'غير متاح الآن — خدمة الحساب لا تستجيب',
+              onTap: (_busy || !_serverUp) ? null : _syncCloud,
             ),
             if (_lastExportPath != null) ...[
               const SizedBox(height: 12),

@@ -231,7 +231,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             mainAxisSize: MainAxisSize.min,
             children: [
               const Text(
-                'أدخل بريدك لإرسال رابط الاستعادة من Firebase.',
+                'أدخل بريدك لإرسال رابط استعادة كلمة المرور.',
                 style: TextStyle(fontFamily: 'ThmanyahSans', fontSize: 13),
               ),
               const SizedBox(height: 10),
@@ -273,7 +273,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   Future<String?> _startSubscriptionSession() async {
     if (!SubscriptionAccess.configured) return null;
     final user = CloudAccount.instance.auth.currentUser;
-    if (user == null) return 'تعذّر تأكيد هوية الحساب لدى Firebase.';
+    if (user == null) return 'تعذّر تأكيد هوية الحساب مع الخدمة.';
     final access = SubscriptionAccess();
     try {
       final result = await access.startSession(user);
@@ -832,3 +832,4 @@ class _GoogleMarkPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
+

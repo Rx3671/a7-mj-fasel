@@ -522,6 +522,14 @@ class CloudAccount {
     if (!await init()) return;
     setLocalMode(false);
     if (auth.currentUser == null) return;
+    // Pull the remote copy first so the upload is a union, not a replacement:
+    // items added on another device are merged into the local store before the
+    // write, and playback records still resolve newest-wins by `updatedAt`.
+    try {
+      await hydrateLocal();
+    } catch (e) {
+      debugPrint('[Cloud] reconcile pull failed: $e');
+    }
     final items =
         <({String kind, String entryKey, Map<String, dynamic> entry})>[];
     for (final entry in await ResumeStore.forSync()) {

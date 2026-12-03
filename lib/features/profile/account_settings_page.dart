@@ -166,7 +166,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
           style: TextStyle(fontFamily: 'ThmanyahSans'),
         ),
         content: const Text(
-          'سيُحذف الحساب وبياناته السحابية (قائمتي، متابعة المشاهدة) نهائياً. '
+          'سيُحذف الحساب وبياناته (قائمتي، متابعة المشاهدة) نهائياً. '
           'لا يمكن التراجع.',
           style: TextStyle(fontFamily: 'ThmanyahSans'),
         ),
@@ -406,5 +406,6 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     ),
   );
 }
+
 
 

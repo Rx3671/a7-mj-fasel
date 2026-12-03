@@ -37,33 +37,38 @@ class WelcomePage extends StatelessWidget {
   static const List<({IconData icon, String title, String body})> _features = [
     (
       icon: CupertinoIcons.play_rectangle,
-      title: 'أفلام ومسلسلات وأنمي وبرامج',
-      body: 'مكتبة متنوعة بجودات متعددة تختار منها ما يناسب اتصالك.',
+      title: 'مكتبتك في مكان واحد',
+      body: 'أفلام ومسلسلات وأنمي وبرامج، بجودات تختار منها ما يناسب اتصالك.',
     ),
     (
       icon: CupertinoIcons.search,
-      title: 'بحث دقيق بالاسم',
-      body: 'ابحث باسم العمل كما هو، ويدعم الفواصل مثل النقطتين والشرطة.',
+      title: 'ابحث باسم العمل',
+      body: 'اكتب الاسم كما تعرفه؛ يدعم الفواصل مثل النقطتين والشرطة.',
     ),
     (
       icon: CupertinoIcons.gobackward,
       title: 'أكمل من حيث توقفت',
-      body: 'زر «أكمل الحلقة» يعيدك إلى نفس الحلقة والثانية التي توقفت عندها.',
+      body: 'زر «أكمل الحلقة» يعيدك إلى الحلقة نفسها والثانية التي توقفت عندها.',
     ),
     (
       icon: CupertinoIcons.bookmark,
       title: 'قائمتي',
-      body: 'احفظ الأفلام والمسلسلات والأنمي والبرامج للرجوع إليها بسرعة.',
+      body: 'احفظ ما تريد مشاهدته لاحقًا وارجع إليه بسرعة.',
     ),
     (
       icon: CupertinoIcons.device_phone_portrait,
-      title: 'حساب واشتراك ومزامنة',
-      body: 'اشتراك يفعّل التطبيق، وحساب يُزامن قائمتك ومتابعتك بين أجهزتك.',
+      title: 'حسابك واشتراكك',
+      body: 'حساب واحد يفعّل التطبيق ويحفظ قائمتك ومتابعتك؛ فتجده كما تركته.',
+    ),
+    (
+      icon: CupertinoIcons.lock_shield,
+      title: 'نسخة احتياطية على جهازك',
+      body: 'بياناتك محفوظة على جهازك، ويمكنك إنشاء نسخة مشفّرة واستعادتها متى شئت.',
     ),
     (
       icon: CupertinoIcons.cloud_download,
-      title: 'التحميلات — قريبًا',
-      body: 'تنزيل الحلقات والأفلام للمشاهدة دون اتصال قيد التطوير.',
+      title: 'التحميلات قيد التطوير',
+      body: 'نعمل على تنزيل الحلقات والأفلام للمشاهدة دون اتصال.',
     ),
   ];
 
@@ -177,14 +182,14 @@ class WelcomePage extends StatelessWidget {
                           Row(
                             children: [
                               const Icon(
-                                CupertinoIcons.cloud,
+                                CupertinoIcons.lock_shield,
                                 size: 16,
                                 color: AppColors.primary,
                               ),
                               const SizedBox(width: 8),
                               const Expanded(
                                 child: Text(
-                                  'بياناتك محفوظة ومُزامَنة سحابياً',
+                                  'بياناتك معك دائمًا',
                                   style: TextStyle(
                                     color: AppColors.textPrimary,
                                     fontSize: 13.5,
@@ -197,8 +202,8 @@ class WelcomePage extends StatelessWidget {
                           ),
                           const SizedBox(height: 8),
                           const Text(
-                            'البروفايل وقائمتي ومتابعة المشاهدة تُحفظ في حسابك '
-                            'السحابي، فتعود إليها من أي جهاز تسجّل فيه.',
+                            'قائمتك ومتابعة المشاهدة محفوظة على جهازك، ويمكنك '
+                            'إنشاء نسخة احتياطية مشفّرة واستعادتها متى شئت.',
                             style: TextStyle(
                               color: AppColors.textSecondary,
                               fontSize: 12.5,
@@ -208,7 +213,7 @@ class WelcomePage extends StatelessWidget {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            'تُحفظ بياناتك في السحابة وتُزامَن بشكل آمن.',
+                            'وعند تسجيل الدخول تبقى بياناتك مرتبطة بحسابك نفسه.',
                             style: TextStyle(
                               color: AppColors.primaryMuted.withValues(
                                 alpha: 0.95,
