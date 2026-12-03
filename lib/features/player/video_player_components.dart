@@ -10,7 +10,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   Widget _buildLoadingState() {
     final episodeLabel = _episodeLine() ?? _fallbackEpisodeLabel();
 
-    final title = (widget.title ?? _watchData?.title ?? '').trim();
+    final title = MirrorStreamService.displayTitle(widget.title ?? _watchData?.title ?? '');
     final poster = widget.posterUrl ?? _watchData?.posterUrl;
 
     return Stack(
@@ -297,7 +297,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   }
 
   Widget _buildTopBar() {
-    final displayTitle = widget.title ?? _watchData?.title ?? '';
+    final displayTitle = MirrorStreamService.displayTitle(
+      widget.title ?? _watchData?.title ?? '',
+    );
     // `الموسم X • الحلقة Y` from the numbers the caller passed. The subtitle is
     // only used when no episode number is known, because it usually holds just
     // the episode label without the season.
@@ -2703,18 +2705,18 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                   ),
                   child: const Icon(
                     CupertinoIcons.play_fill,
-                    color: Color(0xFFFFFFFF),
+                    color: AppColors.primary,
                     size: 14,
                   ),
                 ),
                 const SizedBox(width: 8),
                 const Text(
-                  'NEXT EPISODE',
+                  'الحلقة التالية',
                   style: TextStyle(
                     color: Color(0xFFFFFFFF),
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.2,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    fontFamily: 'ThmanyahSans',
                   ),
                 ),
               ],

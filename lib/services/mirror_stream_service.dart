@@ -872,6 +872,18 @@ class MirrorStreamService {
     return value.isEmpty ? text.trim() : value;
   }
 
+  /// Title as the UI should show it: no type prefix and no season/episode or
+  /// quality markers ("X - الموسم 2 الحلقة 9" → "X").
+  ///
+  /// The mirror's weekly cards and product pages put the markers inside the
+  /// title itself; the loading screen and the player header showed that raw
+  /// text even though the episode line already carries the numbers.
+  static String displayTitle(String text) {
+    var value = _stripTypePrefix(searchTitleFrom(text));
+    value = value.replaceAll(RegExp(r'[\s\-–—:•|,]+$'), '').trim();
+    return value.isEmpty ? text.trim() : value;
+  }
+
   // ── Resolution steps ────────────────────────────────────────────────────────
 
   Future<bool> _discover({String? firstSeed}) => _discovery ??= _resolveSeed(

@@ -211,6 +211,28 @@ class CloudAccount {
     }
   }
 
+  /// Name and avatar the user chose, mirrored in the user document.
+  ///
+  /// Sign-in uses this to restore a profile after a reinstall or a cleared
+  /// local store instead of falling back to an e-mail-derived name and no
+  /// avatar.
+  Future<({String name, String avatar})?> fetchProfile() async {
+    if (!await init()) return null;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return null;
+    try {
+      final data = (await _doc(uid).get()).data();
+      if (data == null) return null;
+      return (
+        name: data['name']?.toString() ?? '',
+        avatar: data['avatar']?.toString() ?? '',
+      );
+    } catch (e) {
+      debugPrint('[Cloud] profile read failed: $e');
+      return null;
+    }
+  }
+
   Future<void> pushProfile({
     required String name,
     required String avatarUrl,

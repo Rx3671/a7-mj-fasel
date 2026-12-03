@@ -147,15 +147,23 @@ class LocalAccountStore {
     final prefs = await SharedPreferences.getInstance();
     final mail = email.trim().toLowerCase();
     final existing = await current();
+    final cloud = existing == null
+        ? await CloudAccount.instance.fetchProfile()
+        : null;
 
     final account = LocalAccount(
       email: mail,
       // Keep the local profile when one exists; only seed it on first sign-in.
-      name: existing?.name ?? (name.isEmpty ? suggestedName(mail) : name),
+      name: existing?.name ??
+          (cloud != null && cloud.name.trim().isNotEmpty
+              ? cloud.name
+              : (name.isEmpty ? suggestedName(mail) : name)),
       createdAt: existing?.createdAt ?? DateTime.now(),
       avatarUrl: existing?.avatarUrl.isNotEmpty == true
           ? existing!.avatarUrl
-          : avatarUrl,
+          : (cloud != null && cloud.avatar.isNotEmpty
+                ? cloud.avatar
+                : avatarUrl),
     );
     await prefs.setString(_kAccount, jsonEncode(account.toJson()));
     await prefs.setBool(_kSignedIn, true);
@@ -208,11 +216,23 @@ class LocalAccountStore {
         return 'البريد الإلكتروني أو كلمة المرور غير صحيحة، أو تعذّر الاتصال بالخادم.';
       }
       final prefs = await SharedPreferences.getInstance();
+      // The profile the viewer chose is mirrored in the cloud document. Use it
+      // when the local copy is missing (reinstall, cleared data) instead of
+      // resetting the name to the e-mail and dropping the avatar.
+      final cloud = await CloudAccount.instance.fetchProfile();
+      final keepName = existing?.name.trim().isNotEmpty == true
+          ? existing!.name
+          : (cloud != null && cloud.name.trim().isNotEmpty
+                ? cloud.name
+                : suggestedName(normalizedEmail));
+      final keepAvatar = existing?.avatarUrl.isNotEmpty == true
+          ? existing!.avatarUrl
+          : (cloud?.avatar ?? '');
       final account = LocalAccount(
         email: normalizedEmail,
-        name: existing?.name ?? suggestedName(normalizedEmail),
+        name: keepName,
         createdAt: existing?.createdAt ?? DateTime.now(),
-        avatarUrl: existing?.avatarUrl ?? '',
+        avatarUrl: keepAvatar,
       );
       await prefs.setString(_kAccount, jsonEncode(account.toJson()));
       await prefs.remove(_kPassword);

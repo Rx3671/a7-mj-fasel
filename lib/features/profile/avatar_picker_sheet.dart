@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
@@ -37,9 +39,12 @@ class _AvatarSheet extends StatefulWidget {
 
 class _AvatarSheetState extends State<_AvatarSheet> {
   late int? _selected;
+  late List<String> _avatars = [
+    for (final path in kAvatarPaths) avatarUrlFor(path, BaseService.baseUrl),
+  ];
 
-  String get _baseUrl => BaseService.baseUrl;
-  String _urlAt(int i) => avatarUrlFor(kAvatarPaths[i], _baseUrl);
+  String _urlAt(int i) =>
+      i >= 0 && i < _avatars.length ? _avatars[i] : '';
 
   @override
   void initState() {
@@ -47,13 +52,32 @@ class _AvatarSheetState extends State<_AvatarSheet> {
     // Pre-select the avatar already in use, so the sheet opens on it.
     final current = widget.currentAvatarUrl;
     if (current != null && current.isNotEmpty) {
-      for (var i = 0; i < kAvatarPaths.length; i++) {
+      for (var i = 0; i < _avatars.length; i++) {
         if (_urlAt(i) == current) {
           _selected = i;
           break;
         }
       }
     }
+    unawaited(_discoverAvatars());
+  }
+
+  Future<void> _discoverAvatars() async {
+    final live = await fetchAvailableAvatars();
+    if (!mounted || live.isEmpty) return;
+    final current = widget.currentAvatarUrl;
+    setState(() {
+      _avatars = live;
+      _selected = null;
+      if (current != null && current.isNotEmpty) {
+        for (var i = 0; i < _avatars.length; i++) {
+          if (_urlAt(i) == current) {
+            _selected = i;
+            break;
+          }
+        }
+      }
+    });
   }
 
   @override
@@ -108,7 +132,7 @@ class _AvatarSheetState extends State<_AvatarSheet> {
               child: GridView.builder(
                 shrinkWrap: true,
                 padding: EdgeInsets.zero,
-                itemCount: kAvatarPaths.length,
+                itemCount: _avatars.length,
                 gridDelegate:
                     const SliverGridDelegateWithMaxCrossAxisExtent(
                       maxCrossAxisExtent: 84,

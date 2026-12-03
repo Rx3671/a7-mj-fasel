@@ -1352,6 +1352,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     try {
       await controller.initialize().timeout(const Duration(seconds: 8));
       await controller.setVolume(0);
+      // AVPlayer can show a black texture while paused before the first frame;
+      // a short muted play decodes it, then it is paused again.
+      await controller.play();
+      await Future<void>.delayed(const Duration(milliseconds: 220));
       await controller.pause();
     } catch (e) {
       VideoLogger.log(PlayerOp.playback, 'Seek preview unavailable: $e');
@@ -1466,20 +1470,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       }
     }
 
-    // Next episode & autoplay alert.
-    //
-    // The alert must appear at the finished threshold even when the page has no
-    // server-side cue: 3 % of the runtime is the same signal that marks the
-    // title watched, so «shows next episode» and «marked finished» agree.
+    // Next episode alert: this is the single trigger for the feature. The
+    // server's cue is ignored — it could fire minutes before the end (some
+    // titles carry cue≈0, which showed "next episode" mid-episode). The alert
+    // appears only in the last 3 %, the same signal that marks the title
+    // watched.
     if (_nextEpisodeUrl != null && controller.value.duration > Duration.zero) {
       final durationMs = controller.value.duration.inMilliseconds;
       final positionMs = controller.value.position.inMilliseconds;
-      final cue = _watchData?.nextEpisodeShowTime;
-      final fractionCueMs =
-          (durationMs * (1 - ResumeStore.finishedFraction)).round();
-      final cueMs = cue != null && cue.isFinite && cue > 0
-          ? (cue * 1000).round().clamp(0, durationMs)
-          : fractionCueMs;
+      final cueMs = (durationMs * (1 - ResumeStore.finishedFraction)).round();
       final shouldShow = positionMs >= cueMs;
       if (shouldShow != _showNextEpisode) {
         _showNextEpisode = shouldShow;
@@ -1692,11 +1691,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // cleaned title would create a second entry next to the real one.
     final fallback = _resumeFallback;
     if (fallback != null) return fallback.title;
-    final movie = widget.fallbackMovie;
-    if (movie != null) return movie.title;
-    final t = widget.title?.trim();
-    if (t != null && t.isNotEmpty) return t;
-    return _watchData?.title.trim();
+    final raw = widget.fallbackMovie?.title ??
+        (widget.title?.trim().isNotEmpty == true
+            ? widget.title
+            : _watchData?.title);
+    if (raw == null || raw.trim().isEmpty) return null;
+    // Store the work's name, not the card's marker-laden title: the same
+    // episode reached from a weekly card and from the details page must share
+    // one record.
+    return MirrorStreamService.displayTitle(raw);
   }
 
   /// Episode number of the local record.

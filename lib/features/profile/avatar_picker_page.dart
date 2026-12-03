@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
@@ -40,6 +43,39 @@ String avatarUrlFor(String relativePath, String baseUrl) {
   return relativePath.startsWith('/') ? '$base$relativePath' : '$base/$relativePath';
 }
 
+/// Probes the live avatar directory and returns the images the host serves.
+///
+/// The fixed 10–19 range is a snapshot; after the host changed its set the
+/// picker showed empty tiles. Asking the content host directly keeps the list
+/// current, and callers fall back to the static range when the probe fails.
+Future<List<String>> fetchAvailableAvatars() async {
+  final client = Dio(
+    BaseOptions(
+      connectTimeout: const Duration(seconds: 4),
+      receiveTimeout: const Duration(seconds: 4),
+      validateStatus: (_) => true,
+    ),
+  );
+  final found = <String>[];
+  await Future.wait([
+    for (var number = 1; number <= 30; number++)
+      () async {
+        final url = avatarUrlFor('$kAvatarBasePath/$number.png', BaseService.baseUrl);
+        try {
+          final response = await client.head(url);
+          final type = response.headers.value('content-type') ?? '';
+          if (response.statusCode == 200 && type.startsWith('image')) {
+            found.add(url);
+          }
+        } catch (_) {
+          // A missing avatar is not an error.
+        }
+      }(),
+  ]);
+  found.sort();
+  return found;
+}
+
 /// Result of the avatar screen.
 class AvatarChoice {
   const AvatarChoice({required this.name, required this.avatarUrl});
@@ -65,14 +101,28 @@ class _AvatarPickerPageState extends State<AvatarPickerPage> {
   late final TextEditingController _nameController;
   int _selected = 0;
   String? _error;
+  late List<String> _avatars = [
+    for (final path in kAvatarPaths) avatarUrlFor(path, BaseService.baseUrl),
+  ];
 
-  String get _baseUrl => BaseService.baseUrl;
-  String _urlAt(int i) => avatarUrlFor(kAvatarPaths[i], _baseUrl);
+  String _urlAt(int i) =>
+      i >= 0 && i < _avatars.length ? _avatars[i] : '';
 
   @override
   void initState() {
     super.initState();
     _nameController = TextEditingController(text: widget.suggestedName);
+    unawaited(_discoverAvatars());
+  }
+
+  /// Replaces the static list with the avatars the host really serves.
+  Future<void> _discoverAvatars() async {
+    final live = await fetchAvailableAvatars();
+    if (!mounted || live.isEmpty) return;
+    setState(() {
+      _avatars = live;
+      if (_selected >= _avatars.length) _selected = 0;
+    });
   }
 
   @override
@@ -138,7 +188,7 @@ class _AvatarPickerPageState extends State<AvatarPickerPage> {
               GridView.builder(
                 shrinkWrap: true,
                 physics: const NeverScrollableScrollPhysics(),
-                itemCount: kAvatarPaths.length,
+                itemCount: _avatars.length,
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                   maxCrossAxisExtent: 88,
                   mainAxisSpacing: 12,
