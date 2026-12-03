@@ -158,6 +158,7 @@ class LocalAccountStore {
     required String email,
     required String name,
     required String avatarUrl,
+    bool activated = true,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final mail = email.trim().toLowerCase();
@@ -180,7 +181,7 @@ class LocalAccountStore {
           : (cloud != null && cloud.avatar.isNotEmpty
                 ? cloud.avatar
                 : avatarUrl),
-      activated: existing?.activated ?? true,
+      activated: existing?.activated ?? activated,
     );
     await prefs.setString(_kAccount, jsonEncode(account.toJson()));
     await prefs.setBool(_kSignedIn, true);

@@ -62,4 +62,35 @@ void main() {
     await LocalAccountStore.markActivated();
     expect(await LocalAccountStore.current(), isNull);
   });
+
+  test('a first-time Google identity is stored pending', () async {
+    final error = await LocalAccountStore.mirrorGoogleAccount(
+      email: 'google@example.com',
+      name: 'Google Viewer',
+      avatarUrl: '',
+      activated: false,
+    );
+    expect(error, isNull);
+    final account = await LocalAccountStore.current();
+    expect(account!.activated, isFalse);
+    expect(await LocalAccountStore.needsActivation(), isTrue);
+  });
+
+  test('a returning Google identity keeps its activated state', () async {
+    SharedPreferences.setMockInitialValues({
+      'local_account': jsonEncode({
+        ...accountJson(activated: true),
+        'email': 'google@example.com',
+      }),
+    });
+    await LocalAccountStore.mirrorGoogleAccount(
+      email: 'google@example.com',
+      name: 'Google Viewer',
+      avatarUrl: '',
+      activated: false,
+    );
+    final account = await LocalAccountStore.current();
+    expect(account!.activated, isTrue);
+    expect(await LocalAccountStore.needsActivation(), isFalse);
+  });
 }

@@ -7,6 +7,7 @@ import 'package:flutter_svg/svg.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/features/profile/sign_up_page.dart';
 import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
+import 'package:fasel_plus/features/profile/avatar_picker_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/services.dart';
@@ -184,7 +185,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     final int currentLoadId = ++_loginLoadId;
     if (mounted) setState(() => _isLoading = true);
 
-    final result = await GoogleAuth.instance.signIn();
+    final result = await GoogleAuth.instance.signIn(
+      chooseProfile: _chooseGoogleProfile,
+    );
 
     if (!mounted || currentLoadId != _loginLoadId) return;
     setState(() => _isLoading = false);
@@ -192,6 +195,21 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     switch (result.status) {
       case GoogleAuthStatus.success:
         setState(() => _isLoading = true);
+        // A Google identity bound for the first time is a sign-up: it picked a
+        // name and avatar, and still needs the subscription code before the app
+        // opens. A returning Google account goes straight through.
+        final pending = await LocalAccountStore.needsActivation();
+        if (!mounted || currentLoadId != _loginLoadId) return;
+        if (pending) {
+          setState(() => _isLoading = false);
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const SubscriptionActivationPage(),
+            ),
+          );
+          return;
+        }
         final sessionError = await _startSubscriptionSession();
         if (!mounted || currentLoadId != _loginLoadId) return;
         setState(() => _isLoading = false);
@@ -202,7 +220,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         unawaited(SilentSessionService.instance.run());
         if (mounted) _openHome();
       case GoogleAuthStatus.cancelled:
-        // User closed the consent sheet: nothing to report.
+        // Consent sheet closed, or the profile step was dismissed.
         break;
       case GoogleAuthStatus.failed:
         _showErrorDialog(
@@ -210,6 +228,28 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           message: result.message ?? 'تعذّر تسجيل الدخول عبر Google',
         );
     }
+  }
+
+  /// Profile step for a new Google account: the same name + avatar screen a
+  /// manual sign-up uses, seeded with the Google display name.
+  Future<GoogleProfileChoice?> _chooseGoogleProfile({
+    required String email,
+    required String suggestedName,
+    required String googleName,
+    required String googleAvatar,
+  }) async {
+    if (!mounted) return null;
+    final seed = googleName.isNotEmpty ? googleName : suggestedName;
+    final choice = await Navigator.push<AvatarChoice>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AvatarPickerPage(
+          suggestedName: seed.length > 20 ? seed.substring(0, 20) : seed,
+        ),
+      ),
+    );
+    if (choice == null) return null;
+    return (name: choice.name, avatarUrl: choice.avatarUrl);
   }
 
   /// Password recovery.
