@@ -92,18 +92,22 @@ class _SubscriptionActivationPageState
         setState(() => _error = 'الكود غير صالح أو سبق استخدامه.');
       case SubscriptionStatus.otherDevice:
         setState(
-          () => _error = 'هذا الحساب مفعّل على جهاز آخر. سجّل الخروج هناك ثم أعد المحاولة.',
+          () => _error =
+              'هذا الحساب مفعّل على جهاز آخر. سجّل الخروج هناك ثم أعد المحاولة.',
         );
       case SubscriptionStatus.expired:
         setState(() => _error = 'انتهت صلاحية هذا الكود. استخدم كودًا جديدًا.');
       default:
         setState(
-          () => _error = 'تعذّر التحقق من الكود الآن. تحقق من الاتصال وحاول مجددًا.',
+          () => _error =
+              'تعذّر التحقق من الكود الآن. تحقق من الاتصال وحاول مجددًا.',
         );
     }
   }
 
   Future<void> _openHome() async {
+    // The account becomes usable only after the server accepted the code.
+    await LocalAccountStore.markActivated();
     final account = await LocalAccountStore.current();
     if (!mounted || account == null) return;
     unawaited(SilentSessionService.instance.run());
@@ -300,9 +304,17 @@ class _SubscriptionActivationPageState
             border: Border.all(color: color, width: 2),
           ),
           child: done
-              ? const Icon(CupertinoIcons.checkmark_alt, size: 15, color: Colors.black)
+              ? const Icon(
+                  CupertinoIcons.checkmark_alt,
+                  size: 15,
+                  color: Colors.black,
+                )
               : active
-              ? const Icon(CupertinoIcons.chevron_forward, size: 13, color: AppColors.primary)
+              ? const Icon(
+                  CupertinoIcons.chevron_forward,
+                  size: 13,
+                  color: AppColors.primary,
+                )
               : null,
         ),
         const SizedBox(height: 6),

@@ -16,11 +16,15 @@ class StreamingBlockedView extends StatefulWidget {
     required this.kind,
     required this.onRetry,
     required this.onBack,
+    this.access,
   });
 
   final StreamingAccessKind kind;
   final VoidCallback onRetry;
   final VoidCallback onBack;
+
+  /// Injectable boundary for tests; the page owns one otherwise.
+  final StreamingAccess? access;
 
   @override
   State<StreamingBlockedView> createState() => _StreamingBlockedViewState();
@@ -28,6 +32,15 @@ class StreamingBlockedView extends StatefulWidget {
 
 class _StreamingBlockedViewState extends State<StreamingBlockedView> {
   bool _busy = false;
+
+  late final StreamingAccess _access = widget.access ?? StreamingAccess();
+  bool get _ownsAccess => widget.access == null;
+
+  @override
+  void dispose() {
+    if (_ownsAccess) _access.close();
+    super.dispose();
+  }
 
   bool get _canRenew =>
       widget.kind != StreamingAccessKind.unavailable &&
@@ -74,15 +87,13 @@ class _StreamingBlockedViewState extends State<StreamingBlockedView> {
   Future<void> _openCodeDialog() async {
     if (_busy) return;
     setState(() => _busy = true);
-    final access = StreamingAccess();
     final renewed = await showDialog<bool>(
       context: context,
       barrierDismissible: true,
       builder: (_) => RenewSubscriptionDialog(
-        onSubmit: (code) => access.redeemSnapshot(code),
+        onSubmit: (code) => _access.redeemSnapshot(code),
       ),
     );
-    access.close();
     if (!mounted) return;
     setState(() => _busy = false);
     if (renewed == true) widget.onRetry();

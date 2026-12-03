@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
+import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
 import 'package:fasel_plus/features/profile/welcome_page.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
@@ -57,9 +58,9 @@ class _SplashPageState extends State<SplashPage>
     // Shown before the auth gate so a new install sees it before signing in.
     if (!await WelcomePage.hasBeenSeen()) {
       if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(builder: (context) => const WelcomePage()),
-      );
+      await Navigator.of(
+        context,
+      ).push(MaterialPageRoute(builder: (context) => const WelcomePage()));
       if (!mounted) return;
     }
 
@@ -83,12 +84,20 @@ class _SplashPageState extends State<SplashPage>
       return;
     }
 
+    // A sign-up that was abandoned before the code was redeemed must finish the
+    // activation step; the account never opens the content without it.
+    if (!account.activated) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (context) => const SubscriptionActivationPage(),
+        ),
+      );
+      return;
+    }
+
     // The bridge is not needed to open the app; its profile only fills the
     // header after it settles.
-    await Future.any([
-      bridge,
-      Future.delayed(const Duration(seconds: 4)),
-    ]);
+    await Future.any([bridge, Future.delayed(const Duration(seconds: 4))]);
     if (!mounted) return;
 
     // Keep the admin page's device list current on every launch.
@@ -138,4 +147,3 @@ class _SplashPageState extends State<SplashPage>
     );
   }
 }
-

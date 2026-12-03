@@ -147,6 +147,30 @@ void main() {
       expect(find.text('إعادة المحاولة'), findsOneWidget);
       expect(find.text('تجديد الاشتراك'), findsNothing);
     });
+
+    testWidgets('a redeemed code asks the player to retry', (tester) async {
+      var retried = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: StreamingBlockedView(
+            kind: StreamingAccessKind.expired,
+            onRetry: () => retried = true,
+            onBack: () {},
+            access: _FakeAccess(
+              const SubscriptionSnapshot(status: SubscriptionStatus.active),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('تجديد الاشتراك'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'MJ-AAAAA-BBBBB');
+      await tester.tap(find.text('تجديد'));
+      await tester.pumpAndSettle();
+
+      expect(retried, isTrue);
+    });
   });
 }
 
@@ -160,4 +184,15 @@ class _FakeStatusService extends SubscriptionStatusService {
 
   @override
   Future<User?> user() async => null;
+}
+
+/// Accepts any well-formed code and reports an active subscription, so the
+/// widget can be driven without the network.
+class _FakeAccess extends StreamingAccess {
+  _FakeAccess(this.snapshot);
+
+  final SubscriptionSnapshot snapshot;
+
+  @override
+  Future<SubscriptionSnapshot> redeemSnapshot(String code) async => snapshot;
 }

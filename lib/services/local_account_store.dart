@@ -20,6 +20,7 @@ class LocalAccount {
     required this.name,
     required this.createdAt,
     this.avatarUrl = '',
+    this.activated = true,
   });
 
   final String email;
@@ -27,11 +28,19 @@ class LocalAccount {
   final DateTime createdAt;
   final String avatarUrl;
 
+  /// True once the account has redeemed a subscription code.
+  ///
+  /// A new sign-up is stored with `activated: false` and cannot open the app
+  /// until the activation page succeeds. Accounts written before this flag
+  /// existed default to true, so upgrading never locks an existing viewer out.
+  final bool activated;
+
   Map<String, dynamic> toJson() => {
     'email': email,
     'name': name,
     'createdAt': createdAt.toIso8601String(),
     'avatar': avatarUrl,
+    'activated': activated,
   };
 
   static LocalAccount? fromJson(Map<String, dynamic>? raw) {
@@ -46,6 +55,7 @@ class LocalAccount {
           DateTime.tryParse(raw['createdAt']?.toString() ?? '') ??
           DateTime.now(),
       avatarUrl: raw['avatar']?.toString() ?? '',
+      activated: raw['activated'] as bool? ?? true,
     );
   }
 }
@@ -63,6 +73,10 @@ class LocalAccountStore {
   /// Registers the account, replacing any previous one.
   ///
   /// Returns an error message, or null on success.
+  ///
+  /// The record is stored as **not activated** while the subscription server is
+  /// configured: the account exists (the cloud user is created here) but the
+  /// app refuses to open it until [markActivated] runs from the activation page.
   static Future<String?> register({
     required String email,
     required String password,
@@ -94,6 +108,7 @@ class LocalAccountStore {
       name: display,
       createdAt: DateTime.now(),
       avatarUrl: avatarUrl,
+      activated: !SubscriptionAccess.configured,
     );
     if (SubscriptionAccess.configured) {
       final created = await CloudAccount.instance.register(
@@ -154,7 +169,8 @@ class LocalAccountStore {
     final account = LocalAccount(
       email: mail,
       // Keep the local profile when one exists; only seed it on first sign-in.
-      name: existing?.name ??
+      name:
+          existing?.name ??
           (cloud != null && cloud.name.trim().isNotEmpty
               ? cloud.name
               : (name.isEmpty ? suggestedName(mail) : name)),
@@ -164,6 +180,7 @@ class LocalAccountStore {
           : (cloud != null && cloud.avatar.isNotEmpty
                 ? cloud.avatar
                 : avatarUrl),
+      activated: existing?.activated ?? true,
     );
     await prefs.setString(_kAccount, jsonEncode(account.toJson()));
     await prefs.setBool(_kSignedIn, true);
@@ -189,6 +206,7 @@ class LocalAccountStore {
       name: display,
       createdAt: account.createdAt,
       avatarUrl: avatarUrl,
+      activated: account.activated,
     );
     await prefs.setString(_kAccount, jsonEncode(updated.toJson()));
     unawaited(
@@ -233,6 +251,7 @@ class LocalAccountStore {
         name: keepName,
         createdAt: existing?.createdAt ?? DateTime.now(),
         avatarUrl: keepAvatar,
+        activated: existing?.activated ?? true,
       );
       await prefs.setString(_kAccount, jsonEncode(account.toJson()));
       await prefs.remove(_kPassword);
@@ -334,6 +353,7 @@ class LocalAccountStore {
       name: account.name,
       createdAt: account.createdAt,
       avatarUrl: account.avatarUrl,
+      activated: account.activated,
     );
     await prefs.setString(_kAccount, jsonEncode(updated.toJson()));
     await prefs.setString(_kDataOwner, mail);
@@ -349,6 +369,31 @@ class LocalAccountStore {
   static Future<bool> verifyPassword(String password) async {
     final stored = await _password();
     return stored != null && stored == password;
+  }
+
+  /// True when the stored account exists but still needs a subscription code.
+  ///
+  /// Callers route to the activation page instead of the home screen; this is
+  /// what stops a sign-up that was abandoned halfway from entering the app.
+  static Future<bool> needsActivation() async {
+    final account = await current();
+    return account != null && !account.activated;
+  }
+
+  /// Marks the account as activated after the server accepted a code.
+  static Future<void> markActivated() async {
+    final account = await current();
+    if (account == null || account.activated) return;
+    final prefs = await SharedPreferences.getInstance();
+    final updated = LocalAccount(
+      email: account.email,
+      name: account.name,
+      createdAt: account.createdAt,
+      avatarUrl: account.avatarUrl,
+      activated: true,
+    );
+    await prefs.setString(_kAccount, jsonEncode(updated.toJson()));
+    debugPrint('[LocalAccount] activated ${account.email}');
   }
 
   /// Ends the session but keeps the account.

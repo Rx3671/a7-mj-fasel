@@ -6,6 +6,7 @@ import 'package:fasel_plus/core/widgets/app_loader.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/features/profile/sign_up_page.dart';
+import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/services.dart';
@@ -297,6 +298,16 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   Future<void> _openHome() async {
     final account = await LocalAccountStore.current();
     if (!mounted || account == null) return;
+    // Signing in never asks for a code, but an account that was never activated
+    // (a sign-up left mid-way) still has to finish that step before the app
+    // opens.
+    if (!account.activated) {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => const SubscriptionActivationPage()),
+      );
+      return;
+    }
     final profile = UserProfile(
       uuid: 'local',
       name: account.name,
@@ -832,4 +843,3 @@ class _GoogleMarkPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
-
