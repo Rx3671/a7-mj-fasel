@@ -23,6 +23,7 @@ class SubscriptionCheck {
     this.validFor = Duration.zero,
     this.otherDeviceSignedOut = false,
     this.expiresAt,
+    this.isTrial = false,
   });
 
   factory SubscriptionCheck.fromJson(Map<String, dynamic> body) {
@@ -48,6 +49,7 @@ class SubscriptionCheck {
           SubscriptionStatus.active,
           validFor: remaining,
           expiresAt: expiration,
+          isTrial: body['trial'] == true,
         );
       case 'required':
         return const SubscriptionCheck(SubscriptionStatus.required);
@@ -55,6 +57,7 @@ class SubscriptionCheck {
         return SubscriptionCheck(
           SubscriptionStatus.expired,
           expiresAt: expiresAt,
+          isTrial: body['trial'] == true,
         );
       case 'invalid_code':
         return const SubscriptionCheck(SubscriptionStatus.invalidCode);
@@ -71,6 +74,9 @@ class SubscriptionCheck {
 
   /// End of the subscription as reported by the server, when it sent one.
   final DateTime? expiresAt;
+
+  /// True when the active/last code was a short trial (server-provided).
+  final bool isTrial;
 }
 
 /// The token is a bearer credential; never store it in SharedPreferences.

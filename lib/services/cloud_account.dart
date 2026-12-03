@@ -50,6 +50,17 @@ class CloudAccount {
   /// minute while the device is offline.
   int _syncFailures = 0;
 
+  /// Hidden operator mode: write locally only, no Firebase traffic.
+  bool _localMode = false;
+
+  void setLocalMode(bool enabled) {
+    _localMode = enabled;
+    if (enabled) {
+      _syncTimer?.cancel();
+      _syncTimer = null;
+    }
+  }
+
   DateTime? _lastCloudSyncAt;
 
   FirebaseAuth get auth => FirebaseAuth.instance;
@@ -468,6 +479,8 @@ class CloudAccount {
       return;
     }
     if (!_enabled || auth.currentUser == null) return;
+    // Hidden local-only mode: the stores keep saving; Firebase stays untouched.
+    if (_localMode) return;
     _syncTimer?.cancel();
     _syncTimer = Timer(_debounce, () {
       unawaited(syncNow());
@@ -499,6 +512,38 @@ class CloudAccount {
     scheduleDataSync(watchlistChanged: false);
   }
 
+  /// Leaves local-only mode and uploads the newer local copy.
+  ///
+  /// Every local playback record is queued, the watchlist revision is bumped,
+  /// and the normal transaction merges by `updatedAt`; the newer side wins, so
+  /// data written while offline/local-only reaches Firebase without rolling back
+  /// anything fresher in the cloud.
+  Future<void> reconcileLocalToCloud() async {
+    if (!await init()) return;
+    setLocalMode(false);
+    if (auth.currentUser == null) return;
+    final items =
+        <({String kind, String entryKey, Map<String, dynamic> entry})>[];
+    for (final entry in await ResumeStore.forSync()) {
+      items.add((
+        kind: PlaybackSyncQueue.kindResume,
+        entryKey: entry.key,
+        entry: entry.toJson(),
+      ));
+    }
+    for (final entry in await ResumeStore.finishedForSync()) {
+      items.add((
+        kind: PlaybackSyncQueue.kindFinished,
+        entryKey: entry.key,
+        entry: entry.toJson(),
+      ));
+    }
+    await PlaybackSyncQueue.instance.putAll(items);
+    _watchlistRevision++;
+    await syncNow(force: true);
+    debugPrint('[Cloud] reconciled local data after local-only mode');
+  }
+
   /// Safety net for a very long continuous play: refresh the cloud copy at most
   /// once per [PlaybackSyncPolicy.checkpoint]. Local storage already has the
   /// exact position, so this only keeps other devices close.
@@ -518,6 +563,8 @@ class CloudAccount {
   /// a hydration that restored the same data costs nothing.
   Future<void> syncNow({bool force = false}) async {
     if (!await init()) return;
+    // Local-only mode never spends a Firebase read or write.
+    if (_localMode) return;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
 

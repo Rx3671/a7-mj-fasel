@@ -11,6 +11,8 @@ import 'package:fasel_plus/features/search/search_page.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/local_backup_service.dart';
+import 'package:fasel_plus/services/admin_sync_mode.dart';
+import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/features/profile/settings_page.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
@@ -119,6 +121,7 @@ class _HomeContentState extends State<_HomeContent>
     _loadLocalResume();
     unawaited(CloudAccount.instance.hydratePlayback());
     unawaited(LocalBackupService.instance.backupNow());
+    unawaited(_applyAdminMode());
 
     _moreMenuController = AnimationController(
       vsync: this,
@@ -133,6 +136,23 @@ class _HomeContentState extends State<_HomeContent>
     // Update check once the first frame is up: it alerts (if a newer build is
     // published) without delaying the home content.
     WidgetsBinding.instance.addPostFrameCallback((_) => _autoCheckUpdate());
+  }
+
+  /// Reads the hidden operator switch and surfaces its message.
+  ///
+  /// The switch is invisible by design: it only exists in the remote document.
+  /// When it is on, the app works locally and stops mirroring to Firebase; when
+  /// it is turned off, CloudAccount reconciles and uploads the newer local copy.
+  Future<void> _applyAdminMode() async {
+    await AdminSyncMode.instance.refresh();
+    final text = AdminSyncMode.instance.message.value;
+    if (!mounted || !AdminSyncMode.instance.enabled.value) return;
+    TopNotification.show(
+      context,
+      title: 'تنبيه الإدارة',
+      message: text.isEmpty ? 'وضع الحفظ المحلي مفعّل مؤقتًا' : text,
+      type: NotificationType.info,
+    );
   }
 
   /// Automatic update check on launch and on every return to the app.
@@ -160,6 +180,7 @@ class _HomeContentState extends State<_HomeContent>
       unawaited(_autoCheckUpdate());
       unawaited(CloudAccount.instance.hydratePlayback());
     unawaited(LocalBackupService.instance.backupNow());
+    unawaited(_applyAdminMode());
     }
   }
 
@@ -1384,4 +1405,5 @@ class _SlidingGradientTransform extends GradientTransform {
     return Matrix4.translationValues(bounds.width * slidePercent, 0.0, 0.0);
   }
 }
+
 

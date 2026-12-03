@@ -66,6 +66,7 @@ class _SubscriptionGateState extends State<SubscriptionGate>
   late final SubscriptionGateAccount _account;
   final _code = TextEditingController();
   SubscriptionStatus? _status;
+  bool _trial = false;
   Timer? _deadline;
   Widget? _content;
   DialogRoute<void>? _blocker;
@@ -218,6 +219,7 @@ class _SubscriptionGateState extends State<SubscriptionGate>
       check = const SubscriptionCheck(SubscriptionStatus.unavailable);
     }
     if (!mounted) return;
+    _trial = check.isTrial;
     _update(() => _checking = false);
     if (_account.currentUser?.uid != user.uid) {
       _lock(SubscriptionStatus.unavailable);
@@ -373,7 +375,9 @@ class _SubscriptionGateState extends State<SubscriptionGate>
                   child: AlertDialog(
                     title: Text(
                       expired
-                          ? 'انتهى الاشتراك'
+                          ? (_trial
+                                ? 'انتهت فترة التجربة'
+                                : 'انتهى الاشتراك')
                           : _status == SubscriptionStatus.invalidCode
                           ? 'كود الاشتراك غير صالح'
                           : 'تفعيل الاشتراك',
@@ -386,7 +390,9 @@ class _SubscriptionGateState extends State<SubscriptionGate>
                         Text(switch (_status) {
                           null => 'جارٍ التحقق من الاشتراك…',
                           SubscriptionStatus.expired =>
-                            'أدخل كود التجديد لاستعادة الوصول إلى التطبيق.',
+                            _trial
+                                ? 'انتهت الأيام الثلاثة التجريبية. أدخل كود اشتراك للمتابعة.'
+                                : 'أدخل كود التجديد لاستعادة الوصول إلى التطبيق.',
                           SubscriptionStatus.required =>
                             'هذا الحساب بلا اشتراك. أدخل كود الاشتراك للمتابعة.',
                           SubscriptionStatus.invalidCode =>
