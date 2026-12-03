@@ -201,15 +201,56 @@ class _HomeContentState extends State<_HomeContent>
   /// The switch is invisible by design: it only exists in the remote document.
   /// When it is on, the app works locally and stops mirroring to Firebase; when
   /// it is turned off, CloudAccount reconciles and uploads the newer local copy.
+  ///
+  /// The message is the operator's own wording, so it is shown as the native
+  /// Apple alert (CupertinoAlertDialog), not as an in-app top banner. The same
+  /// text is not repeated on every return to the app.
+  String? _lastAdminNotice;
+
   Future<void> _applyAdminMode() async {
     await AdminSyncMode.instance.refresh();
-    final text = AdminSyncMode.instance.message.value;
-    if (!mounted || !AdminSyncMode.instance.enabled.value) return;
-    TopNotification.show(
-      context,
-      title: 'تنبيه الإدارة',
-      message: text.isEmpty ? 'وضع الحفظ المحلي مفعّل مؤقتًا' : text,
-      type: NotificationType.info,
+    if (!mounted) return;
+    if (!AdminSyncMode.instance.enabled.value) {
+      _lastAdminNotice = null;
+      return;
+    }
+    final text = AdminSyncMode.instance.message.value.trim();
+    final notice = text.isEmpty ? 'وضع الحفظ المحلي مفعّل مؤقتًا' : text;
+    if (_lastAdminNotice == notice) return;
+    _lastAdminNotice = notice;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: CupertinoAlertDialog(
+          title: const Text(
+            'تنبيه الإدارة',
+            style: TextStyle(fontFamily: 'ThmanyahSans'),
+          ),
+          content: Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              notice,
+              style: const TextStyle(
+                fontFamily: 'ThmanyahSans',
+                fontSize: 13,
+                height: 1.6,
+              ),
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text(
+                'حسنًا',
+                style: TextStyle(fontFamily: 'ThmanyahSans'),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
