@@ -10,6 +10,7 @@ import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/features/search/search_page.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/local_backup_service.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/features/profile/settings_page.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
@@ -117,6 +118,7 @@ class _HomeContentState extends State<_HomeContent>
     });
     _loadLocalResume();
     unawaited(CloudAccount.instance.hydratePlayback());
+    unawaited(LocalBackupService.instance.backupNow());
 
     _moreMenuController = AnimationController(
       vsync: this,
@@ -157,6 +159,7 @@ class _HomeContentState extends State<_HomeContent>
     if (state == AppLifecycleState.resumed) {
       unawaited(_autoCheckUpdate());
       unawaited(CloudAccount.instance.hydratePlayback());
+    unawaited(LocalBackupService.instance.backupNow());
     }
   }
 

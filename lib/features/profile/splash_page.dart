@@ -7,6 +7,7 @@ import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/local_backup_service.dart';
 import 'package:fasel_plus/services/services.dart';
 
 class SplashPage extends StatefulWidget {
@@ -46,6 +47,8 @@ class _SplashPageState extends State<SplashPage>
     // Drop list entries past their retention window (finished 20 days,
     // continue-watching 35) so local and cloud storage stay small.
     unawaited(ResumeStore.purgeExpired());
+    // Protected local fallback when Firebase cannot be read/written at all.
+    unawaited(LocalBackupService.instance.restoreIfEmpty());
 
     await Future.delayed(const Duration(milliseconds: 2000));
     if (!mounted) return;
