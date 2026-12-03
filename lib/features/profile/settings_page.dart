@@ -21,6 +21,7 @@ import 'package:fasel_plus/features/profile/request_content_page.dart';
 import 'package:fasel_plus/features/profile/local_list_page.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
+import 'package:fasel_plus/features/profile/widgets/renew_subscription_dialog.dart';
 
 class SettingsPage extends StatefulWidget {
   final FaselService service;
@@ -28,12 +29,16 @@ class SettingsPage extends StatefulWidget {
   final bool embedded;
   final ValueChanged<UserProfile>? onProfileChanged;
 
+  /// Injectable for tests; production uses the default server-backed reader.
+  final SubscriptionStatusService? subscriptionService;
+
   const SettingsPage({
     super.key,
     required this.service,
     this.profile,
     this.embedded = false,
     this.onProfileChanged,
+    this.subscriptionService,
   });
 
   @override
@@ -46,12 +51,10 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _checkingUpdate = false;
   String _appVersion = '';
 
-  final SubscriptionStatusService _subscriptionService =
-      SubscriptionStatusService();
+  late final SubscriptionStatusService _subscriptionService =
+      widget.subscriptionService ?? SubscriptionStatusService();
   SubscriptionSnapshot? _subscription;
   bool _loadingSubscription = true;
-
-  static final RegExp _codePattern = RegExp(r'^MJ-[A-Z0-9]{5}-[A-Z0-9]{5}$');
 
   @override
   void initState() {
@@ -495,95 +498,13 @@ class _SettingsPageState extends State<SettingsPage> {
       );
       return;
     }
-    final controller = TextEditingController();
-    var checking = false;
-    String? error;
     final renewed = await showDialog<bool>(
       context: context,
       barrierDismissible: true,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) {
-          Future<void> submit() async {
-            if (checking) return;
-            final code = controller.text.trim().toUpperCase();
-            if (!_codePattern.hasMatch(code)) {
-              setDialogState(
-                () => error = 'صيغة الكود غير صحيحة. المثال: MJ-ABCDE-12345.',
-              );
-              return;
-            }
-            setDialogState(() {
-              checking = true;
-              error = null;
-            });
-            final snapshot = await _subscriptionService.redeem(user, code);
-            if (!dialogContext.mounted) return;
-            if (snapshot.status == SubscriptionStatus.active) {
-              Navigator.of(dialogContext).pop(true);
-              return;
-            }
-            setDialogState(() {
-              checking = false;
-              error = switch (snapshot.status) {
-                SubscriptionStatus.invalidCode =>
-                  'الكود غير صالح أو سبق استخدامه.',
-                SubscriptionStatus.otherDevice =>
-                  'الحساب مفعّل على جهاز آخر.',
-                SubscriptionStatus.required => 'لم يُعثر على اشتراك لهذا الحساب.',
-                _ => 'تعذّر التحقق من الكود. تحقق من الاتصال وحاول مرة أخرى.',
-              };
-            });
-          }
-
-          return Directionality(
-            textDirection: TextDirection.rtl,
-            child: AlertDialog(
-              title: const Text('تجديد الاشتراك'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'أدخل كود التجديد للمتابعة.',
-                    style: TextStyle(fontSize: 13),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: controller,
-                    enabled: !checking,
-                    autofocus: true,
-                    textDirection: TextDirection.ltr,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    maxLength: 15,
-                    decoration: InputDecoration(
-                      hintText: 'MJ-XXXXX-XXXXX',
-                      labelText: 'كود التجديد',
-                      counterText: '',
-                      errorText: error,
-                    ),
-                    onSubmitted: (_) => submit(),
-                  ),
-                  if (checking) const LinearProgressIndicator(),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: checking
-                      ? null
-                      : () => Navigator.of(dialogContext).pop(false),
-                  child: const Text('إلغاء'),
-                ),
-                FilledButton(
-                  onPressed: checking ? null : submit,
-                  child: const Text('تجديد'),
-                ),
-              ],
-            ),
-          );
-        },
+      builder: (_) => RenewSubscriptionDialog(
+        onSubmit: (code) => _subscriptionService.redeem(user, code),
       ),
     );
-    controller.dispose();
     if (!mounted) return;
     if (renewed == true) {
       await _loadSubscription();
