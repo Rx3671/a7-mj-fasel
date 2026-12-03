@@ -6,10 +6,18 @@ import 'package:fasel_plus/services/subscription_access.dart';
 
 /// What the settings card shows about the server-enforced subscription.
 class SubscriptionSnapshot {
-  const SubscriptionSnapshot({required this.status, this.expiresAt});
+  const SubscriptionSnapshot({
+    required this.status,
+    this.expiresAt,
+    this.isTrial = false,
+  });
 
   final SubscriptionStatus status;
   final DateTime? expiresAt;
+
+  /// True when the running (or last) subscription came from a trial code, so
+  /// the UI can say «انتهت فترة التجربة» instead of «انتهى الاشتراك».
+  final bool isTrial;
 
   bool get isActive => status == SubscriptionStatus.active;
 
@@ -98,6 +106,7 @@ class SubscriptionStatusService {
       return SubscriptionSnapshot(
         status: check.status,
         expiresAt: check.expiresAt,
+        isTrial: check.isTrial,
       );
     } on Exception {
       return const SubscriptionSnapshot(status: SubscriptionStatus.unavailable);
@@ -112,6 +121,7 @@ class SubscriptionStatusService {
     return SubscriptionSnapshot(
       status: check.status,
       expiresAt: check.expiresAt,
+      isTrial: check.isTrial,
     );
   }
 

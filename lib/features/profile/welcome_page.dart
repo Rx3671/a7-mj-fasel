@@ -6,9 +6,9 @@ import 'package:fasel_plus/core/theme/design_system.dart';
 
 /// First-run introduction.
 ///
-/// Shown once, before the auth gate, so a new install learns two things the app
-/// never stated: what it does, and that everything is stored on this device
-/// while the backend is still local.
+/// Shown once, before the auth gate. It states what the app holds, where that
+/// data lives (device and account), and the four lists a viewer actually uses.
+/// The wording stays plain and matches what the code does.
 class WelcomePage extends StatelessWidget {
   const WelcomePage({super.key});
 
@@ -34,41 +34,28 @@ class WelcomePage extends StatelessWidget {
     }
   }
 
+  /// The four local lists, with the icon that represents each one elsewhere in
+  /// the app (settings uses the same symbols).
   static const List<({IconData icon, String title, String body})> _features = [
-    (
-      icon: CupertinoIcons.play_rectangle,
-      title: 'مكتبتك في مكان واحد',
-      body: 'أفلام ومسلسلات وأنمي وبرامج، بجودات تختار منها ما يناسب اتصالك.',
-    ),
-    (
-      icon: CupertinoIcons.search,
-      title: 'ابحث باسم العمل',
-      body: 'اكتب الاسم كما تعرفه؛ يدعم الفواصل مثل النقطتين والشرطة.',
-    ),
-    (
-      icon: CupertinoIcons.gobackward,
-      title: 'أكمل من حيث توقفت',
-      body: 'زر «أكمل الحلقة» يعيدك إلى الحلقة نفسها والثانية التي توقفت عندها.',
-    ),
     (
       icon: CupertinoIcons.bookmark,
       title: 'قائمتي',
-      body: 'احفظ ما تريد مشاهدته لاحقًا وارجع إليه بسرعة.',
+      body: 'كل ما تحفظه لمشاهدته لاحقًا في مكان واحد.',
     ),
     (
-      icon: CupertinoIcons.device_phone_portrait,
-      title: 'حسابك واشتراكك',
-      body: 'حساب واحد يفعّل التطبيق ويحفظ قائمتك ومتابعتك؛ فتجده كما تركته.',
+      icon: CupertinoIcons.play_circle,
+      title: 'متابعة المشاهدة',
+      body: 'الحلقات التي بدأتها، مع الموضع الذي توقفت عنده.',
     ),
     (
-      icon: CupertinoIcons.lock_shield,
-      title: 'نسخة احتياطية على جهازك',
-      body: 'بياناتك محفوظة على جهازك، ويمكنك إنشاء نسخة مشفّرة واستعادتها متى شئت.',
+      icon: CupertinoIcons.clock,
+      title: 'سجل المشاهدة',
+      body: 'يعرض ما شاهدته مؤخرًا ووقت كل مشاهدة.',
     ),
     (
       icon: CupertinoIcons.cloud_download,
-      title: 'التحميلات قيد التطوير',
-      body: 'نعمل على تنزيل الحلقات والأفلام للمشاهدة دون اتصال.',
+      title: 'التحميلات',
+      body: 'نزّل الحلقة أو الفيلم وشاهده بدون إنترنت.',
     ),
   ];
 
@@ -79,182 +66,220 @@ class WelcomePage extends StatelessWidget {
       child: Scaffold(
         backgroundColor: AppColors.background,
         body: SafeArea(
+          bottom: false,
           child: Column(
             children: [
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(24, 32, 24, 12),
-                  physics: const BouncingScrollPhysics(),
+                child: Stack(
                   children: [
-                    // Masthead
-                    Center(
-                      child: Container(
-                        width: 64,
-                        height: 64,
-                        decoration: BoxDecoration(
-                          color: AppColors.primary.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(AppRadius.lg),
-                          border: Border.all(
-                            color: AppColors.primary.withValues(alpha: 0.40),
-                          ),
-                        ),
-                        child: const Icon(
-                          CupertinoIcons.tv,
-                          color: AppColors.primary,
-                          size: 30,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 18),
-                    const Text(
-                      'أهلاً بك في MJ FASEL',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: AppColors.textPrimary,
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        fontFamily: 'ThmanyahSans',
-                        height: 1.3,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'مكتبتك الشخصية لمشاهدة الأفلام والمسلسلات والأنمي، '
-                      'بحساب واحد ومتابعة دقيقة من حيث توقفت.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 13.5,
-                        fontFamily: 'ThmanyahSans',
-                        height: 1.5,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        border: Border.all(color: AppColors.border),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            CupertinoIcons.link,
-                            size: 13,
-                            color: AppColors.primary,
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              'مصدر المحتوى: فاصل (Fasel)',
+                    ListView(
+                      padding: const EdgeInsets.fromLTRB(22, 14, 22, 64),
+                      physics: const BouncingScrollPhysics(),
+                      children: [
+                        // Brand row
+                        Row(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(9),
+                              child: Image.asset(
+                                'assets/images/icon.png',
+                                width: 34,
+                                height: 34,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                            const SizedBox(width: 11),
+                            const Text(
+                              'MJ FASEL',
                               style: TextStyle(
-                                color: AppColors.textSecondary,
+                                color: Color(0xFFC7C7CC),
                                 fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.9,
                                 fontFamily: 'ThmanyahSans',
                               ),
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 28),
+                          ],
+                        ),
+                        const SizedBox(height: 26),
 
-                    // Features
-                    ..._features.map(_buildFeature),
-                    const SizedBox(height: 8),
-
-                    // Storage notice — the point the brief asked for.
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: AppColors.surface,
-                        borderRadius: BorderRadius.circular(AppRadius.md),
-                        border: Border.all(color: AppColors.border),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                        // Title
+                        Text.rich(
+                          TextSpan(
                             children: [
-                              const Icon(
-                                CupertinoIcons.lock_shield,
-                                size: 16,
-                                color: AppColors.primary,
+                              const TextSpan(text: 'مكتبتك في مكانين:\n'),
+                              TextSpan(
+                                text: 'جهازك وحسابك.',
+                                style: TextStyle(color: AppColors.primary),
                               ),
-                              const SizedBox(width: 8),
-                              const Expanded(
-                                child: Text(
-                                  'بياناتك معك دائمًا',
-                                  style: TextStyle(
-                                    color: AppColors.textPrimary,
-                                    fontSize: 13.5,
-                                    fontWeight: FontWeight.w700,
-                                    fontFamily: 'ThmanyahSans',
-                                  ),
+                            ],
+                          ),
+                          style: const TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 30,
+                            fontWeight: FontWeight.w900,
+                            height: 1.45,
+                            fontFamily: 'ThmanyahSans',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Lead
+                        const Text(
+                          'كل ما تحفظه وتشاهده محفوظ على جهازك، ومحفوظ في حسابك '
+                          'أيضًا. غيّر الجوال أو أعد تثبيت التطبيق، وتجد قائمتك '
+                          'وموضع توقفك كما تركتها.',
+                          style: TextStyle(
+                            color: Color(0xFF9A9AA3),
+                            fontSize: 13.8,
+                            height: 1.95,
+                            fontFamily: 'ThmanyahSans',
+                          ),
+                        ),
+                        const SizedBox(height: 24),
+
+                        // Where the data lives
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(15, 15, 15, 14),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const _DataRow(
+                                title: 'على جهازك',
+                                body:
+                                    'تبقى قائمتك ومتابعتك على جهازك بعد إغلاق '
+                                    'التطبيق.',
+                              ),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 14),
+                                child: Divider(
+                                  height: 1,
+                                  thickness: 1,
+                                  color: Color(0xFF23232B),
+                                ),
+                              ),
+                              const _DataRow(
+                                title: 'في حسابك',
+                                body:
+                                    'وتُحفظ نسخة في حسابك، فتعود إليها بعد إعادة '
+                                    'التثبيت أو من جهاز آخر.',
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'إن انقطع الاتصال يبقى كل شيء على جهازك، ويتحدّث '
+                                'الحساب لاحقًا.',
+                                style: TextStyle(
+                                  color: AppColors.textMuted,
+                                  fontSize: 11,
+                                  height: 1.75,
+                                  fontFamily: 'ThmanyahSans',
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'قائمتك ومتابعة المشاهدة محفوظة على جهازك، ويمكنك '
-                            'إنشاء نسخة احتياطية مشفّرة واستعادتها متى شئت.',
-                            style: TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 12.5,
-                              height: 1.6,
-                              fontFamily: 'ThmanyahSans',
+                        ),
+                        const SizedBox(height: 30),
+
+                        const Text(
+                          'مميزات',
+                          style: TextStyle(
+                            color: Color(0xFF6B6B73),
+                            fontSize: 11,
+                            fontFamily: 'ThmanyahSans',
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+
+                        // The four lists
+                        ..._features.map(_buildFeature),
+                      ],
+                    ),
+                    // Softens the last visible row into the fixed action bar.
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: IgnorePointer(
+                        child: Container(
+                          height: 56,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                AppColors.background.withValues(alpha: 0),
+                                AppColors.background,
+                              ],
                             ),
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            'وعند تسجيل الدخول تبقى بياناتك مرتبطة بحسابك نفسه.',
-                            style: TextStyle(
-                              color: AppColors.primaryMuted.withValues(
-                                alpha: 0.95,
-                              ),
-                              fontSize: 12.5,
-                              height: 1.6,
-                              fontFamily: 'ThmanyahSans',
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
 
-              // Action
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
-                child: SizedBox(
-                  height: 50,
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () async {
-                      await markSeen();
-                      if (context.mounted) Navigator.of(context).pop();
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.black,
-                      elevation: 0,
-                      shape: const StadiumBorder(),
-                    ),
-                    child: const Text(
-                      'ابدأ المشاهدة',
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.bold,
-                        fontFamily: 'ThmanyahSans',
+              // Fixed bottom action
+              Container(
+                color: AppColors.background,
+                padding: const EdgeInsets.fromLTRB(22, 10, 22, 0),
+                child: SafeArea(
+                  top: false,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text(
+                        'بعد هذه الشاشة: تسجيل الدخول أو إنشاء حساب. '
+                        'المشاهدة المباشرة تحتاج اشتراكًا ساريًا.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: Color(0xFF7C7C84),
+                          fontSize: 11.5,
+                          height: 1.65,
+                          fontFamily: 'ThmanyahSans',
+                        ),
                       ),
-                    ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        height: 52,
+                        width: double.infinity,
+                        child: ElevatedButton(
+                          onPressed: () async {
+                            await markSeen();
+                            if (context.mounted) Navigator.of(context).pop();
+                          },
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: const Color(0xFF0B0B0C),
+                            elevation: 0,
+                            shape: const StadiumBorder(),
+                          ),
+                          child: const Text(
+                            'متابعة',
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: 'ThmanyahSans',
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'المحتوى من فاصل',
+                        style: TextStyle(
+                          color: AppColors.textMuted.withValues(alpha: 0.9),
+                          fontSize: 10.5,
+                          fontFamily: 'ThmanyahSans',
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                   ),
                 ),
               ),
@@ -265,24 +290,23 @@ class WelcomePage extends StatelessWidget {
     );
   }
 
-  Widget _buildFeature(
-    ({IconData icon, String title, String body}) feature,
-  ) {
+  Widget _buildFeature(({IconData icon, String title, String body}) feature) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 34,
-            height: 34,
+            width: 30,
+            height: 30,
             decoration: BoxDecoration(
-              color: AppColors.surfaceElevated,
-              borderRadius: BorderRadius.circular(10),
+              color: const Color(0xFF17171C),
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: const Color(0xFF262630)),
             ),
-            child: Icon(feature.icon, size: 17, color: AppColors.textPrimary),
+            child: Icon(feature.icon, size: 17, color: const Color(0xFFDCDCE1)),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: 11),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -291,18 +315,18 @@ class WelcomePage extends StatelessWidget {
                   feature.title,
                   style: const TextStyle(
                     color: AppColors.textPrimary,
-                    fontSize: 13.5,
+                    fontSize: 13.2,
                     fontWeight: FontWeight.w700,
                     fontFamily: 'ThmanyahSans',
                   ),
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 4),
                 Text(
                   feature.body,
                   style: const TextStyle(
                     color: AppColors.textSecondary,
-                    fontSize: 12.5,
-                    height: 1.55,
+                    fontSize: 12.3,
+                    height: 1.8,
                     fontFamily: 'ThmanyahSans',
                   ),
                 ),
@@ -315,4 +339,38 @@ class WelcomePage extends StatelessWidget {
   }
 }
 
+/// One line inside the "device / account" card.
+class _DataRow extends StatelessWidget {
+  const _DataRow({required this.title, required this.body});
 
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: 13.2,
+            fontWeight: FontWeight.w700,
+            fontFamily: 'ThmanyahSans',
+          ),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          body,
+          style: const TextStyle(
+            color: AppColors.textSecondary,
+            fontSize: 12.3,
+            height: 1.85,
+            fontFamily: 'ThmanyahSans',
+          ),
+        ),
+      ],
+    );
+  }
+}

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:fasel_plus/core/utils/scroll_state.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
@@ -15,9 +14,8 @@ import 'package:fasel_plus/services/admin_sync_mode.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/features/profile/settings_page.dart';
-import 'package:fasel_plus/features/profile/login_page.dart';
-import 'package:fasel_plus/features/profile/subscription_gate.dart';
-import 'package:fasel_plus/services/subscription_access.dart';
+import 'package:fasel_plus/features/profile/widgets/renew_subscription_dialog.dart';
+import 'package:fasel_plus/services/streaming_access.dart';
 import 'package:fasel_plus/features/home/explore_page.dart';
 import 'package:fasel_plus/features/home/movies_page.dart';
 import 'package:fasel_plus/features/home/series_page.dart';
@@ -45,30 +43,95 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  @override
-  Widget build(BuildContext context) {
-    Widget content(BuildContext context) =>
-        _HomeContent(service: widget.service, profile: widget.profile);
+  /// One warning per app run: entering the app with an expired subscription
+  /// says so once, then the person can keep browsing.
+  static bool _expiryAlertShown = false;
 
-    if (!SubscriptionAccess.configured) {
-      if (kDebugMode) return content(context);
-      return const Scaffold(
-        body: Center(
-          child: Text('خدمة الاشتراك غير مهيأة. حدّث التطبيق للمتابعة.'),
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _warnIfSubscriptionExpired(),
+    );
+  }
+
+  Future<void> _warnIfSubscriptionExpired() async {
+    if (_expiryAlertShown) return;
+    final access = StreamingAccess();
+    StreamingAccessResult result;
+    try {
+      result = await access.check();
+    } finally {
+      access.close();
+    }
+    if (!mounted) return;
+    final trial = result.kind == StreamingAccessKind.trialExpired;
+    if (!trial && result.kind != StreamingAccessKind.expired) return;
+    _expiryAlertShown = true;
+
+    final renew = await showDialog<bool>(
+      context: context,
+      barrierDismissible: true,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: CupertinoAlertDialog(
+          title: Text(trial ? 'انتهت فترة التجربة' : 'اشتراكك منتهي'),
+          content: const Padding(
+            padding: EdgeInsets.only(top: 6),
+            child: Text(
+              'جدّد اشتراكك لمشاهدة المحتوى غير المنزَّل. '
+              'يمكنك تصفح التطبيق ومشاهدة ما نزّلته الآن.',
+              style: TextStyle(
+                fontFamily: 'ThmanyahSans',
+                fontSize: 13,
+                height: 1.6,
+              ),
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('لاحقًا'),
+            ),
+            CupertinoDialogAction(
+              isDefaultAction: true,
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('تجديد'),
+            ),
+          ],
         ),
+      ),
+    );
+    if (!mounted || renew != true) return;
+    await _renewFromHome();
+  }
+
+  Future<void> _renewFromHome() async {
+    final access = StreamingAccess();
+    final renewed = await showDialog<bool>(
+      context: context,
+      builder: (_) => RenewSubscriptionDialog(
+        onSubmit: (code) => access.redeemSnapshot(code),
+      ),
+    );
+    access.close();
+    if (!mounted) return;
+    if (renewed == true) {
+      TopNotification.show(
+        context,
+        title: 'تم التجديد',
+        message: 'اشتراكك ساري الآن.',
+        type: NotificationType.success,
       );
     }
-    return SubscriptionGate(
-      content: content,
-      onSignOut: (context) async {
-        await LocalAuthPath.signOut();
-        if (!context.mounted) return;
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => const LoginPage()),
-          (_) => false,
-        );
-      },
-    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // Subscription is enforced where it matters: starting a network stream
+    // (see the player's blocked screen). Browsing and downloaded files stay
+    // open, so the home tab never waits on a gate.
+    return _HomeContent(service: widget.service, profile: widget.profile);
   }
 }
 
@@ -83,10 +146,7 @@ class _HomeContent extends StatefulWidget {
 }
 
 class _HomeContentState extends State<_HomeContent>
-    with
-        SingleTickerProviderStateMixin,
-        RouteAware,
-        WidgetsBindingObserver {
+    with SingleTickerProviderStateMixin, RouteAware, WidgetsBindingObserver {
   bool _isHomeLoading = true;
   String? _homeError;
   List<SliderSection> _homeSections = [];
@@ -179,8 +239,8 @@ class _HomeContentState extends State<_HomeContent>
     if (state == AppLifecycleState.resumed) {
       unawaited(_autoCheckUpdate());
       unawaited(CloudAccount.instance.hydratePlayback());
-    unawaited(LocalBackupService.instance.backupNow());
-    unawaited(_applyAdminMode());
+      unawaited(LocalBackupService.instance.backupNow());
+      unawaited(_applyAdminMode());
     }
   }
 
@@ -222,7 +282,8 @@ class _HomeContentState extends State<_HomeContent>
     });
     _moreMenuController?.forward(from: 0);
 
-    final renderBox = _moreButtonKey.currentContext?.findRenderObject() as RenderBox?;
+    final renderBox =
+        _moreButtonKey.currentContext?.findRenderObject() as RenderBox?;
     if (renderBox == null) return;
     final ancestor = context.findRenderObject() as RenderBox?;
     final offset = renderBox.localToGlobal(Offset.zero, ancestor: ancestor);
@@ -294,10 +355,7 @@ class _HomeContentState extends State<_HomeContent>
   // ─── Data Loading ─────────────────────────────────────────────────
   Future<void> _initializeData() async {
     final int id = ++_homeLoadId;
-    await Future.wait([
-      _loadFeaturedContent(id),
-      _loadHomeData(id),
-    ]);
+    await Future.wait([_loadFeaturedContent(id), _loadHomeData(id)]);
   }
 
   Future<void> _loadFeaturedContent(int loadId) async {
@@ -420,15 +478,20 @@ class _HomeContentState extends State<_HomeContent>
                   scrollDirection: Axis.horizontal,
                   physics: const NeverScrollableScrollPhysics(),
                   padding: EdgeInsetsDirectional.only(
-                      start: context.dp(16.0), end: context.dp(8.0)),
+                    start: context.dp(16.0),
+                    end: context.dp(8.0),
+                  ),
                   itemCount: 4,
-                  itemBuilder: (context, index) => _buildSkeletonCard(width, height),
+                  itemBuilder: (context, index) =>
+                      _buildSkeletonCard(width, height),
                 )
               : ListView.builder(
                   scrollDirection: Axis.horizontal,
                   physics: const BouncingScrollPhysics(),
                   padding: EdgeInsetsDirectional.only(
-                      start: context.dp(16.0), end: context.dp(8.0)),
+                    start: context.dp(16.0),
+                    end: context.dp(8.0),
+                  ),
                   itemCount: movies.length,
                   itemBuilder: (context, index) {
                     final showTitle =
@@ -437,7 +500,8 @@ class _HomeContentState extends State<_HomeContent>
                         section.requestKey.contains('episode');
                     return Padding(
                       padding: EdgeInsets.symmetric(
-                          horizontal: context.dp(context.isPhone ? 4.0 : 6.0)),
+                        horizontal: context.dp(context.isPhone ? 4.0 : 6.0),
+                      ),
                       child: SharedMovieCard(
                         movie: movies[index],
                         service: widget.service,
@@ -514,16 +578,19 @@ class _HomeContentState extends State<_HomeContent>
     return [
       for (final entry in _localResume)
         if (!_hiddenContinueWatching.contains(entry.watchUrl ?? ''))
-          (resume: entry, movie: Movie(
-            title: entry.title,
-            imageUrl: entry.posterUrl ?? '',
-            // Keep the playable URL: without it the card could only open the
-            // details page instead of resuming the exact position.
-            contentUrl: entry.watchUrl ?? '',
-            resumePercentage: entry.fraction,
-            dataType: entry.isSeries ? 'series' : 'movie',
-            dataEpisode: entry.episode?.toString(),
-          )),
+          (
+            resume: entry,
+            movie: Movie(
+              title: entry.title,
+              imageUrl: entry.posterUrl ?? '',
+              // Keep the playable URL: without it the card could only open the
+              // details page instead of resuming the exact position.
+              contentUrl: entry.watchUrl ?? '',
+              resumePercentage: entry.fraction,
+              dataType: entry.isSeries ? 'series' : 'movie',
+              dataEpisode: entry.episode?.toString(),
+            ),
+          ),
       for (final movie in serverMovies ?? const <Movie>[])
         if (!localTitles.contains(titleKey(movie.title)) &&
             !_hiddenContinueWatching.contains(_continueWatchingKey(movie)))
@@ -531,7 +598,10 @@ class _HomeContentState extends State<_HomeContent>
     ];
   }
 
-  Widget _buildContinueWatchingSection(SliderSection section, List<Movie>? movies) {
+  Widget _buildContinueWatchingSection(
+    SliderSection section,
+    List<Movie>? movies,
+  ) {
     final rows = _mergedContinueWatching(movies);
     final loaded = movies != null || rows.isNotEmpty;
     if (rows.isEmpty && loaded) return const SizedBox.shrink();
@@ -539,10 +609,10 @@ class _HomeContentState extends State<_HomeContent>
     final cardWidth = screenW < 600
         ? (screenW * 0.46).clamp(150.0, 200.0)
         : screenW < 1024
-            ? 220.0
-            : screenW < 1440
-                ? 270.0
-                : 310.0;
+        ? 220.0
+        : screenW < 1440
+        ? 270.0
+        : 310.0;
     final cardHeight = cardWidth / 16 * 9;
     final sectionHeight = cardHeight + 7 + 16 + 4 + 14 + 6;
 
@@ -598,7 +668,11 @@ class _HomeContentState extends State<_HomeContent>
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          const Icon(CupertinoIcons.play_circle_fill, color: Colors.white, size: 16),
+          const Icon(
+            CupertinoIcons.play_circle_fill,
+            color: Colors.white,
+            size: 16,
+          ),
           const SizedBox(width: 7),
           Text(
             title,
@@ -617,7 +691,11 @@ class _HomeContentState extends State<_HomeContent>
   Widget _buildSkeletonCard(double width, double height) {
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: context.dp(4.0)),
-      child: ShimmerLoader(width: width, height: height, borderRadius: AppRadius.md),
+      child: ShimmerLoader(
+        width: width,
+        height: height,
+        borderRadius: AppRadius.md,
+      ),
     );
   }
 
@@ -665,10 +743,16 @@ class _HomeContentState extends State<_HomeContent>
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(CupertinoIcons.exclamationmark_circle,
-                  size: 48, color: Colors.white38),
+              const Icon(
+                CupertinoIcons.exclamationmark_circle,
+                size: 48,
+                color: Colors.white38,
+              ),
               const SizedBox(height: 16),
-              const Text('لا يوجد محتوى', style: TextStyle(color: Colors.white60)),
+              const Text(
+                'لا يوجد محتوى',
+                style: TextStyle(color: Colors.white60),
+              ),
               const SizedBox(height: 24),
               ElevatedButton(
                 onPressed: _initializeData,
@@ -687,12 +771,17 @@ class _HomeContentState extends State<_HomeContent>
     return RefreshIndicator(
       color: Colors.white,
       backgroundColor: Colors.black54,
-        onRefresh: () async {
-          await Future.wait([_initializeData(), CloudAccount.instance.hydratePlayback()]);
-        },
+      onRefresh: () async {
+        await Future.wait([
+          _initializeData(),
+          CloudAccount.instance.hydratePlayback(),
+        ]);
+      },
       child: ListView.builder(
         padding: const EdgeInsets.only(bottom: 100),
-        physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
         itemCount: _homeSections.length + (fallbackResume ? 2 : 1),
         itemBuilder: (context, index) {
           if (index == 0) {
@@ -713,7 +802,10 @@ class _HomeContentState extends State<_HomeContent>
           }
           if (fallbackResume && index == 1) {
             return _buildContinueWatchingSection(
-              SliderSection(title: 'أكمل المشاهدة', requestKey: 'continue-local'),
+              SliderSection(
+                title: 'أكمل المشاهدة',
+                requestKey: 'continue-local',
+              ),
               const [],
             );
           }
@@ -778,11 +870,11 @@ class _HomeContentState extends State<_HomeContent>
 
     // Order: الرئيسية | مسلسلات | أفلام | تصفح | إعدادات
     final items = [
-      _NavItem(icon: CupertinoIcons.house_fill,    label: 'الرئيسية',  index: 0),
-      _NavItem(icon: CupertinoIcons.tv,            label: 'مسلسلات',   index: 1),
-      _NavItem(icon: CupertinoIcons.film,          label: 'أفلام',     index: 2),
-      _NavItem(icon: CupertinoIcons.compass,       label: 'تصفح',      index: 3),
-      _NavItem(icon: CupertinoIcons.settings,      label: 'إعدادات',   index: 4),
+      _NavItem(icon: CupertinoIcons.house_fill, label: 'الرئيسية', index: 0),
+      _NavItem(icon: CupertinoIcons.tv, label: 'مسلسلات', index: 1),
+      _NavItem(icon: CupertinoIcons.film, label: 'أفلام', index: 2),
+      _NavItem(icon: CupertinoIcons.compass, label: 'تصفح', index: 3),
+      _NavItem(icon: CupertinoIcons.settings, label: 'إعدادات', index: 4),
     ];
 
     return ClipRect(
@@ -792,7 +884,10 @@ class _HomeContentState extends State<_HomeContent>
           decoration: BoxDecoration(
             color: Colors.black.withValues(alpha: 0.80),
             border: Border(
-              top: BorderSide(color: Colors.white.withValues(alpha: 0.09), width: 0.5),
+              top: BorderSide(
+                color: Colors.white.withValues(alpha: 0.09),
+                width: 0.5,
+              ),
             ),
           ),
           padding: EdgeInsets.only(
@@ -816,7 +911,10 @@ class _HomeContentState extends State<_HomeContent>
                     children: [
                       AnimatedContainer(
                         duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 5,
+                        ),
                         decoration: BoxDecoration(
                           color: isSelected
                               ? Colors.white.withValues(alpha: 0.14)
@@ -834,8 +932,9 @@ class _HomeContentState extends State<_HomeContent>
                         duration: const Duration(milliseconds: 200),
                         style: TextStyle(
                           fontSize: context.isPhone ? 10 : 12,
-                          fontWeight:
-                              isSelected ? FontWeight.w600 : FontWeight.w400,
+                          fontWeight: isSelected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
                           color: isSelected ? Colors.white : Colors.white38,
                           fontFamily: 'ThmanyahSans',
                         ),
@@ -872,7 +971,9 @@ class _HomeContentState extends State<_HomeContent>
           }
 
           final double blurSigma = progress * 12.0;
-          final Color backgroundColor = Colors.black.withValues(alpha: progress * 0.55);
+          final Color backgroundColor = Colors.black.withValues(
+            alpha: progress * 0.55,
+          );
 
           return ClipRect(
             child: BackdropFilter(
@@ -886,19 +987,19 @@ class _HomeContentState extends State<_HomeContent>
                     switchInCurve: Curves.easeOutCubic,
                     switchOutCurve: Curves.easeInCubic,
                     transitionBuilder: (child, animation) {
-                      final slide = Tween<Offset>(
-                        begin: const Offset(0, -0.2),
-                        end: Offset.zero,
-                      ).animate(CurvedAnimation(
-                        parent: animation,
-                        curve: Curves.easeOutCubic,
-                      ));
+                      final slide =
+                          Tween<Offset>(
+                            begin: const Offset(0, -0.2),
+                            end: Offset.zero,
+                          ).animate(
+                            CurvedAnimation(
+                              parent: animation,
+                              curve: Curves.easeOutCubic,
+                            ),
+                          );
                       return FadeTransition(
                         opacity: animation,
-                        child: SlideTransition(
-                          position: slide,
-                          child: child,
-                        ),
+                        child: SlideTransition(position: slide, child: child),
                       );
                     },
                     child: _selectedTab == 4
@@ -921,7 +1022,10 @@ class _HomeContentState extends State<_HomeContent>
                           )
                         : Padding(
                             key: const ValueKey('welcome_header'),
-                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 10,
+                            ),
                             child: Row(
                               children: [
                                 // ── Left: Avatar ──
@@ -929,45 +1033,51 @@ class _HomeContentState extends State<_HomeContent>
                                 // profile/name editor. Profile editing lives in
                                 // Settings → «البروفايل».
                                 Container(
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(color: Colors.white30, width: 1.5),
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black.withValues(alpha: 0.3),
-                                          blurRadius: 6,
-                                          offset: const Offset(0, 2),
-                                        ),
-                                      ],
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: Colors.white30,
+                                      width: 1.5,
                                     ),
-                                    child: _currentProfile.avatarUrl.isEmpty
-                                        ? const CircleAvatar(
-                                            radius: 17,
-                                            backgroundColor: AppColors.surface,
-                                            child: Icon(
-                                              CupertinoIcons.person,
-                                              size: 18,
-                                              color: Colors.white54,
-                                            ),
-                                          )
-                                        : ClipOval(
-                                            child: SizedBox(
-                                              width: 34,
-                                              height: 34,
-                                              child: AppCachedImage(
-                                                imageUrl:
-                                                    _currentProfile.avatarUrl,
-                                                fit: BoxFit.cover,
-                                              ),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: Colors.black.withValues(
+                                          alpha: 0.3,
+                                        ),
+                                        blurRadius: 6,
+                                        offset: const Offset(0, 2),
+                                      ),
+                                    ],
+                                  ),
+                                  child: _currentProfile.avatarUrl.isEmpty
+                                      ? const CircleAvatar(
+                                          radius: 17,
+                                          backgroundColor: AppColors.surface,
+                                          child: Icon(
+                                            CupertinoIcons.person,
+                                            size: 18,
+                                            color: Colors.white54,
+                                          ),
+                                        )
+                                      : ClipOval(
+                                          child: SizedBox(
+                                            width: 34,
+                                            height: 34,
+                                            child: AppCachedImage(
+                                              imageUrl:
+                                                  _currentProfile.avatarUrl,
+                                              fit: BoxFit.cover,
                                             ),
                                           ),
-                                  ),
+                                        ),
+                                ),
                                 const SizedBox(width: 10),
 
                                 // ── Title ──
                                 Row(
                                   mainAxisSize: MainAxisSize.min,
-                                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.baseline,
                                   textBaseline: TextBaseline.alphabetic,
                                   children: [
                                     const Text(
@@ -1028,7 +1138,8 @@ class _HomeContentState extends State<_HomeContent>
                                     Navigator.push(
                                       context,
                                       CupertinoPageRoute(
-                                        builder: (_) => SearchPage(service: widget.service),
+                                        builder: (_) =>
+                                            SearchPage(service: widget.service),
                                       ),
                                     );
                                   },
@@ -1041,10 +1152,10 @@ class _HomeContentState extends State<_HomeContent>
               ),
             ),
           );
-      },
-    ),
-  );
-}
+        },
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1084,8 +1195,9 @@ class _HomeContentState extends State<_HomeContent>
                   )
                 : Center(
                     child: ConstrainedBox(
-                      constraints:
-                          BoxConstraints(maxWidth: context.maxContentWidth),
+                      constraints: BoxConstraints(
+                        maxWidth: context.maxContentWidth,
+                      ),
                       child: IndexedStack(
                         index: _selectedTab,
                         children: _buildTabChildren(),
@@ -1103,12 +1215,7 @@ class _HomeContentState extends State<_HomeContent>
           // ── Bottom nav ──
           // Full width on every size: its backdrop blur has to cover the screen
           // edges, so constraining it would leave unblurred strips at the sides.
-          Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: _buildBottomNav(),
-          ),
+          Positioned(bottom: 0, left: 0, right: 0, child: _buildBottomNav()),
         ],
       ),
     );
@@ -1120,7 +1227,11 @@ class _NavItem {
   final IconData icon;
   final String label;
   final int index;
-  const _NavItem({required this.icon, required this.label, required this.index});
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.index,
+  });
 }
 
 // ─── Header Icon Button ───────────────────────────────────────────────────────
@@ -1199,7 +1310,9 @@ class _MoreMenuOverlay extends StatelessWidget {
     final scaleFactor = context.isPhone ? 0.95 : context.scale;
     final screenWidth = MediaQuery.of(context).size.width;
     final menuTop =
-        anchorOffset.dy + anchorSize.height + (8.0 * scaleFactor).clamp(6.0, 12.0);
+        anchorOffset.dy +
+        anchorSize.height +
+        (8.0 * scaleFactor).clamp(6.0, 12.0);
     final menuWidth = (185.0 * scaleFactor).clamp(185.0, 230.0);
 
     final showOnLeft = anchorOffset.dx < screenWidth / 2;
@@ -1208,84 +1321,92 @@ class _MoreMenuOverlay extends StatelessWidget {
       textDirection: TextDirection.ltr,
       child: Stack(
         children: [
-        // Dismiss area
-        Positioned.fill(
-          child: GestureDetector(
-            onTap: onDismiss,
-            behavior: HitTestBehavior.translucent,
-            child: const SizedBox.expand(),
+          // Dismiss area
+          Positioned.fill(
+            child: GestureDetector(
+              onTap: onDismiss,
+              behavior: HitTestBehavior.translucent,
+              child: const SizedBox.expand(),
+            ),
           ),
-        ),
 
-        // Menu panel
-        Positioned(
-          top: menuTop,
-          left: showOnLeft ? anchorOffset.dx : null,
-          right: showOnLeft
-              ? null
-              : screenWidth - anchorOffset.dx - anchorSize.width,
-          child: Directionality(
-            textDirection: TextDirection.rtl,
-            child: AnimatedBuilder(
-              animation: animation,
-              builder: (_, child) => FadeTransition(
-                opacity: animation,
-                child: ScaleTransition(
-                  scale: Tween<double>(begin: 0.85, end: 1.0).animate(animation),
-                  alignment: showOnLeft ? Alignment.topLeft : Alignment.topRight,
-                  child: child,
-                ),
-              ),
-              child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
-                child: Container(
-                  width: menuWidth,
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.50),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.15),
-                      width: 0.8,
-                    ),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.55),
-                        blurRadius: 25,
-                        offset: const Offset(0, 10),
-                      ),
-                    ],
+          // Menu panel
+          Positioned(
+            top: menuTop,
+            left: showOnLeft ? anchorOffset.dx : null,
+            right: showOnLeft
+                ? null
+                : screenWidth - anchorOffset.dx - anchorSize.width,
+            child: Directionality(
+              textDirection: TextDirection.rtl,
+              child: AnimatedBuilder(
+                animation: animation,
+                builder: (_, child) => FadeTransition(
+                  opacity: animation,
+                  child: ScaleTransition(
+                    scale: Tween<double>(
+                      begin: 0.85,
+                      end: 1.0,
+                    ).animate(animation),
+                    alignment: showOnLeft
+                        ? Alignment.topLeft
+                        : Alignment.topRight,
+                    child: child,
                   ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (int i = 0; i < items.length; i++) ...[
-                        _buildItem(context, items[i], scaleFactor),
-                        if (i < items.length - 1)
-                          Divider(
-                            height: 1,
-                            thickness: 0.5,
-                            color: Colors.white.withValues(alpha: 0.08),
-                            indent: 14,
-                            endIndent: 14,
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+                    child: Container(
+                      width: menuWidth,
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.50),
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.15),
+                          width: 0.8,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.55),
+                            blurRadius: 25,
+                            offset: const Offset(0, 10),
                           ),
-                      ],
-                    ],
+                        ],
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (int i = 0; i < items.length; i++) ...[
+                            _buildItem(context, items[i], scaleFactor),
+                            if (i < items.length - 1)
+                              Divider(
+                                height: 1,
+                                thickness: 0.5,
+                                color: Colors.white.withValues(alpha: 0.08),
+                                indent: 14,
+                                endIndent: 14,
+                              ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
+        ],
       ),
-      ],
-    ),
-  );
-}
+    );
+  }
 
   Widget _buildItem(
-      BuildContext context, _MoreMenuItem item, double scaleFactor) {
+    BuildContext context,
+    _MoreMenuItem item,
+    double scaleFactor,
+  ) {
     final itemHPad = (16.0 * scaleFactor).clamp(14.0, 20.0);
     final itemVPad = (12.0 * scaleFactor).clamp(10.0, 16.0);
     final iconBoxSize = (22.0 * scaleFactor).clamp(20.0, 26.0);
@@ -1306,8 +1427,11 @@ class _MoreMenuOverlay extends StatelessWidget {
               width: iconBoxSize,
               height: iconBoxSize,
               child: Center(
-                child: Icon(item.icon,
-                    color: Colors.white70, size: iconImageSize),
+                child: Icon(
+                  item.icon,
+                  color: Colors.white70,
+                  size: iconImageSize,
+                ),
               ),
             ),
             SizedBox(width: spacing),
@@ -1336,10 +1460,7 @@ class _AnimatedGradientText extends StatefulWidget {
   final String text;
   final TextStyle style;
 
-  const _AnimatedGradientText({
-    required this.text,
-    required this.style,
-  });
+  const _AnimatedGradientText({required this.text, required this.style});
 
   @override
   State<_AnimatedGradientText> createState() => _AnimatedGradientTextState();
@@ -1405,5 +1526,3 @@ class _SlidingGradientTransform extends GradientTransform {
     return Matrix4.translationValues(bounds.width * slidePercent, 0.0, 0.0);
   }
 }
-
-

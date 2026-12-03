@@ -21,7 +21,8 @@ import 'package:fasel_plus/features/profile/downloads_page.dart';
 import 'package:fasel_plus/features/player/playback_recovery.dart';
 import 'package:fasel_plus/features/player/episode_display_label.dart';
 import 'package:fasel_plus/features/player/video_fit_mode.dart';
-import 'package:fasel_plus/features/profile/subscription_gate.dart';
+import 'package:fasel_plus/services/streaming_access.dart';
+import 'package:fasel_plus/features/profile/widgets/streaming_blocked_view.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
@@ -253,19 +254,96 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       (_) => _playbackCheckpoint(),
     );
     WidgetsBinding.instance.addObserver(this);
-    SubscriptionGate.playbackBlocked.addListener(_onSubscriptionBlocked);
 
+    _beginPlayback();
+  }
+
+  /// Browsing and downloaded files need no check. A network stream asks the
+  /// subscription server once at start and once when the granted time runs out;
+  /// a refusal is shown in place instead of leaving the page.
+  Future<void> _beginPlayback() async {
+    if (_isLocalPlayback) {
+      _loadVideo();
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _accessChecking = true;
+      _accessKind = null;
+    });
+    final access = StreamingAccess();
+    final result = await access.check();
+    access.close();
+    if (!mounted || _isDisposed) return;
+    if (!result.isAllowed) {
+      _stopAccessWatchers();
+      setState(() {
+        _accessChecking = false;
+        _accessKind = result.kind;
+      });
+      return;
+    }
+    setState(() => _accessChecking = false);
+    _scheduleAccessWatchers(result.expiresAt);
     _loadVideo();
   }
 
-  /// The subscription gate locked while this page is still mounted (for example
-  /// the check failed after a resume). Pause in place and keep the position: the
-  /// page must not be popped or rebuilt.
-  void _onSubscriptionBlocked() {
-    if (!SubscriptionGate.playbackBlocked.value || _isDisposed) return;
-    _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
-    _stallTimer?.cancel();
-    unawaited(_controller?.pause());
+  /// Called from the blocked screen: verify again and start when allowed.
+  Future<void> _retryAccess() async {
+    if (_accessChecking) return;
+    _accessKind = null;
+    await _beginPlayback();
+  }
+
+  void _scheduleAccessWatchers(DateTime? expiresAt) {
+    _scheduleAccessExpiry(expiresAt);
+    _accessRecheckTimer?.cancel();
+    _accessRecheckTimer = Timer.periodic(
+      _accessRecheckInterval,
+      (_) => unawaited(_refreshAccessSilently()),
+    );
+  }
+
+  void _stopAccessWatchers() {
+    _accessExpiryTimer?.cancel();
+    _accessRecheckTimer?.cancel();
+  }
+
+  /// Pauses and blocks when the server no longer allows the stream. Used on a
+  /// timer (clock tampering / late revocation) and when the app comes back.
+  Future<void> _refreshAccessSilently() async {
+    if (!mounted || _isDisposed || _isLocalPlayback) return;
+    final access = StreamingAccess();
+    StreamingAccessResult result;
+    try {
+      result = await access.check();
+    } finally {
+      access.close();
+    }
+    if (!mounted || _isDisposed) return;
+    if (result.isAllowed) {
+      _scheduleAccessExpiry(result.expiresAt);
+      return;
+    }
+    _stopAccessWatchers();
+    await _controller?.pause();
+    if (!mounted || _isDisposed) return;
+    _saveAndSyncProgress(forced: true, localOnly: true);
+    setState(() => _accessKind = result.kind);
+  }
+
+  /// Pause exactly at the end of the granted time and re-check, so a stream
+  /// cannot keep running on an expired subscription.
+  void _scheduleAccessExpiry(DateTime? expiresAt) {
+    _accessExpiryTimer?.cancel();
+    final end = expiresAt?.toLocal();
+    if (end == null) return;
+    final remaining = end.difference(DateTime.now());
+    if (remaining <= Duration.zero) return;
+    _accessExpiryTimer = Timer(remaining, () async {
+      if (!mounted || _isDisposed) return;
+      await _refreshAccessSilently();
+    });
   }
 
   @override
@@ -279,12 +357,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       // Background time must not count against the start-up watchdog: iOS
       // suspends the app, so a 20 s budget could expire while the user is away.
       _stallTimer?.cancel();
-    } else if (state == AppLifecycleState.resumed &&
-        _isLoading &&
-        !_hasError &&
-        _controller != null) {
-      // A still-starting stream gets a fresh full budget after returning.
-      _startStallWatchdog(_playerInitId, _playbackRecovery.generation);
+    } else if (state == AppLifecycleState.resumed) {
+      // A subscription can end while the app is away; ask before resuming.
+      if (!_isLocalPlayback) unawaited(_refreshAccessSilently());
+      if (_isLoading && !_hasError && _controller != null) {
+        // A still-starting stream gets a fresh full budget after returning.
+        _startStallWatchdog(_playerInitId, _playbackRecovery.generation);
+      }
     }
   }
 
@@ -321,6 +400,19 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   bool _errorHandled = false;
 
   bool _resumeApplied = false;
+
+  /// Network playback waits for a subscription answer; local files never do.
+  bool _accessChecking = false;
+  StreamingAccessKind? _accessKind;
+  Timer? _accessExpiryTimer;
+  Timer? _accessRecheckTimer;
+
+  /// Re-asking the server while a stream runs closes the two openings a local
+  /// deadline cannot: a device clock moved back, or a subscription revoked
+  /// mid-play. Five minutes is a server call, not a heartbeat.
+  static const Duration _accessRecheckInterval = Duration(minutes: 5);
+
+  bool get _isLocalPlayback => widget.watchUrl.startsWith('file://');
 
   // VIDEO LOADING
   // ==============================================================
@@ -1363,8 +1455,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       if (durationMs > 0) {
         await controller.seekTo(
           Duration(
-            milliseconds:
-                (_seekPosition.clamp(0.0, 1.0) * durationMs).round(),
+            milliseconds: (_seekPosition.clamp(0.0, 1.0) * durationMs).round(),
           ),
         );
       }
@@ -1730,7 +1821,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // cleaned title would create a second entry next to the real one.
     final fallback = _resumeFallback;
     if (fallback != null) return fallback.title;
-    final raw = widget.fallbackMovie?.title ??
+    final raw =
+        widget.fallbackMovie?.title ??
         (widget.title?.trim().isNotEmpty == true
             ? widget.title
             : _watchData?.title);
@@ -2039,7 +2131,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // minutes of progress on exit.
     _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
     _isDisposed = true; // Prevent callbacks from firing from here on
-    SubscriptionGate.playbackBlocked.removeListener(_onSubscriptionBlocked);
+    _stopAccessWatchers();
     CastService().removeListener(_onCastServiceChanged);
     if (CastService().isCasting) {
       CastService().disconnect();
@@ -2178,6 +2270,23 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   @override
   Widget build(BuildContext context) {
+    // A refused stream keeps the page open: the viewer sees why, can renew, or
+    // leaves without losing anything (browsing and downloads stay available).
+    if (_accessKind != null) {
+      return StreamingBlockedView(
+        kind: _accessKind!,
+        onRetry: _retryAccess,
+        onBack: _safeExitPlayer,
+      );
+    }
+    if (_accessChecking) {
+      return const Scaffold(
+        backgroundColor: Colors.black,
+        body: Center(
+          child: CircularProgressIndicator(color: AppColors.primary),
+        ),
+      );
+    }
     final safePadding = MediaQuery.of(context).padding;
     final screenHeight = MediaQuery.of(context).size.height;
     final hPad = safePadding.left > 0 ? safePadding.left : 16.0;

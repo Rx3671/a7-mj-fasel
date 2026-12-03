@@ -26,6 +26,11 @@ class _RenewSubscriptionDialogState extends State<RenewSubscriptionDialog> {
   bool _checking = false;
   String? _error;
 
+  /// A rejected attempt waits briefly before the next server request, so rapid
+  /// taps cannot drain the server's per-email rate limit.
+  DateTime? _nextAttemptAt;
+  static const Duration _retryDelay = Duration(seconds: 2);
+
   @override
   void dispose() {
     _controller.dispose();
@@ -34,11 +39,14 @@ class _RenewSubscriptionDialogState extends State<RenewSubscriptionDialog> {
 
   Future<void> _submit() async {
     if (_checking) return;
+    final next = _nextAttemptAt;
+    if (next != null && DateTime.now().isBefore(next)) {
+      setState(() => _error = 'انتظر لحظات قبل إعادة المحاولة.');
+      return;
+    }
     final code = _controller.text.trim().toUpperCase();
     if (!RenewSubscriptionDialog.codePattern.hasMatch(code)) {
-      setState(
-        () => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.',
-      );
+      setState(() => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.');
       return;
     }
     setState(() {
@@ -51,6 +59,7 @@ class _RenewSubscriptionDialogState extends State<RenewSubscriptionDialog> {
       Navigator.of(context).pop(true);
       return;
     }
+    _nextAttemptAt = DateTime.now().add(_retryDelay);
     setState(() {
       _checking = false;
       _error = switch (snapshot.status) {
@@ -101,7 +110,9 @@ class _RenewSubscriptionDialogState extends State<RenewSubscriptionDialog> {
         ),
         actions: [
           TextButton(
-            onPressed: _checking ? null : () => Navigator.of(context).pop(false),
+            onPressed: _checking
+                ? null
+                : () => Navigator.of(context).pop(false),
             child: const Text('إلغاء'),
           ),
           FilledButton(
