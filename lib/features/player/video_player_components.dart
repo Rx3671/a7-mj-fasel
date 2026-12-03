@@ -1151,7 +1151,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      constraints: const BoxConstraints(maxWidth: 480), // More compact layout
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.of(context).size.width < 600 ? 520 : 560,
+      ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
           // جلب الحلقات بشكل تلقائي إذا كانت القائمة فارغة عند الفتح الأول
@@ -1190,7 +1192,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                   ),
                   Container(
                     constraints: BoxConstraints(
-                      maxHeight: MediaQuery.of(context).size.height * 0.8,
+                      maxHeight: MediaQuery.of(context).size.height * 0.72,
                     ),
                     decoration: BoxDecoration(
                       color: Colors.transparent,
@@ -1222,14 +1224,71 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                   ),
                   const SizedBox(height: 20),
                   Expanded(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                    child: Column(
                       children: [
-                        // --- Left Side: Episodes ---
+                        // Seasons as one horizontal chip row instead of a
+                        // second column: the split layout was cramped on phones
+                        // and the season names wrapped badly.
+                        if (seasons.isNotEmpty)
+                          SizedBox(
+                            height: 40,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              itemCount: seasons.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(width: 8),
+                              itemBuilder: (context, index) {
+                                final season = seasons[index];
+                                final isSelected =
+                                    selectedSeasonId == season.id ||
+                                    (selectedSeasonId == null && index == 0);
+                                return _buildSeasonChip(
+                                  season,
+                                  isSelected,
+                                  () async {
+                                    if (season.id == selectedSeasonId) return;
+                                    if (titleId.isEmpty) {
+                                      TopNotification.show(
+                                        context,
+                                        message: 'تعذر تحديد رقم المسلسل',
+                                        type: NotificationType.warning,
+                                      );
+                                      return;
+                                    }
+                                    setModalState(() {
+                                      selectedSeasonId = season.id;
+                                      selectedSeasonNumber =
+                                          MirrorStreamService
+                                              .seasonNumberForLabel(
+                                                season.name,
+                                                index,
+                                              );
+                                      currentEpisodes = [];
+                                      isLoadingEpisodes = true;
+                                    });
+                                    final newEpisodes = await widget.service
+                                        .fetchSeasonEpisodes(titleId, season.id);
+                                    if (ctx.mounted &&
+                                        selectedSeasonId == season.id) {
+                                      setModalState(() {
+                                        currentEpisodes = newEpisodes;
+                                        isLoadingEpisodes = false;
+                                      });
+                                    }
+                                  },
+                                );
+                              },
+                            ),
+                          ),
+                        const SizedBox(height: 8),
                         Expanded(
-                          flex: 3,
                           child: isLoadingEpisodes
-                              ? const AppLoader(size: AppLoader.small)
+                              ? const Center(
+                                  child: AppLoader(size: AppLoader.small),
+                                )
                               : currentEpisodes.isEmpty
                               ? const Center(
                                   child: Text(
@@ -1244,8 +1303,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                                   padding: EdgeInsets.fromLTRB(
                                     16,
                                     0,
-                                    8,
-                                    MediaQuery.of(context).padding.bottom + 20,
+                                    16,
+                                    MediaQuery.of(context).padding.bottom + 16,
                                   ),
                                   physics: const BouncingScrollPhysics(),
                                   itemCount: currentEpisodes.length,
@@ -1262,60 +1321,6 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                                     );
                                   },
                                 ),
-                        ),
-
-                        // --- Divider ---
-                        Container(
-                          width: 1,
-                          margin: const EdgeInsets.symmetric(vertical: 10),
-                          color: Colors.white.withValues(alpha: 0.08),
-                        ),
-
-                        // --- Right Side: Seasons ---
-                        Expanded(
-                          flex: 2,
-                          child: ListView.builder(
-                            padding: const EdgeInsets.fromLTRB(8, 0, 16, 20),
-                            physics: const BouncingScrollPhysics(),
-                            itemCount: seasons.length,
-                            itemBuilder: (context, index) {
-                              final season = seasons[index];
-                              final isSelected =
-                                  selectedSeasonId == season.id ||
-                                  (selectedSeasonId == null && index == 0);
-                              return _buildSeasonSplitItem(
-                                season,
-                                isSelected,
-                                () async {
-                                  if (season.id == selectedSeasonId) return;
-                                  if (titleId.isEmpty) {
-                                    TopNotification.show(
-                                      context,
-                                      message: 'تعذر تحديد رقم المسلسل',
-                                      type: NotificationType.warning,
-                                    );
-                                    return;
-                                  }
-                                  setModalState(() {
-                                    selectedSeasonId = season.id;
-                                    selectedSeasonNumber = MirrorStreamService.seasonNumberForLabel(season.name, index);
-                                    currentEpisodes = [];
-                                    isLoadingEpisodes = true;
-                                  });
-                                  final newEpisodes = await widget.service
-                                      .fetchSeasonEpisodes(titleId, season.id);
-                                  if (ctx.mounted && selectedSeasonId == season.id) {
-                                    setModalState(() {
-                                      // Always replace, so an empty season shows
-                                      // its empty state instead of stale episodes.
-                                      currentEpisodes = newEpisodes;
-                                      isLoadingEpisodes = false;
-                                    });
-                                  }
-                                },
-                              );
-                            },
-                          ),
                         ),
                       ],
                     ),
@@ -1335,58 +1340,41 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     });
   }
 
-  Widget _buildSeasonSplitItem(
+  Widget _buildSeasonChip(
     Season season,
     bool isSelected,
     VoidCallback onTap,
   ) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+    return Center(
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
+          borderRadius: BorderRadius.circular(99),
           onTap: onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             decoration: BoxDecoration(
               color: isSelected
-                  ? AppColors.surfaceElevated
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
+                  ? AppColors.primary.withValues(alpha: 0.16)
+                  : AppColors.surfaceElevated,
+              borderRadius: BorderRadius.circular(99),
               border: Border.all(
-                color: isSelected
-                    ? AppColors.primary.withValues(alpha: 0.45)
-                    : AppColors.border,
+                color: isSelected ? AppColors.primary : AppColors.border,
               ),
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    season.name,
-                    style: TextStyle(
-                      color: isSelected
-                          ? AppColors.textPrimary
-                          : AppColors.textSecondary,
-                      fontSize: 13,
-                      fontWeight: isSelected
-                          ? FontWeight.w600
-                          : FontWeight.w400,
-                    ),
-                    textAlign: TextAlign.right,
-                  ),
-                ),
-                if (isSelected) ...[
-                  const SizedBox(width: 8),
-                  const Icon(
-                    CupertinoIcons.checkmark_alt,
-                    color: AppColors.primary,
-                    size: 14,
-                  ),
-                ],
-              ],
+            child: Text(
+              season.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: isSelected
+                    ? AppColors.primary
+                    : AppColors.textSecondary,
+                fontSize: 12.5,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                fontFamily: 'ThmanyahSans',
+              ),
             ),
           ),
         ),
@@ -1412,7 +1400,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
             _playSelectedEpisode(ep, selectedSeasonNumber);
           },
           child: Container(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
               color: isCurrent
                   ? AppColors.surfaceElevated
@@ -1658,7 +1646,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      constraints: const BoxConstraints(maxWidth: 480), // More compact layout
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.of(context).size.width < 600 ? 520 : 560,
+      ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) => ClipRRect(
           borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -1671,7 +1661,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                   ),
                   Container(
                     constraints: BoxConstraints(
-                      maxHeight: MediaQuery.of(context).size.height * 0.8,
+                      maxHeight: MediaQuery.of(context).size.height * 0.72,
                     ),
                     decoration: BoxDecoration(
                       color: Colors.transparent,
@@ -3385,3 +3375,4 @@ class _PulsingTitleState extends State<_PulsingTitle>
     );
   }
 }
+

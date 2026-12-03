@@ -109,16 +109,36 @@ class _SettingsPageState extends State<SettingsPage> {
     return Padding(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSizes.paddingMedium,
-        vertical: AppSizes.paddingSmall,
+        vertical: 6,
       ),
       child: Material(
         color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         clipBehavior: Clip.antiAlias,
         child: Column(children: children),
       ),
     );
   }
+
+  /// Small quiet heading above a group, so the page reads as sections instead
+  /// of one long list.
+  Widget _sectionLabel(String text) => Padding(
+    padding: const EdgeInsetsDirectional.fromSTEB(
+      AppSizes.paddingMedium + 4,
+      14,
+      AppSizes.paddingMedium + 4,
+      2,
+    ),
+    child: Text(
+      text,
+      style: const TextStyle(
+        color: AppColors.textMuted,
+        fontSize: 11.5,
+        fontWeight: FontWeight.w600,
+        fontFamily: 'ThmanyahSans',
+      ),
+    ),
+  );
 
   /// Switch for the local continue-watching feature. On by default.
   Widget _buildResumeSwitch() {    return Column(
@@ -178,29 +198,31 @@ class _SettingsPageState extends State<SettingsPage> {
     return Column(
       children: [
         ListTile(
+          dense: true,
           contentPadding: const EdgeInsets.symmetric(
             horizontal: AppSizes.paddingMedium,
-            vertical: 4,
+            vertical: 2,
           ),
           leading: Container(
-            padding: const EdgeInsets.all(6),
+            padding: const EdgeInsets.all(5),
             decoration: BoxDecoration(
               color: iconColor.withValues(alpha: 0.15),
               shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: iconColor, size: 22),
+            child: Icon(icon, color: iconColor, size: 19),
           ),
           title: Text(
             title,
             style: TextStyle(
               color: textColor ?? AppColors.onSurface,
-              fontSize: AppSizes.bodyLarge,
+              fontSize: 14.5,
+              fontFamily: 'ThmanyahSans',
             ),
           ),
           trailing: const Icon(
             CupertinoIcons.chevron_forward,
             color: Colors.white38,
-            size: 18,
+            size: 15,
           ),
           onTap: onTap,
         ),
@@ -309,6 +331,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ],
 
+            _sectionLabel('المشاهدة'),
             // Watch Section
             _buildSettingsGroup([
               _buildSettingsTile(
@@ -345,6 +368,7 @@ class _SettingsPageState extends State<SettingsPage> {
               _buildResumeSwitch(),
             ]),
 
+            _sectionLabel('الحساب'),
             // Profile Section
             _buildSettingsGroup([
               _buildSettingsTile(
@@ -369,6 +393,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ]),
 
+            _sectionLabel('البيانات'),
             // Backup Section
             _buildSettingsGroup([
               _buildSettingsTile(
@@ -387,6 +412,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ]),
 
+            _sectionLabel('الدعم'),
             // Support Section
             _buildSettingsGroup([
               _buildSettingsTile(
@@ -567,6 +593,7 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 }
+
 
 
 
