@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
@@ -364,105 +366,222 @@ class _SubscriptionGateState extends State<SubscriptionGate>
         expired ||
         _status == SubscriptionStatus.required ||
         _status == SubscriptionStatus.invalidCode;
+    final title = expired
+        ? (_trial ? 'انتهت فترة التجربة' : 'انتهى الاشتراك')
+        : _status == SubscriptionStatus.invalidCode
+        ? 'كود الاشتراك غير صالح'
+        : 'تفعيل الاشتراك';
+    final subtitle = switch (_status) {
+      null => 'جارٍ التحقق من اشتراكك…',
+      SubscriptionStatus.expired => _trial
+          ? 'انتهت الأيام الثلاثة التجريبية. أدخل كود اشتراك للمتابعة.'
+          : 'انتهى اشتراكك. أدخل كود تجديد لاستعادة الوصول.',
+      SubscriptionStatus.required =>
+        'هذا الحساب بلا اشتراك. أدخل كود الاشتراك للمتابعة.',
+      SubscriptionStatus.invalidCode => 'أدخل كود اشتراك صحيحًا للمتابعة.',
+      SubscriptionStatus.otherDevice =>
+        'تم تفعيل هذا الحساب على جهاز آخر، لذا أُغلق هنا.',
+      _ => 'تعذّر التحقق من اشتراكك. تحقق من الاتصال وحاول مجددًا.',
+    };
+    final actionLabel = _needsSession
+        ? 'بدء جلسة آمنة'
+        : expired
+        ? 'تجديد الاشتراك'
+        : needsCode
+        ? 'تفعيل الاشتراك'
+        : 'إعادة التحقق';
+    final action = _checking
+        ? null
+        : _needsSession
+        ? _startSession
+        : needsCode
+        ? _redeem
+        : () => _verify();
+
     return PopScope(
       canPop: false,
       child: Directionality(
         textDirection: TextDirection.rtl,
         child: Scaffold(
+          backgroundColor: AppColors.background,
           body: SafeArea(
             child: Center(
               child: SingleChildScrollView(
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 32,
+                ),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
-                  child: AlertDialog(
-                    title: Text(
-                      expired
-                          ? (_trial
-                                ? 'انتهت فترة التجربة'
-                                : 'انتهى الاشتراك')
-                          : _status == SubscriptionStatus.invalidCode
-                          ? 'كود الاشتراك غير صالح'
-                          : 'تفعيل الاشتراك',
-                    ),
-                    content: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_notice != null) Text(_notice!),
-                        Text(switch (_status) {
-                          null => 'جارٍ التحقق من الاشتراك…',
-                          SubscriptionStatus.expired =>
-                            _trial
-                                ? 'انتهت الأيام الثلاثة التجريبية. أدخل كود اشتراك للمتابعة.'
-                                : 'أدخل كود التجديد لاستعادة الوصول إلى التطبيق.',
-                          SubscriptionStatus.required =>
-                            'هذا الحساب بلا اشتراك. أدخل كود الاشتراك للمتابعة.',
-                          SubscriptionStatus.invalidCode =>
-                            'أدخل كود اشتراك صحيحًا للمتابعة.',
-                          SubscriptionStatus.otherDevice =>
-                            'تم تسجيل خروج هذا الجهاز لأن الحساب فُعّل على جهاز آخر.',
-                          _ =>
-                            'تعذّر التحقق من الاشتراك. حاول مجددًا بعد التحقق من تسجيل الدخول والاتصال.',
-                        }),
-                        if (needsCode) ...[
-                          const SizedBox(height: 16),
-                          TextField(
-                            controller: _code,
-                            enabled: !_checking,
-                            textDirection: TextDirection.ltr,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            maxLength: 15,
-                            decoration: InputDecoration(
-                              hintText: 'أدخل كود الاشتراك',
-                              helperText:
-                                  'مثال: MJ-ABCDE-12345 أو MJ-TRAIL-ABCDE',
-                              helperMaxLines: 1,
-                              labelText: expired
-                                  ? 'كود التجديد'
-                                  : 'كود الاشتراك',
-                              errorText: _error,
-                              counterText: '',
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Icon(
+                            expired
+                                ? CupertinoIcons.time
+                                : CupertinoIcons.lock_shield,
+                            color: AppColors.primary,
+                            size: 28,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800,
+                          fontFamily: 'ThmanyahSans',
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        subtitle,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 13.5,
+                          height: 1.6,
+                          fontFamily: 'ThmanyahSans',
+                        ),
+                      ),
+                      if (_notice != null) ...[
+                        const SizedBox(height: 14),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 10,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Text(
+                            _notice!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              color: AppColors.textSecondary,
+                              fontSize: 12,
+                              height: 1.5,
+                              fontFamily: 'ThmanyahSans',
                             ),
-                            onSubmitted: (_) => _redeem(),
                           ),
-                        ],
-                        if (_error != null && !needsCode)
-                          Text(
-                            _error!,
-                            style: const TextStyle(color: Colors.red),
-                          ),
-                        if (_checking) const LinearProgressIndicator(),
+                        ),
                       ],
-                    ),
-                    actions: [
+                      if (needsCode) ...[
+                        const SizedBox(height: 26),
+                        const Text(
+                          'كود الاشتراك',
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 13,
+                            fontFamily: 'ThmanyahSans',
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        TextField(
+                          controller: _code,
+                          enabled: !_checking,
+                          textDirection: TextDirection.ltr,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          maxLength: 15,
+                          textCapitalization: TextCapitalization.characters,
+                          decoration: InputDecoration(
+                            hintText: 'أدخل كود الاشتراك',
+                            helperText:
+                                'مثال: MJ-ABCDE-12345 أو MJ-TRAIL-ABCDE',
+                            helperMaxLines: 1,
+                            filled: true,
+                            fillColor: AppColors.surface,
+                            counterText: '',
+                            errorText: _error,
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                              borderSide: BorderSide(color: AppColors.border),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                              borderSide: BorderSide(color: AppColors.border),
+                            ),
+                            focusedBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                              borderSide: const BorderSide(
+                                color: AppColors.primary,
+                              ),
+                            ),
+                          ),
+                          onSubmitted: (_) => _redeem(),
+                        ),
+                      ],
+                      const SizedBox(height: 22),
+                      SizedBox(
+                        height: 52,
+                        child: ElevatedButton(
+                          onPressed: action,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: Colors.black,
+                            disabledBackgroundColor: AppColors.surface,
+                            shape: const StadiumBorder(),
+                          ),
+                          child: _checking
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.4,
+                                  ),
+                                )
+                              : Text(
+                                  actionLabel,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 15,
+                                    fontFamily: 'ThmanyahSans',
+                                  ),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
                       TextButton(
                         onPressed: _checking
                             ? null
                             : () => widget.onSignOut(context),
-                        child: const Text('تسجيل الخروج'),
-                      ),
-                      FilledButton(
-                        onPressed: _checking
-                            ? null
-                            : _needsSession
-                            ? _startSession
-                            : needsCode
-                            ? _redeem
-                            : () => _verify(),
-                        child: Text(
-                          _needsSession
-                              ? 'بدء جلسة آمنة'
-                              : expired
-                              ? 'جدّد الاشتراك'
-                              : needsCode
-                              ? 'تفعيل الاشتراك'
-                              : _needsSession
-                              ? 'بدء جلسة آمنة'
-                              : 'إعادة التحقق',
+                        child: const Text(
+                          'تسجيل الخروج',
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontFamily: 'ThmanyahSans',
+                          ),
                         ),
                       ),
+                      if (_error != null && !needsCode) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          _error!,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Color(0xFFFF6B6B),
+                            fontSize: 12.5,
+                            height: 1.5,
+                            fontFamily: 'ThmanyahSans',
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -525,3 +644,4 @@ class _SubscriptionGateState extends State<SubscriptionGate>
     unawaited(_verify(code: code));
   }
 }
+
