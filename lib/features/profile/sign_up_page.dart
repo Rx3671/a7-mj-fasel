@@ -11,7 +11,7 @@ import 'package:fasel_plus/features/profile/avatar_picker_page.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/local_auth_path.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
-import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
 import 'package:fasel_plus/services/services.dart';
 
 /// Native port of `faselplus.ac/signup`, matching its five wizard steps:
@@ -119,23 +119,14 @@ class _SignUpPageState extends State<SignUpPage> {
     });
     if (error != null || !mounted) return;
     if (SubscriptionAccess.configured) {
-      setState(() => _busy = true);
-      final user = CloudAccount.instance.auth.currentUser;
-      if (user == null) {
-        setState(() {
-          _busy = false;
-          _error = 'تعذّر تأكيد الحساب. حاول تسجيل الدخول مجددًا.';
-        });
-        return;
-      }
-      final access = SubscriptionAccess();
-      await access.startSession(user);
-      access.close();
-      if (!mounted) return;
-      setState(() => _busy = false);
-      // Home remains closed by the subscription gate if session creation failed;
-      // it offers an explicit retry without silently trusting local state.
-      await _openHome();
+      // Final sequential step: a dedicated activation page, not a dialog over
+      // the home screen. The account is already created; this only activates it.
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const SubscriptionActivationPage(),
+        ),
+      );
     } else {
       _goTo(4);
     }
@@ -403,3 +394,4 @@ class _SignUpPageState extends State<SignUpPage> {
 
 /// Embedded reCAPTCHA solver: loads the website's signup page, lets the user
 /// tick the checkbox, and returns the resulting `g-recaptcha-response` token.
+

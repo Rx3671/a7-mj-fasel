@@ -88,7 +88,9 @@ class _RenewSubscriptionDialogState extends State<RenewSubscriptionDialog> {
                 enableSuggestions: false,
                 maxLength: 15,
                 decoration: InputDecoration(
-                  hintText: 'MJ-XXXXX-XXXXX',
+                  hintText: 'أدخل كود الاشتراك',
+                  helperText: 'مثال: MJ-ABCDE-12345 أو MJ-TRAIL-ABCDE',
+                  helperMaxLines: 1,
                   labelText: 'كود التجديد',
                   counterText: '',
                   errorText: _error,

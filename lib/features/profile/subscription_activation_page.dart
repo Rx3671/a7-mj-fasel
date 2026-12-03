@@ -1,0 +1,329 @@
+import 'dart:async';
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+
+import 'package:fasel_plus/core/models/domain_models.dart';
+import 'package:fasel_plus/core/theme/design_system.dart';
+import 'package:fasel_plus/features/home/home_page.dart';
+import 'package:fasel_plus/features/profile/login_page.dart';
+import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/fasel_service.dart';
+import 'package:fasel_plus/services/local_account_store.dart';
+import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/services/subscription_access.dart';
+
+/// Final sign-up step: activate the subscription.
+///
+/// The account (e-mail, password, profile name) is already created when this
+/// screen opens; the code step is a **page** so the flow stays sequential
+/// instead of interrupting the user with a dialog over the home screen.
+class SubscriptionActivationPage extends StatefulWidget {
+  const SubscriptionActivationPage({super.key});
+
+  @override
+  State<SubscriptionActivationPage> createState() =>
+      _SubscriptionActivationPageState();
+}
+
+class _SubscriptionActivationPageState
+    extends State<SubscriptionActivationPage> {
+  static final RegExp _codePattern = RegExp(
+    r'^MJ-(?:TRAIL-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5})$',
+  );
+
+  final _code = TextEditingController();
+  bool _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _code.dispose();
+    super.dispose();
+  }
+
+  Future<void> _activate() async {
+    if (_busy) return;
+    final code = _code.text.trim().toUpperCase();
+    if (code.isEmpty) {
+      setState(() => _error = 'أدخل كود الاشتراك للمتابعة.');
+      return;
+    }
+    if (!_codePattern.hasMatch(code)) {
+      setState(() => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.');
+      return;
+    }
+    if (!SubscriptionAccess.configured) {
+      await _openHome();
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final user = CloudAccount.instance.auth.currentUser;
+    if (user == null) {
+      setState(() {
+        _busy = false;
+        _error = 'تعذّر تأكيد الحساب. سجّل الدخول ثم أعد المحاولة.';
+      });
+      return;
+    }
+
+    SubscriptionCheck check;
+    final access = SubscriptionAccess();
+    try {
+      check = await access
+          .redeem(user, code)
+          .timeout(const Duration(seconds: 12));
+    } on Exception {
+      check = const SubscriptionCheck(SubscriptionStatus.unavailable);
+    } finally {
+      access.close();
+    }
+    if (!mounted) return;
+    setState(() => _busy = false);
+
+    switch (check.status) {
+      case SubscriptionStatus.active:
+        await _openHome();
+      case SubscriptionStatus.invalidCode:
+        setState(() => _error = 'الكود غير صالح أو سبق استخدامه.');
+      case SubscriptionStatus.otherDevice:
+        setState(
+          () => _error = 'هذا الحساب مفعّل على جهاز آخر. سجّل الخروج هناك ثم أعد المحاولة.',
+        );
+      case SubscriptionStatus.expired:
+        setState(() => _error = 'انتهت صلاحية هذا الكود. استخدم كودًا جديدًا.');
+      default:
+        setState(
+          () => _error = 'تعذّر التحقق من الكود الآن. تحقق من الاتصال وحاول مجددًا.',
+        );
+    }
+  }
+
+  Future<void> _openHome() async {
+    final account = await LocalAccountStore.current();
+    if (!mounted || account == null) return;
+    unawaited(SilentSessionService.instance.run());
+    final service = FaselService();
+    final profile = UserProfile(
+      uuid: 'local',
+      name: account.name,
+      avatarUrl: account.avatarUrl,
+    );
+    service.auth.setCurrentProfile(profile);
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(
+        builder: (_) => HomePage(service: service, profile: profile),
+      ),
+      (_) => false,
+    );
+  }
+
+  Future<void> _signOut() async {
+    await LocalAccountStore.signOut();
+    if (!mounted) return;
+    Navigator.pushAndRemoveUntil(
+      context,
+      MaterialPageRoute(builder: (_) => const LoginPage()),
+      (_) => false,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: AppColors.background,
+        elevation: 0,
+        centerTitle: true,
+        title: const Text(
+          'تفعيل الاشتراك',
+          style: TextStyle(
+            fontFamily: 'ThmanyahSans',
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      body: Directionality(
+        textDirection: TextDirection.rtl,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 32),
+          children: [
+            _buildSteps(),
+            const SizedBox(height: 28),
+            const Text(
+              'حسابك جاهز',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                fontFamily: 'ThmanyahSans',
+              ),
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'تم إنشاء حسابك بنجاح. أدخل كود الاشتراك لتفعيل الوصول '
+              'وإكمال إنشاء الحساب.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 13.5,
+                height: 1.6,
+                fontFamily: 'ThmanyahSans',
+              ),
+            ),
+            const SizedBox(height: 28),
+            Text(
+              'كود الاشتراك',
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 13,
+                fontFamily: 'ThmanyahSans',
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _code,
+              enabled: !_busy,
+              textDirection: TextDirection.ltr,
+              autocorrect: false,
+              enableSuggestions: false,
+              textCapitalization: TextCapitalization.characters,
+              onSubmitted: (_) => _activate(),
+              decoration: InputDecoration(
+                hintText: 'أدخل كود الاشتراك',
+                helperText: 'مثال: MJ-ABCDE-12345 أو MJ-TRAIL-ABCDE',
+                helperMaxLines: 1,
+                filled: true,
+                fillColor: AppColors.surface,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  borderSide: BorderSide(color: AppColors.border),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  borderSide: BorderSide(color: AppColors.border),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  borderSide: const BorderSide(color: AppColors.primary),
+                ),
+                counterText: '',
+              ),
+            ),
+            const SizedBox(height: 20),
+            if (_error != null) ...[
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: Color(0xFFFF6B6B),
+                  fontSize: 12.5,
+                  height: 1.5,
+                  fontFamily: 'ThmanyahSans',
+                ),
+              ),
+              const SizedBox(height: 14),
+            ],
+            SizedBox(
+              height: 52,
+              width: double.infinity,
+              child: ElevatedButton(
+                onPressed: _busy ? null : _activate,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.black,
+                  disabledBackgroundColor: AppColors.surface,
+                  shape: const StadiumBorder(),
+                ),
+                child: _busy
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.4),
+                      )
+                    : const Text(
+                        'تفعيل الاشتراك',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                          fontFamily: 'ThmanyahSans',
+                        ),
+                      ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextButton(
+              onPressed: _busy ? null : _signOut,
+              child: const Text(
+                'تسجيل الخروج',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontFamily: 'ThmanyahSans',
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSteps() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        _stepDot('البيانات', done: true),
+        _stepLine(),
+        _stepDot('البروفايل', done: true),
+        _stepLine(),
+        _stepDot('الاشتراك', active: true),
+      ],
+    );
+  }
+
+  Widget _stepDot(String label, {bool done = false, bool active = false}) {
+    final color = active || done ? AppColors.primary : AppColors.border;
+    return Column(
+      children: [
+        Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: done ? color : Colors.transparent,
+            shape: BoxShape.circle,
+            border: Border.all(color: color, width: 2),
+          ),
+          child: done
+              ? const Icon(CupertinoIcons.checkmark_alt, size: 15, color: Colors.black)
+              : active
+              ? const Icon(CupertinoIcons.chevron_forward, size: 13, color: AppColors.primary)
+              : null,
+        ),
+        const SizedBox(height: 6),
+        Text(
+          label,
+          style: TextStyle(
+            color: active ? AppColors.textPrimary : AppColors.textMuted,
+            fontSize: 10.5,
+            fontFamily: 'ThmanyahSans',
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _stepLine() => Container(
+    width: 34,
+    height: 2,
+    margin: const EdgeInsets.only(bottom: 18),
+    color: AppColors.border,
+  );
+}

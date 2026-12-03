@@ -415,7 +415,10 @@ class _SubscriptionGateState extends State<SubscriptionGate>
                             enableSuggestions: false,
                             maxLength: 15,
                             decoration: InputDecoration(
-                              hintText: 'MJ-XXXXX-XXXXX / MJ-TRAIL-XXXXX',
+                              hintText: 'أدخل كود الاشتراك',
+                              helperText:
+                                  'مثال: MJ-ABCDE-12345 أو MJ-TRAIL-ABCDE',
+                              helperMaxLines: 1,
                               labelText: expired
                                   ? 'كود التجديد'
                                   : 'كود الاشتراك',
