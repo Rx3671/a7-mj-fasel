@@ -10,7 +10,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   Widget _buildLoadingState() {
     final episodeLabel = _episodeLine() ?? _fallbackEpisodeLabel();
 
-    final title = MirrorStreamService.displayTitle(widget.title ?? _watchData?.title ?? '');
+    final title = MirrorStreamService.displayTitle(
+      widget.title ?? _watchData?.title ?? '',
+    );
     final poster = widget.posterUrl ?? _watchData?.posterUrl;
 
     return Stack(
@@ -38,22 +40,24 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                     _PulsingTitle(
                       text: title,
                       // A loading screen is mostly empty, so the name carries it.
-                      fontSize: MediaQuery.sizeOf(context).width < 600 ? 24 : 30,
+                      fontSize: MediaQuery.sizeOf(context).width < 600
+                          ? 24
+                          : 30,
                     ),
                   if (title.isNotEmpty) const SizedBox(height: 6),
-                Text(
-                  episodeLabel,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.55),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w400,
+                  Text(
+                    episodeLabel,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      fontSize: 13,
+                      fontWeight: FontWeight.w400,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 24),
-                const AppLoader(size: AppLoader.small, centered: false),
-              ],
-            ),
+                  const SizedBox(height: 24),
+                  const AppLoader(size: AppLoader.small, centered: false),
+                ],
+              ),
             ),
           ),
         ),
@@ -77,7 +81,6 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   // ==============================================================
   // ERROR STATE
   // ==============================================================
-
 
   /// Hop trail from the last mirror resolution, shown small under the message so
   /// a device-only failure reports itself ("http:no-token webview:unsupported").
@@ -207,10 +210,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
 
   /// Title shown in the list row.
   String get _watchlistTitle =>
-      widget.fallbackMovie?.title ??
-      widget.title ??
-      _watchData?.title ??
-      '';
+      widget.fallbackMovie?.title ?? widget.title ?? _watchData?.title ?? '';
 
   Future<void> _refreshWatchlistState() async {
     final saved = await WatchlistStore.contains(_watchlistKey);
@@ -286,7 +286,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     if (number == null || seasons.isEmpty) return null;
 
     for (var i = 0; i < seasons.length; i++) {
-      if (MirrorStreamService.seasonNumberForLabel(seasons[i].name, i) == number) {
+      if (MirrorStreamService.seasonNumberForLabel(seasons[i].name, i) ==
+          number) {
         return seasons[i].id;
       }
     }
@@ -304,9 +305,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     // only used when no episode number is known, because it usually holds just
     // the episode label without the season.
     final episodeLine = _episodeLine();
-    final displaySubtitle = episodeLine ??
-        widget.subtitle ??
-        _watchData?.subtitle;
+    final displaySubtitle =
+        episodeLine ?? widget.subtitle ?? _watchData?.subtitle;
     final safePadding = MediaQuery.of(context).padding;
     final hPad = (safePadding.left > 0 ? safePadding.left : 16.0) + 4;
 
@@ -375,9 +375,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      AppBackButton(
-                        onPressed: _safeExitPlayer,
-                      ),
+                      AppBackButton(onPressed: _safeExitPlayer),
                       _buildIconBtn(
                         CupertinoIcons.settings,
                         _showQualitySelector,
@@ -661,8 +659,11 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         return GestureDetector(
           onHorizontalDragStart: (details) {
             _isSeeking = true;
-            final fraction =
-                (details.localPosition.dx / barWidth).clamp(0.0, 1.0);
+            _onSeekInteractionStarted();
+            final fraction = (details.localPosition.dx / barWidth).clamp(
+              0.0,
+              1.0,
+            );
             setState(() => _seekPosition = fraction);
             _hideControlsTimer?.cancel();
             _startSeekPreview();
@@ -693,6 +694,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
             _startHideControlsTimer();
           },
           onTapDown: (details) {
+            _onSeekInteractionStarted();
             if (duration.inMilliseconds > 0) {
               final percent = (details.localPosition.dx / barWidth).clamp(
                 0.0,
@@ -813,7 +815,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                   ),
                 ),
               )
-            else if ((widget.posterUrl ?? _watchData?.posterUrl ?? '').isNotEmpty)
+            else if ((widget.posterUrl ?? _watchData?.posterUrl ?? '')
+                .isNotEmpty)
               AppCachedImage(
                 imageUrl: widget.posterUrl ?? _watchData!.posterUrl!,
                 fit: BoxFit.cover,
@@ -1041,10 +1044,20 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         final titleId = HtmlParser.extractIdFromUrl(titleUrl) ?? titleUrl;
         episodes = await widget.service.fetchSeasonEpisodes(
           titleId,
-          seasons.asMap().entries.firstWhere(
-            (entry) => MirrorStreamService.seasonNumberForLabel(entry.value.name, entry.key) == widget.season,
-            orElse: () => seasons.asMap().entries.first,
-          ).value.id,
+          seasons
+              .asMap()
+              .entries
+              .firstWhere(
+                (entry) =>
+                    MirrorStreamService.seasonNumberForLabel(
+                      entry.value.name,
+                      entry.key,
+                    ) ==
+                    widget.season,
+                orElse: () => seasons.asMap().entries.first,
+              )
+              .value
+              .id,
         );
       }
       if (!mounted) return;
@@ -1133,14 +1146,16 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     // Which season the sheet opens on. The number handed to the player is the
     // authority: matching it by label or by position keeps the current episode
     // highlighted instead of jumping to season 1.
-    String? selectedSeasonId = _seasonIdFor(widget.season) ??
+    String? selectedSeasonId =
+        _seasonIdFor(widget.season) ??
         _watchData?.watchHistorySeason ??
         (seasons.isNotEmpty ? seasons.first.id : null);
     int? selectedSeasonNumber = widget.season;
     final selectedIndex = seasons.indexWhere((s) => s.id == selectedSeasonId);
     if (selectedIndex >= 0) {
       selectedSeasonNumber = MirrorStreamService.seasonNumberForLabel(
-        seasons[selectedIndex].name, selectedIndex,
+        seasons[selectedIndex].name,
+        selectedIndex,
       );
     }
     bool isLoadingEpisodes = false;
@@ -1157,7 +1172,10 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
           // جلب الحلقات بشكل تلقائي إذا كانت القائمة فارغة عند الفتح الأول
-          if (currentEpisodes.isEmpty && selectedSeasonId != null && !isLoadingEpisodes && !attemptedSeasons.contains(selectedSeasonId)) {
+          if (currentEpisodes.isEmpty &&
+              selectedSeasonId != null &&
+              !isLoadingEpisodes &&
+              !attemptedSeasons.contains(selectedSeasonId)) {
             final requestedId = selectedSeasonId!;
             attemptedSeasons.add(requestedId);
             isLoadingEpisodes = true;
@@ -1165,19 +1183,20 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               widget.service
                   .fetchSeasonEpisodes(titleId, requestedId)
                   .then((eps) {
-                if (ctx.mounted && selectedSeasonId == requestedId) {
-                  setModalState(() {
-                    currentEpisodes = eps;
-                    isLoadingEpisodes = false;
+                    if (ctx.mounted && selectedSeasonId == requestedId) {
+                      setModalState(() {
+                        currentEpisodes = eps;
+                        isLoadingEpisodes = false;
+                      });
+                    }
+                  })
+                  .catchError((_) {
+                    if (ctx.mounted && selectedSeasonId == requestedId) {
+                      setModalState(() {
+                        isLoadingEpisodes = false;
+                      });
+                    }
                   });
-                }
-              }).catchError((_) {
-                if (ctx.mounted && selectedSeasonId == requestedId) {
-                  setModalState(() {
-                    isLoadingEpisodes = false;
-                  });
-                }
-              });
             });
           }
 
@@ -1187,9 +1206,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
               child: Stack(
                 children: [
-                  Positioned.fill(
-                    child: Container(color: AppColors.surface),
-                  ),
+                  Positioned.fill(child: Container(color: AppColors.surface)),
                   Container(
                     constraints: BoxConstraints(
                       maxHeight: MediaQuery.of(context).size.height * 0.72,
@@ -1202,125 +1219,136 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                       border: Border.all(color: AppColors.border),
                     ),
                     child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(height: 12),
-                  Container(
-                    width: 40,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.circular(2.5),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'قائمة الحلقات',
-                    style: TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Expanded(
-                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        // Seasons as one horizontal chip row instead of a
-                        // second column: the split layout was cramped on phones
-                        // and the season names wrapped badly.
-                        if (seasons.isNotEmpty)
-                          SizedBox(
-                            height: 40,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                              ),
-                              itemCount: seasons.length,
-                              separatorBuilder: (_, __) =>
-                                  const SizedBox(width: 8),
-                              itemBuilder: (context, index) {
-                                final season = seasons[index];
-                                final isSelected =
-                                    selectedSeasonId == season.id ||
-                                    (selectedSeasonId == null && index == 0);
-                                return _buildSeasonChip(
-                                  season,
-                                  isSelected,
-                                  () async {
-                                    if (season.id == selectedSeasonId) return;
-                                    if (titleId.isEmpty) {
-                                      TopNotification.show(
-                                        context,
-                                        message: 'تعذر تحديد رقم المسلسل',
-                                        type: NotificationType.warning,
-                                      );
-                                      return;
-                                    }
-                                    setModalState(() {
-                                      selectedSeasonId = season.id;
-                                      selectedSeasonNumber =
-                                          MirrorStreamService
-                                              .seasonNumberForLabel(
-                                                season.name,
-                                                index,
-                                              );
-                                      currentEpisodes = [];
-                                      isLoadingEpisodes = true;
-                                    });
-                                    final newEpisodes = await widget.service
-                                        .fetchSeasonEpisodes(titleId, season.id);
-                                    if (ctx.mounted &&
-                                        selectedSeasonId == season.id) {
-                                      setModalState(() {
-                                        currentEpisodes = newEpisodes;
-                                        isLoadingEpisodes = false;
-                                      });
-                                    }
-                                  },
-                                );
-                              },
-                            ),
+                        const SizedBox(height: 12),
+                        Container(
+                          width: 40,
+                          height: 5,
+                          decoration: BoxDecoration(
+                            color: Colors.white24,
+                            borderRadius: BorderRadius.circular(2.5),
                           ),
-                        const SizedBox(height: 8),
+                        ),
+                        const SizedBox(height: 16),
+                        const Text(
+                          'قائمة الحلقات',
+                          style: TextStyle(
+                            color: AppColors.textPrimary,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 20),
                         Expanded(
-                          child: isLoadingEpisodes
-                              ? const Center(
-                                  child: AppLoader(size: AppLoader.small),
-                                )
-                              : currentEpisodes.isEmpty
-                              ? const Center(
-                                  child: Text(
-                                    'لا توجد حلقات لهذا الموسم',
-                                    style: TextStyle(
-                                      color: AppColors.textMuted,
-                                      fontSize: 13,
+                          child: Column(
+                            children: [
+                              // Seasons as one horizontal chip row instead of a
+                              // second column: the split layout was cramped on phones
+                              // and the season names wrapped badly.
+                              if (seasons.isNotEmpty)
+                                SizedBox(
+                                  height: 40,
+                                  child: ListView.separated(
+                                    scrollDirection: Axis.horizontal,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
                                     ),
+                                    itemCount: seasons.length,
+                                    separatorBuilder: (_, __) =>
+                                        const SizedBox(width: 8),
+                                    itemBuilder: (context, index) {
+                                      final season = seasons[index];
+                                      final isSelected =
+                                          selectedSeasonId == season.id ||
+                                          (selectedSeasonId == null &&
+                                              index == 0);
+                                      return _buildSeasonChip(
+                                        season,
+                                        isSelected,
+                                        () async {
+                                          if (season.id == selectedSeasonId)
+                                            return;
+                                          if (titleId.isEmpty) {
+                                            TopNotification.show(
+                                              context,
+                                              message: 'تعذر تحديد رقم المسلسل',
+                                              type: NotificationType.warning,
+                                            );
+                                            return;
+                                          }
+                                          setModalState(() {
+                                            selectedSeasonId = season.id;
+                                            selectedSeasonNumber =
+                                                MirrorStreamService.seasonNumberForLabel(
+                                                  season.name,
+                                                  index,
+                                                );
+                                            currentEpisodes = [];
+                                            isLoadingEpisodes = true;
+                                          });
+                                          final newEpisodes = await widget
+                                              .service
+                                              .fetchSeasonEpisodes(
+                                                titleId,
+                                                season.id,
+                                              );
+                                          if (ctx.mounted &&
+                                              selectedSeasonId == season.id) {
+                                            setModalState(() {
+                                              currentEpisodes = newEpisodes;
+                                              isLoadingEpisodes = false;
+                                            });
+                                          }
+                                        },
+                                      );
+                                    },
                                   ),
-                                )
-                              : ListView.builder(
-                                  padding: EdgeInsets.fromLTRB(
-                                    16,
-                                    0,
-                                    16,
-                                    MediaQuery.of(context).padding.bottom + 16,
-                                  ),
-                                  physics: const BouncingScrollPhysics(),
-                                  itemCount: currentEpisodes.length,
-                                  itemBuilder: (context, index) {
-                                    final ep = currentEpisodes[index];
-                                    final isCurrent =
-                                        ep.watchUrl == widget.watchUrl;
-                                    return _buildEpisodeSplitItem(
-                                      ep,
-                                      isCurrent,
-                                      ctx,
-                                      setModalState,
-                                      selectedSeasonNumber,
-                                    );
-                                  },
                                 ),
+                              const SizedBox(height: 8),
+                              Expanded(
+                                child: isLoadingEpisodes
+                                    ? const Center(
+                                        child: AppLoader(size: AppLoader.small),
+                                      )
+                                    : currentEpisodes.isEmpty
+                                    ? const Center(
+                                        child: Text(
+                                          'لا توجد حلقات لهذا الموسم',
+                                          style: TextStyle(
+                                            color: AppColors.textMuted,
+                                            fontSize: 13,
+                                          ),
+                                        ),
+                                      )
+                                    : ListView.builder(
+                                        padding: EdgeInsets.fromLTRB(
+                                          16,
+                                          0,
+                                          16,
+                                          MediaQuery.of(
+                                                context,
+                                              ).padding.bottom +
+                                              16,
+                                        ),
+                                        physics: const BouncingScrollPhysics(),
+                                        itemCount: currentEpisodes.length,
+                                        itemBuilder: (context, index) {
+                                          final ep = currentEpisodes[index];
+                                          final isCurrent =
+                                              ep.watchUrl == widget.watchUrl;
+                                          return _buildEpisodeSplitItem(
+                                            ep,
+                                            isCurrent,
+                                            ctx,
+                                            setModalState,
+                                            selectedSeasonNumber,
+                                          );
+                                        },
+                                      ),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -1328,23 +1356,16 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 ],
               ),
             ),
-           ],
-          ),
-         ),
-        );
-      },
-    ),
-  );
+          );
+        },
+      ),
+    );
     sheet.whenComplete(() {
       _episodesSheetOpen = false;
     });
   }
 
-  Widget _buildSeasonChip(
-    Season season,
-    bool isSelected,
-    VoidCallback onTap,
-  ) {
+  Widget _buildSeasonChip(Season season, bool isSelected, VoidCallback onTap) {
     return Center(
       child: Material(
         color: Colors.transparent,
@@ -1368,9 +1389,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: isSelected
-                    ? AppColors.primary
-                    : AppColors.textSecondary,
+                color: isSelected ? AppColors.primary : AppColors.textSecondary,
                 fontSize: 12.5,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                 fontFamily: 'ThmanyahSans',
@@ -1402,9 +1421,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: isCurrent
-                  ? AppColors.surfaceElevated
-                  : Colors.transparent,
+              color: isCurrent ? AppColors.surfaceElevated : Colors.transparent,
               borderRadius: BorderRadius.circular(AppRadius.md),
               border: Border.all(
                 color: isCurrent
@@ -1486,6 +1503,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       ),
     );
   }
+
   // ignore: unused_element
   Widget _buildSettingsSplitItem({
     required String label,
@@ -1519,9 +1537,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 if (icon != null) ...[
                   Icon(
                     icon,
-                    color: isSelected
-                        ? AppColors.primary
-                        : AppColors.textMuted,
+                    color: isSelected ? AppColors.primary : AppColors.textMuted,
                     size: 16,
                   ),
                   const SizedBox(width: 8),
@@ -1625,7 +1641,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     for (final entry in websiteQualities.entries) {
       final k = entry.key;
       if (k.startsWith('_')) continue;
-      if (k.toLowerCase() != 'auto' && k != 'تلقائي') qualities[k] = entry.value;
+      if (k.toLowerCase() != 'auto' && k != 'تلقائي')
+        qualities[k] = entry.value;
     }
     final activeQuality = _currentQualityLabel.toLowerCase() == 'auto'
         ? 'تلقائي'
@@ -1656,9 +1673,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
             child: Text(
               label,
               style: TextStyle(
-                color: selected
-                    ? AppColors.primary
-                    : AppColors.textSecondary,
+                color: selected ? AppColors.primary : AppColors.textSecondary,
                 fontSize: 13,
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                 fontFamily: 'ThmanyahSans',
@@ -1826,7 +1841,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       return;
     }
 
-    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    final isLandscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
 
     Navigator.push(
       context,
@@ -1843,11 +1859,14 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
                 child: Center(
                   child: GestureDetector(
-                    onTap: () {}, // Stop propagation to prevent closing card on inner taps
+                    onTap:
+                        () {}, // Stop propagation to prevent closing card on inner taps
                     child: Container(
                       margin: const EdgeInsets.symmetric(horizontal: 24),
                       constraints: BoxConstraints(
-                        maxWidth: isLandscape ? 280.0 : (context.isPhone ? 300.0 : 380.0),
+                        maxWidth: isLandscape
+                            ? 280.0
+                            : (context.isPhone ? 300.0 : 380.0),
                         maxHeight: MediaQuery.of(context).size.height * 0.75,
                       ),
                       decoration: BoxDecoration(
@@ -1870,7 +1889,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                         child: Stack(
                           children: [
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -1894,128 +1915,240 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                                           ...downloadOptions.map((opt) {
                                             return Container(
                                               width: double.infinity,
-                                              margin: const EdgeInsets.symmetric(
-                                                vertical: 3.5,
-                                              ),
+                                              margin:
+                                                  const EdgeInsets.symmetric(
+                                                    vertical: 3.5,
+                                                  ),
                                               child: InkWell(
-                                                borderRadius: BorderRadius.circular(10),
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
                                                 onTap: () {
                                                   Navigator.pop(context);
                                                   _startDownload(opt);
                                                 },
-                                                child: Builder(builder: (context) {
-                                                   var displayLabel = opt.qualityLabel;
-                                                   String? displaySize = opt.fileSizeText;
+                                                child: Builder(
+                                                  builder: (context) {
+                                                    var displayLabel =
+                                                        opt.qualityLabel;
+                                                    String? displaySize =
+                                                        opt.fileSizeText;
 
-                                                   if (displaySize == null) {
-                                                     final sizeMatch = RegExp(
-                                                       r'''(?:KB|MB|GB|TB)\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:KB|MB|GB|TB)''',
-                                                       caseSensitive: false,
-                                                     ).firstMatch(displayLabel);
-                                                     
-                                                     if (sizeMatch != null) {
-                                                       displaySize = sizeMatch.group(0);
-                                                       displayLabel = displayLabel.replaceFirst(sizeMatch.group(0)!, '').trim();
-                                                       displayLabel = displayLabel.replaceAll(RegExp(r'\(\s*\)'), '').trim();
-                                                       displayLabel = displayLabel.replaceAll(RegExp(r'\[\s*\]'), '').trim();
-                                                       displayLabel = displayLabel.replaceAll(RegExp(r'\s*-\s*$'), '').trim();
-                                                     }
-                                                   }
+                                                    if (displaySize == null) {
+                                                      final sizeMatch = RegExp(
+                                                        r'''(?:KB|MB|GB|TB)\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:KB|MB|GB|TB)''',
+                                                        caseSensitive: false,
+                                                      ).firstMatch(displayLabel);
 
-                                                   if (displaySize != null) {
-                                                     final trimmed = displaySize.trim();
-                                                     final numMatch = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(trimmed);
-                                                     final unitMatch = RegExp(r'(KB|MB|GB|TB)', caseSensitive: false).firstMatch(trimmed);
-                                                     
-                                                     if (numMatch != null && unitMatch != null) {
-                                                       final numVal = double.tryParse(numMatch.group(1)!);
-                                                       final unit = unitMatch.group(1)!.toUpperCase();
-                                                       if (numVal != null) {
-                                                         if (unit == 'GB' || unit == 'TB') {
-                                                           displaySize = '${numVal.toStringAsFixed(1)} $unit';
-                                                         } else {
-                                                           displaySize = '${numVal.round()} $unit';
-                                                         }
-                                                       }
-                                                     }
-                                                   }
+                                                      if (sizeMatch != null) {
+                                                        displaySize = sizeMatch
+                                                            .group(0);
+                                                        displayLabel =
+                                                            displayLabel
+                                                                .replaceFirst(
+                                                                  sizeMatch
+                                                                      .group(
+                                                                        0,
+                                                                      )!,
+                                                                  '',
+                                                                )
+                                                                .trim();
+                                                        displayLabel =
+                                                            displayLabel
+                                                                .replaceAll(
+                                                                  RegExp(
+                                                                    r'\(\s*\)',
+                                                                  ),
+                                                                  '',
+                                                                )
+                                                                .trim();
+                                                        displayLabel =
+                                                            displayLabel
+                                                                .replaceAll(
+                                                                  RegExp(
+                                                                    r'\[\s*\]',
+                                                                  ),
+                                                                  '',
+                                                                )
+                                                                .trim();
+                                                        displayLabel =
+                                                            displayLabel
+                                                                .replaceAll(
+                                                                  RegExp(
+                                                                    r'\s*-\s*$',
+                                                                  ),
+                                                                  '',
+                                                                )
+                                                                .trim();
+                                                      }
+                                                    }
 
-                                                   return Container(
-                                                     padding: const EdgeInsets.symmetric(
-                                                       vertical: 7.5,
-                                                       horizontal: 12,
-                                                     ),
-                                                     decoration: BoxDecoration(
-                                                       color: Colors.white.withValues(alpha: 0.05),
-                                                       borderRadius: BorderRadius.circular(10),
-                                                       border: Border.all(
-                                                         color: Colors.white.withValues(alpha: 0.08),
-                                                       ),
-                                                     ),
-                                                     child: Row(
-                                                       crossAxisAlignment: CrossAxisAlignment.center,
-                                                       children: [
-                                                         const Icon(
-                                                           CupertinoIcons.cloud_download,
-                                                           color: Colors.white70,
-                                                           size: 16,
-                                                         ),
-                                                         const SizedBox(width: 8),
-                                                         Expanded(
-                                                           child: Text(
-                                                             displayLabel,
-                                                             textAlign: TextAlign.right,
-                                                             style: const TextStyle(
-                                                               color: Colors.white,
-                                                               fontSize: 12.0,
-                                                               fontWeight: FontWeight.w600,
-                                                               fontFamily: 'ThmanyahSans',
-                                                             ),
-                                                           ),
-                                                         ),
-                                                         if (displaySize != null) ...[
-                                                           const SizedBox(width: 8),
-                                                           Container(
-                                                             padding: const EdgeInsets.symmetric(
-                                                               horizontal: 8,
-                                                               vertical: 3,
-                                                             ),
-                                                             decoration: BoxDecoration(
-                                                               color: Colors.white.withValues(alpha: 0.08),
-                                                               borderRadius: BorderRadius.circular(99),
-                                                               border: Border.all(
-                                                                 color: Colors.white.withValues(alpha: 0.15),
-                                                                 width: 1.0,
-                                                               ),
-                                                             ),
-                                                             child: Row(
-                                                               mainAxisSize: MainAxisSize.min,
-                                                               textDirection: TextDirection.ltr,
-                                                               children: [
-                                                                 const Icon(
-                                                                   CupertinoIcons.arrow_down_to_line_alt,
-                                                                   color: Colors.white70,
-                                                                   size: 11,
-                                                                 ),
-                                                                 const SizedBox(width: 4),
-                                                                 Text(
-                                                                   displaySize,
-                                                                   textDirection: TextDirection.ltr,
-                                                                   style: const TextStyle(
-                                                                     color: Colors.white70,
-                                                                     fontSize: 9.5,
-                                                                     fontWeight: FontWeight.bold,
-                                                                     fontFamily: 'ThmanyahSans',
-                                                                   ),
-                                                                 ),
-                                                               ],
-                                                             ),
-                                                           ),
-                                                         ],
-                                                       ],
-                                                     ),
-                                                   );
-                                                 }),
+                                                    if (displaySize != null) {
+                                                      final trimmed =
+                                                          displaySize.trim();
+                                                      final numMatch = RegExp(
+                                                        r'(\d+(?:\.\d+)?)',
+                                                      ).firstMatch(trimmed);
+                                                      final unitMatch = RegExp(
+                                                        r'(KB|MB|GB|TB)',
+                                                        caseSensitive: false,
+                                                      ).firstMatch(trimmed);
+
+                                                      if (numMatch != null &&
+                                                          unitMatch != null) {
+                                                        final numVal =
+                                                            double.tryParse(
+                                                              numMatch.group(
+                                                                1,
+                                                              )!,
+                                                            );
+                                                        final unit = unitMatch
+                                                            .group(1)!
+                                                            .toUpperCase();
+                                                        if (numVal != null) {
+                                                          if (unit == 'GB' ||
+                                                              unit == 'TB') {
+                                                            displaySize =
+                                                                '${numVal.toStringAsFixed(1)} $unit';
+                                                          } else {
+                                                            displaySize =
+                                                                '${numVal.round()} $unit';
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+
+                                                    return Container(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            vertical: 7.5,
+                                                            horizontal: 12,
+                                                          ),
+                                                      decoration: BoxDecoration(
+                                                        color: Colors.white
+                                                            .withValues(
+                                                              alpha: 0.05,
+                                                            ),
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              10,
+                                                            ),
+                                                        border: Border.all(
+                                                          color: Colors.white
+                                                              .withValues(
+                                                                alpha: 0.08,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                      child: Row(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .center,
+                                                        children: [
+                                                          const Icon(
+                                                            CupertinoIcons
+                                                                .cloud_download,
+                                                            color:
+                                                                Colors.white70,
+                                                            size: 16,
+                                                          ),
+                                                          const SizedBox(
+                                                            width: 8,
+                                                          ),
+                                                          Expanded(
+                                                            child: Text(
+                                                              displayLabel,
+                                                              textAlign:
+                                                                  TextAlign
+                                                                      .right,
+                                                              style: const TextStyle(
+                                                                color: Colors
+                                                                    .white,
+                                                                fontSize: 12.0,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                                fontFamily:
+                                                                    'ThmanyahSans',
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          if (displaySize !=
+                                                              null) ...[
+                                                            const SizedBox(
+                                                              width: 8,
+                                                            ),
+                                                            Container(
+                                                              padding:
+                                                                  const EdgeInsets.symmetric(
+                                                                    horizontal:
+                                                                        8,
+                                                                    vertical: 3,
+                                                                  ),
+                                                              decoration: BoxDecoration(
+                                                                color: Colors
+                                                                    .white
+                                                                    .withValues(
+                                                                      alpha:
+                                                                          0.08,
+                                                                    ),
+                                                                borderRadius:
+                                                                    BorderRadius.circular(
+                                                                      99,
+                                                                    ),
+                                                                border: Border.all(
+                                                                  color: Colors
+                                                                      .white
+                                                                      .withValues(
+                                                                        alpha:
+                                                                            0.15,
+                                                                      ),
+                                                                  width: 1.0,
+                                                                ),
+                                                              ),
+                                                              child: Row(
+                                                                mainAxisSize:
+                                                                    MainAxisSize
+                                                                        .min,
+                                                                textDirection:
+                                                                    TextDirection
+                                                                        .ltr,
+                                                                children: [
+                                                                  const Icon(
+                                                                    CupertinoIcons
+                                                                        .arrow_down_to_line_alt,
+                                                                    color: Colors
+                                                                        .white70,
+                                                                    size: 11,
+                                                                  ),
+                                                                  const SizedBox(
+                                                                    width: 4,
+                                                                  ),
+                                                                  Text(
+                                                                    displaySize,
+                                                                    textDirection:
+                                                                        TextDirection
+                                                                            .ltr,
+                                                                    style: const TextStyle(
+                                                                      color: Colors
+                                                                          .white70,
+                                                                      fontSize:
+                                                                          9.5,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .bold,
+                                                                      fontFamily:
+                                                                          'ThmanyahSans',
+                                                                    ),
+                                                                  ),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ],
+                                                      ),
+                                                    );
+                                                  },
+                                                ),
                                               ),
                                             );
                                           }),
@@ -2058,10 +2191,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
             ),
           ),
         ),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) => FadeTransition(
-          opacity: animation,
-          child: child,
-        ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+            FadeTransition(opacity: animation, child: child),
       ),
     );
   }
@@ -2094,7 +2225,11 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     );
   }
 
-  void _startEpisodeDownloadFlow(Episode ep, BuildContext dialogContext, StateSetter setModalState) async {
+  void _startEpisodeDownloadFlow(
+    Episode ep,
+    BuildContext dialogContext,
+    StateSetter setModalState,
+  ) async {
     if (_loadingEpisodeDownloads.contains(ep.watchUrl)) return;
 
     if (dialogContext.mounted) {
@@ -2321,15 +2456,11 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   void _changeQuality(String newUrl, String newLabel) async {
     if (!mounted || _isChangingQuality) return;
 
-
     _isChangingQuality = true;
     final qualityLoadId = _loadId;
     final previousLabel = _currentQualityLabel;
 
-    VideoLogger.log(
-      PlayerOp.playback,
-      'Changing quality to: $newLabel',
-    );
+    VideoLogger.log(PlayerOp.playback, 'Changing quality to: $newLabel');
 
     final oldController = _controller;
     if (oldController == null) {
@@ -2415,8 +2546,10 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       // fine — exactly what happens on iOS, where the premium edge only serves the
       // master and the quality variant lives on a host the player cannot open.
       // Revert to auto instead of leaving the player on an error screen.
-      final auto = _watchData?.qualities?['تلقائي'] ??
-          _watchData?.qualities?['auto'] ?? _watchData?.streamUrl;
+      final auto =
+          _watchData?.qualities?['تلقائي'] ??
+          _watchData?.qualities?['auto'] ??
+          _watchData?.streamUrl;
       var reverted = false;
       if (auto != null &&
           auto.isNotEmpty &&
@@ -2467,7 +2600,10 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         _currentResolvedStreamUrl = auto;
         setState(() => _currentQualityLabel = 'تلقائي');
         _showQualityToast('تلقائي (auto)', switched: true);
-        VideoLogger.log(PlayerOp.playback, 'Quality fallback to auto after failure');
+        VideoLogger.log(
+          PlayerOp.playback,
+          'Quality fallback to auto after failure',
+        );
         // The auto controller replaced the old one: release the old now.
         _disposeController(oldController);
       } else {
@@ -2732,9 +2868,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               decoration: BoxDecoration(
                 color: const Color(0xFF1C1C1E).withValues(alpha: 0.92),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(
-                  color: Colors.white.withValues(alpha: 0.10),
-                ),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
                 boxShadow: [
                   BoxShadow(
                     color: Colors.black.withValues(alpha: 0.35),
@@ -2760,7 +2894,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                             value: (_autoplayCountdown / total).clamp(0.0, 1.0),
                             strokeWidth: 2.4,
                             color: AppColors.primary,
-                            backgroundColor: Colors.white.withValues(alpha: 0.12),
+                            backgroundColor: Colors.white.withValues(
+                              alpha: 0.12,
+                            ),
                           ),
                         ),
                         Text(
@@ -2990,9 +3126,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
-          color: isPrimary
-              ? Colors.white
-              : Colors.white.withValues(alpha: 0.1),
+          color: isPrimary ? Colors.white : Colors.white.withValues(alpha: 0.1),
           borderRadius: BorderRadius.circular(6),
         ),
         child: Row(
@@ -3021,7 +3155,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   void _showCastDeviceSelector() {
     _setControlsVisible(true);
     _hideControlsTimer?.cancel();
-    
+
     // Start SSDP discovery
     CastService().startDiscovery();
 
@@ -3034,17 +3168,19 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         return StatefulBuilder(
           builder: (context, setModalState) {
             final castService = CastService();
-            
+
             void onServiceUpdated() {
               if (ctx.mounted) {
                 setModalState(() {});
               }
             }
-            
+
             castService.addListener(onServiceUpdated);
-            
+
             return ClipRRect(
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(20),
+              ),
               child: BackdropFilter(
                 filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
                 child: Container(
@@ -3053,111 +3189,161 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                   ),
                   decoration: BoxDecoration(
                     color: const Color(0xFF1C1C1E).withValues(alpha: 0.9),
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-                    border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(20),
+                    ),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.08),
+                    ),
                   ),
                   child: Material(
                     type: MaterialType.transparency,
                     child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const SizedBox(height: 12),
-                      Container(
-                        width: 36,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.white24,
-                          borderRadius: BorderRadius.circular(2),
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(height: 12),
+                        Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: Colors.white24,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(Icons.cast, color: Colors.white, size: 20),
-                          const SizedBox(width: 8),
-                          const Text(
-                            'البث على الشاشة (Cast)',
-                            style: TextStyle(
+                        const SizedBox(height: 14),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(
+                              Icons.cast,
                               color: Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              fontFamily: 'ThmanyahSans',
+                              size: 20,
+                            ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'البث على الشاشة (Cast)',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'ThmanyahSans',
+                              ),
+                            ),
+                            if (castService.isSearching) ...[
+                              const SizedBox(width: 10),
+                              const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: AppLoader(
+                                  size: AppLoader.tiny,
+                                  centered: false,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        if (castService.isCasting &&
+                            castService.connectedDevice != null) ...[
+                          ListTile(
+                            leading: Icon(
+                              Icons.cast_connected,
+                              color: Colors.white,
+                            ),
+                            title: Text(
+                              castService.connectedDevice!.name,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            subtitle: const Text(
+                              'متصل حالياً',
+                              style: TextStyle(
+                                color: Colors.green,
+                                fontSize: 12,
+                              ),
+                            ),
+                            trailing: CupertinoButton(
+                              padding: EdgeInsets.zero,
+                              onPressed: () {
+                                castService.disconnect();
+                                Navigator.pop(ctx);
+                                _startHideControlsTimer();
+                              },
+                              child: const Text(
+                                'إلغاء الاتصال',
+                                style: TextStyle(
+                                  color: Colors.redAccent,
+                                  fontSize: 13,
+                                ),
+                              ),
                             ),
                           ),
-                          if (castService.isSearching) ...[
-                            const SizedBox(width: 10),
-                            const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: AppLoader(size: AppLoader.tiny, centered: false),
-                            )
-                          ]
+                          const Divider(color: Colors.white10),
                         ],
-                      ),
-                      const SizedBox(height: 16),
-                      if (castService.isCasting && castService.connectedDevice != null) ...[
-                        ListTile(
-                          leading: Icon(Icons.cast_connected, color: Colors.white),
-                          title: Text(
-                            castService.connectedDevice!.name,
-                            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                        if (castService.devices.isEmpty &&
+                            !castService.isSearching)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 32.0),
+                            child: Text(
+                              'لم يتم العثور على شاشات متصلة بالشبكة',
+                              style: TextStyle(
+                                color: Colors.white54,
+                                fontSize: 14,
+                              ),
+                            ),
+                          )
+                        else if (castService.devices.isEmpty &&
+                            castService.isSearching)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 32.0),
+                            child: Text(
+                              'جاري البحث عن الشاشات القريبة...',
+                              style: TextStyle(
+                                color: Colors.white54,
+                                fontSize: 14,
+                              ),
+                            ),
+                          )
+                        else
+                          Flexible(
+                            child: ListView.builder(
+                              shrinkWrap: true,
+                              itemCount: castService.devices.length,
+                              itemBuilder: (context, index) {
+                                final device = castService.devices[index];
+                                final isCurrent =
+                                    castService.connectedDevice?.id ==
+                                    device.id;
+
+                                if (isCurrent) return const SizedBox.shrink();
+
+                                return ListTile(
+                                  leading: const Icon(
+                                    Icons.tv,
+                                    color: Colors.white60,
+                                  ),
+                                  title: Text(
+                                    device.name,
+                                    style: const TextStyle(color: Colors.white),
+                                  ),
+                                  trailing: const Icon(
+                                    CupertinoIcons.chevron_forward,
+                                    color: Colors.white30,
+                                    size: 16,
+                                  ),
+                                  onTap: () async {
+                                    Navigator.pop(ctx);
+                                    _startCastFlow(device);
+                                  },
+                                );
+                              },
+                            ),
                           ),
-                          subtitle: const Text('متصل حالياً', style: TextStyle(color: Colors.green, fontSize: 12)),
-                          trailing: CupertinoButton(
-                            padding: EdgeInsets.zero,
-                            onPressed: () {
-                              castService.disconnect();
-                              Navigator.pop(ctx);
-                              _startHideControlsTimer();
-                            },
-                            child: const Text('إلغاء الاتصال', style: TextStyle(color: Colors.redAccent, fontSize: 13)),
-                          ),
-                        ),
-                        const Divider(color: Colors.white10),
+                        const SizedBox(height: 20),
                       ],
-                      if (castService.devices.isEmpty && !castService.isSearching)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 32.0),
-                          child: Text(
-                            'لم يتم العثور على شاشات متصلة بالشبكة',
-                            style: TextStyle(color: Colors.white54, fontSize: 14),
-                          ),
-                        )
-                      else if (castService.devices.isEmpty && castService.isSearching)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 32.0),
-                          child: Text(
-                            'جاري البحث عن الشاشات القريبة...',
-                            style: TextStyle(color: Colors.white54, fontSize: 14),
-                          ),
-                        )
-                      else
-                        Flexible(
-                          child: ListView.builder(
-                            shrinkWrap: true,
-                            itemCount: castService.devices.length,
-                            itemBuilder: (context, index) {
-                              final device = castService.devices[index];
-                              final isCurrent = castService.connectedDevice?.id == device.id;
-                              
-                              if (isCurrent) return const SizedBox.shrink();
-                              
-                              return ListTile(
-                                leading: const Icon(Icons.tv, color: Colors.white60),
-                                title: Text(device.name, style: const TextStyle(color: Colors.white)),
-                                trailing: const Icon(CupertinoIcons.chevron_forward, color: Colors.white30, size: 16),
-                                onTap: () async {
-                                  Navigator.pop(ctx);
-                                  _startCastFlow(device);
-                                },
-                              );
-                            },
-                          ),
-                        ),
-                      const SizedBox(height: 20),
-                    ],
-                  ),
+                    ),
                   ),
                 ),
               ),
@@ -3181,11 +3367,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(
-              Icons.cast_connected,
-              color: Colors.white,
-              size: 80,
-            ),
+            Icon(Icons.cast_connected, color: Colors.white, size: 80),
             const SizedBox(height: 20),
             Text(
               'جاري البث اللاسلكي',
@@ -3240,8 +3422,7 @@ class LoadingAnimationBackground extends StatefulWidget {
       LoadingAnimationBackgroundState();
 }
 
-class LoadingAnimationBackgroundState
-    extends State<LoadingAnimationBackground>
+class LoadingAnimationBackgroundState extends State<LoadingAnimationBackground>
     with SingleTickerProviderStateMixin {
   late AnimationController _controller;
 
@@ -3335,10 +3516,7 @@ class _PulsingTitleState extends State<_PulsingTitle>
         final t = Curves.easeInOut.transform(_controller.value);
         return Opacity(
           opacity: 0.70 + (t * 0.30),
-          child: Transform.scale(
-            scale: 0.97 + (t * 0.055),
-            child: child,
-          ),
+          child: Transform.scale(scale: 0.97 + (t * 0.055), child: child),
         );
       },
       child: Text(
@@ -3357,4 +3535,3 @@ class _PulsingTitleState extends State<_PulsingTitle>
     );
   }
 }
-

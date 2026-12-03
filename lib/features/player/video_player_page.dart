@@ -1604,24 +1604,26 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // server's cue is ignored — it could fire minutes before the end (some
     // titles carry cue≈0, which showed "next episode" mid-episode). The alert
     // appears only in the last 3 %, the same signal that marks the title
-    // watched.
-    if (_nextEpisodeUrl != null && controller.value.duration > Duration.zero) {
-      final durationMs = controller.value.duration.inMilliseconds;
-      final positionMs = controller.value.position.inMilliseconds;
-      final cueMs = (durationMs * (1 - ResumeStore.finishedFraction)).round();
-      final shouldShow = positionMs >= cueMs;
-      if (shouldShow != _showNextEpisode) {
-        _showNextEpisode = shouldShow;
-        needsRebuild = true;
-        if (shouldShow) {
-          _nextEpAnimController.forward();
-          if (!_autoplayCancelled) {
-            _startAutoplayCountdown();
+    // watched. While the timeline is being dragged it stays hidden and is
+    // re-evaluated from the real position after the seek lands.
+    if (!_isSeeking && _nextEpisodeUrl != null) {
+      final duration = controller.value.duration;
+      if (duration > Duration.zero) {
+        final cue = ResumeStore.nextEpisodeCue(duration);
+        final shouldShow = controller.value.position >= cue;
+        if (shouldShow != _showNextEpisode) {
+          _showNextEpisode = shouldShow;
+          needsRebuild = true;
+          if (shouldShow) {
+            _nextEpAnimController.forward();
+            if (!_autoplayCancelled) {
+              _startAutoplayCountdown();
+            }
+          } else {
+            _nextEpAnimController.reverse();
+            _cancelAutoplayTimer();
+            _showAutoplay = false;
           }
-        } else {
-          _nextEpAnimController.reverse();
-          _cancelAutoplayTimer();
-          _showAutoplay = false;
         }
       }
     }
@@ -1988,6 +1990,21 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // against a duration that actually exists.
     if (duration > Duration.zero && target > duration) target = duration;
     controller.seekTo(target);
+  }
+
+  /// Hides the «الحلقة التالية» prompt the moment the viewer grabs the
+  /// timeline. The old position could still be past the cue while the thumb is
+  /// somewhere else; after the seek lands [_onVideoUpdate] re-evaluates from the
+  /// real position.
+  void _onSeekInteractionStarted() {
+    if (!_showNextEpisode && !_showAutoplay) return;
+    _nextEpAnimController.reverse();
+    _cancelAutoplayTimer();
+    if (!mounted) return;
+    setState(() {
+      _showNextEpisode = false;
+      _showAutoplay = false;
+    });
   }
 
   void _onDoubleTapLeft() {

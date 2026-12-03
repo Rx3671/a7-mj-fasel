@@ -78,7 +78,8 @@ class ResumeEntry {
       isSeries: raw['series'] as bool? ?? true,
       positionMs: (raw['pos'] as num?)?.toInt() ?? 0,
       durationMs: (raw['dur'] as num?)?.toInt() ?? 0,
-      updatedAt: DateTime.tryParse(raw['at']?.toString() ?? '') ??
+      updatedAt:
+          DateTime.tryParse(raw['at']?.toString() ?? '') ??
           DateTime.fromMillisecondsSinceEpoch(0),
     );
   }
@@ -109,7 +110,10 @@ class ResumeStore {
 
   static Future<T> _mutate<T>(Future<T> Function() update) {
     final next = _pendingWrite.then((_) => update());
-    _pendingWrite = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    _pendingWrite = next.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
     return next;
   }
 
@@ -157,6 +161,19 @@ class ResumeStore {
     return entry.fraction >= nearEndFraction;
   }
 
+  /// Position from which the player may offer the next episode.
+  ///
+  /// It is [finishedFraction] of the duration — the same point that counts the
+  /// title as watched — so the hint can never appear mid-episode. (The player
+  /// used `1 - finishedFraction` here once; that put the cue at 3 % and showed
+  /// «الحلقة التالية» after the first few seconds or after any seek.)
+  static Duration nextEpisodeCue(Duration duration) {
+    if (duration <= Duration.zero) return Duration.zero;
+    return Duration(
+      milliseconds: (duration.inMilliseconds * finishedFraction).ceil(),
+    );
+  }
+
   static const int maxEntries = 60;
 
   static String buildKey(String title, int? season, int? episode) {
@@ -177,7 +194,11 @@ class ResumeStore {
   }
 
   static String _entryKey(
-    String title, int? season, int? episode, String? watchUrl, bool isSeries,
+    String title,
+    int? season,
+    int? episode,
+    String? watchUrl,
+    bool isSeries,
   ) {
     final key = buildKey(title, season, episode);
     final url = _watchIdentity(watchUrl);
@@ -236,9 +257,7 @@ class ResumeStore {
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       entries
         ..clear()
-        ..addEntries(
-          sorted.take(maxEntries).map((e) => MapEntry(e.key, e)),
-        );
+        ..addEntries(sorted.take(maxEntries).map((e) => MapEntry(e.key, e)));
     }
 
     // Local write first (fast, always), then the upload queue. The cloud is not
@@ -289,8 +308,11 @@ class ResumeStore {
   }) async {
     if (!await isEnabled()) return null;
     final entry = await entryFor(
-      title: title, season: season, episode: episode,
-      watchUrl: watchUrl, isSeries: isSeries,
+      title: title,
+      season: season,
+      episode: episode,
+      watchUrl: watchUrl,
+      isSeries: isSeries,
     );
     if (entry == null) return null;
     if (entry.fraction >= maxFraction) return null;
@@ -314,8 +336,12 @@ class ResumeStore {
       for (final candidate in entries.values) {
         if (candidate.isSeries != isSeries ||
             _watchIdentity(candidate.watchUrl) != url ||
-            (season != null && candidate.season != null && candidate.season != season) ||
-            (episode != null && candidate.episode != null && candidate.episode != episode)) {
+            (season != null &&
+                candidate.season != null &&
+                candidate.season != season) ||
+            (episode != null &&
+                candidate.episode != null &&
+                candidate.episode != episode)) {
           continue;
         }
         if (entry == null || candidate.updatedAt.isAfter(entry.updatedAt)) {
@@ -325,7 +351,8 @@ class ResumeStore {
     }
     if (includeRemoval) {
       final completed = (await _readFinished())[key];
-      if (completed != null && !completed.isFinishedRemoval &&
+      if (completed != null &&
+          !completed.isFinishedRemoval &&
           (entry == null || completed.updatedAt.isAfter(entry.updatedAt))) {
         return completed;
       }
@@ -339,11 +366,12 @@ class ResumeStore {
   static Future<List<ResumeEntry>> all() async {
     final entries = await _read();
     final now = DateTime.now();
-    final list = entries.values
-        .where((e) => e.positionMs >= minMs && !e.isFinished)
-        .where((e) => now.difference(e.updatedAt) <= resumeRetention)
-        .toList()
-      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final list =
+        entries.values
+            .where((e) => e.positionMs >= minMs && !e.isFinished)
+            .where((e) => now.difference(e.updatedAt) <= resumeRetention)
+            .toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return list;
   }
 
@@ -463,7 +491,6 @@ class ResumeStore {
   static int get resumeRetentionDays => resumeRetention.inDays;
   static int get finishedRetentionDays => finishedRetention.inDays;
 
-
   /// Marks a title as finished and drops its resume point.
   ///
   /// The final position and duration are kept on the finished record so the
@@ -489,17 +516,17 @@ class ResumeStore {
     final fromResume = (await _read())[key];
     final previous = fromResume ?? map[key];
     map[key] = ResumeEntry(
-        key: key,
-        title: title.trim(),
-        season: season,
-        episode: episode,
-        posterUrl: posterUrl ?? previous?.posterUrl,
-        watchUrl: watchUrl ?? previous?.watchUrl,
-        isSeries: isSeries,
-        positionMs: position?.inMilliseconds ?? previous?.positionMs ?? 0,
-        durationMs: duration?.inMilliseconds ?? previous?.durationMs ?? 0,
-        updatedAt: DateTime.now(),
-      );
+      key: key,
+      title: title.trim(),
+      season: season,
+      episode: episode,
+      posterUrl: posterUrl ?? previous?.posterUrl,
+      watchUrl: watchUrl ?? previous?.watchUrl,
+      isSeries: isSeries,
+      positionMs: position?.inMilliseconds ?? previous?.positionMs ?? 0,
+      durationMs: duration?.inMilliseconds ?? previous?.durationMs ?? 0,
+      updatedAt: DateTime.now(),
+    );
     await _writeFinished(map);
     final finishedEntry = map[key];
     if (finishedEntry != null) {
@@ -510,12 +537,14 @@ class ResumeStore {
       );
     }
     await _remove(key, syncCloud: false);
-    if (syncCloud) CloudAccount.instance.scheduleDataSync(watchlistChanged: false);
+    if (syncCloud)
+      CloudAccount.instance.scheduleDataSync(watchlistChanged: false);
   });
 
   /// Every finished title, newest first.
-  static Future<List<ResumeEntry>> finished() async =>
-      (await finishedForSync()).where((entry) => !entry.isFinishedRemoval).toList();
+  static Future<List<ResumeEntry>> finished() async => (await finishedForSync())
+      .where((entry) => !entry.isFinishedRemoval)
+      .toList();
 
   static Future<List<ResumeEntry>> finishedForSync() async =>
       (await _readFinished()).values.toList()
@@ -613,9 +642,10 @@ class ResumeStore {
 
   static Future<void> _writeFinished(Map<String, ResumeEntry> entries) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kFinished, jsonEncode(
-      entries.map((key, entry) => MapEntry(key, entry.toJson())),
-    ));
+    await prefs.setString(
+      _kFinished,
+      jsonEncode(entries.map((key, entry) => MapEntry(key, entry.toJson()))),
+    );
   }
 
   static Future<void> unmarkFinished(String key) => _mutate(() async {
@@ -648,32 +678,36 @@ class ResumeStore {
     final existing = await _read();
     final current = existing[entry.key];
     if (current != null && !entry.updatedAt.isAfter(current.updatedAt)) return;
-    final completed = (await finished()).where((e) => e.key == entry.key).firstOrNull;
-    if (completed != null && completed.updatedAt.isAfter(entry.updatedAt)) return;
+    final completed = (await finished())
+        .where((e) => e.key == entry.key)
+        .firstOrNull;
+    if (completed != null && completed.updatedAt.isAfter(entry.updatedAt))
+      return;
     existing[entry.key] = entry;
     // Hydration: restoring from the cloud must not write the same data back.
     await _write(existing, syncCloud: false);
   });
 
   /// Restores a finished entry from the cloud.
-  static Future<void> restoreFinished(Map<String, dynamic> json) => _mutate(() async {
-    final entry = ResumeEntry.fromJson(json);
-    if (entry == null) return;
-    final completed = await _readFinished();
-    final current = completed[entry.key];
-    if (current == null || entry.updatedAt.isAfter(current.updatedAt)) {
-      completed[entry.key] = entry;
-      await _writeFinished(completed);
-    }
-    final latest = completed[entry.key]!;
-    if (latest.isFinishedRemoval) return;
-    final entries = await _read();
-    final resume = entries[entry.key];
-    if (resume != null && !resume.updatedAt.isAfter(latest.updatedAt)) {
-      entries.remove(entry.key);
-      await _write(entries, syncCloud: false);
-    }
-  });
+  static Future<void> restoreFinished(Map<String, dynamic> json) =>
+      _mutate(() async {
+        final entry = ResumeEntry.fromJson(json);
+        if (entry == null) return;
+        final completed = await _readFinished();
+        final current = completed[entry.key];
+        if (current == null || entry.updatedAt.isAfter(current.updatedAt)) {
+          completed[entry.key] = entry;
+          await _writeFinished(completed);
+        }
+        final latest = completed[entry.key]!;
+        if (latest.isFinishedRemoval) return;
+        final entries = await _read();
+        final resume = entries[entry.key];
+        if (resume != null && !resume.updatedAt.isAfter(latest.updatedAt)) {
+          entries.remove(entry.key);
+          await _write(entries, syncCloud: false);
+        }
+      });
   static Future<Map<String, ResumeEntry>> _read() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_kEntries);
@@ -706,6 +740,7 @@ class ResumeStore {
     _changes.add(null);
     // Every local change schedules one coalesced cloud write. Hydration
     // passes syncCloud=false so restoring from the cloud never writes back.
-    if (syncCloud) CloudAccount.instance.scheduleDataSync(watchlistChanged: false);
+    if (syncCloud)
+      CloudAccount.instance.scheduleDataSync(watchlistChanged: false);
   }
 }

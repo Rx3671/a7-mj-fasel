@@ -54,21 +54,26 @@ void main() {
     test('a later save without a URL keeps the stored one', () async {
       await save(watched, url: 'https://site/watch/abc');
       await save(watched + 60);
-      expect((await ResumeStore.all()).single.watchUrl, 'https://site/watch/abc');
+      expect(
+        (await ResumeStore.all()).single.watchUrl,
+        'https://site/watch/abc',
+      );
     });
 
-    test('finds the record by watch URL when the title card is cleaned',
-        () async {
-      await save(watched, url: 'https://site/watch/abc?b=2&a=1');
-      // A server continue-watching card opens with a cleaned title and no
-      // markers; the URL is the only reliable identity left.
-      final found = await ResumeStore.entryForWatchUrl(
-        'https://site/watch/abc?a=1&b=2',
-      );
-      expect(found, isNotNull);
-      expect(found!.positionMs, watched * 1000);
-      expect(found.title, title);
-    });
+    test(
+      'finds the record by watch URL when the title card is cleaned',
+      () async {
+        await save(watched, url: 'https://site/watch/abc?b=2&a=1');
+        // A server continue-watching card opens with a cleaned title and no
+        // markers; the URL is the only reliable identity left.
+        final found = await ResumeStore.entryForWatchUrl(
+          'https://site/watch/abc?a=1&b=2',
+        );
+        expect(found, isNotNull);
+        expect(found!.positionMs, watched * 1000);
+        expect(found.title, title);
+      },
+    );
 
     test('the finished copy keeps the URL too', () async {
       await save(watched, url: 'https://site/watch/abc', poster: 'p.jpg');
@@ -78,17 +83,23 @@ void main() {
       expect(done.posterUrl, 'p.jpg');
     });
 
-    test('different watch URLs keep separate progress for unlabeled episodes', () async {
-      await Future.wait([
-        save(watched, season: null, ep: null, url: '/watch/one'),
-        save(watched + 60, season: null, ep: null, url: '/watch/two'),
-      ]);
-      expect(await ResumeStore.all(), hasLength(2));
-      expect(
-        await ResumeStore.resumeFor(title: title, watchUrl: 'https://site/watch/two'),
-        const Duration(seconds: watched + 60),
-      );
-    });
+    test(
+      'different watch URLs keep separate progress for unlabeled episodes',
+      () async {
+        await Future.wait([
+          save(watched, season: null, ep: null, url: '/watch/one'),
+          save(watched + 60, season: null, ep: null, url: '/watch/two'),
+        ]);
+        expect(await ResumeStore.all(), hasLength(2));
+        expect(
+          await ResumeStore.resumeFor(
+            title: title,
+            watchUrl: 'https://site/watch/two',
+          ),
+          const Duration(seconds: watched + 60),
+        );
+      },
+    );
 
     test('old cloud progress cannot undo a removal', () async {
       await save(watched);
@@ -99,24 +110,30 @@ void main() {
       expect((await ResumeStore.forSync()).single.positionMs, 0);
     });
 
-    test('restoring an older completion preserves a newer playback position', () async {
-      final oldCompletion = ResumeEntry(
-        key: ResumeStore.buildKey(title, null, null),
-        title: title,
-        isSeries: false,
-        watchUrl: '/watch/film',
-        positionMs: 0,
-        durationMs: 0,
-        updatedAt: DateTime.now().subtract(const Duration(days: 1)),
-      );
-      await save(watched, season: null, ep: null, isSeries: false);
-      await ResumeStore.restoreFinished(oldCompletion.toJson());
-      expect((await ResumeStore.all()).single.positionMs, watched * 1000);
-      final completed = (await ResumeStore.finished()).single;
-      expect(completed.isSeries, isFalse);
-      expect(completed.watchUrl, '/watch/film');
-      expect(completed.updatedAt.isAtSameMomentAs(oldCompletion.updatedAt), isTrue);
-    });
+    test(
+      'restoring an older completion preserves a newer playback position',
+      () async {
+        final oldCompletion = ResumeEntry(
+          key: ResumeStore.buildKey(title, null, null),
+          title: title,
+          isSeries: false,
+          watchUrl: '/watch/film',
+          positionMs: 0,
+          durationMs: 0,
+          updatedAt: DateTime.now().subtract(const Duration(days: 1)),
+        );
+        await save(watched, season: null, ep: null, isSeries: false);
+        await ResumeStore.restoreFinished(oldCompletion.toJson());
+        expect((await ResumeStore.all()).single.positionMs, watched * 1000);
+        final completed = (await ResumeStore.finished()).single;
+        expect(completed.isSeries, isFalse);
+        expect(completed.watchUrl, '/watch/film');
+        expect(
+          completed.updatedAt.isAtSameMomentAs(oldCompletion.updatedAt),
+          isTrue,
+        );
+      },
+    );
   });
 
   group('key', () {
@@ -160,15 +177,17 @@ void main() {
       );
     });
 
-    test('records once five minutes is passed, with position and total',
-        () async {
-      await save(watched, total: 3000);
-      final entries = await ResumeStore.all();
-      expect(entries, hasLength(1));
-      expect(entries.single.positionMs, watched * 1000);
-      expect(entries.single.durationMs, 3000 * 1000);
-      expect(entries.single.fraction, closeTo(watched / 3000, 0.001));
-    });
+    test(
+      'records once five minutes is passed, with position and total',
+      () async {
+        await save(watched, total: 3000);
+        final entries = await ResumeStore.all();
+        expect(entries, hasLength(1));
+        expect(entries.single.positionMs, watched * 1000);
+        expect(entries.single.durationMs, 3000 * 1000);
+        expect(entries.single.fraction, closeTo(watched / 3000, 0.001));
+      },
+    );
 
     test('keeps season, episode and poster for the list row', () async {
       await save(watched, season: 6, ep: 3, poster: 'https://cdn/p.jpg');
@@ -179,14 +198,16 @@ void main() {
       expect(entry.title, title);
     });
 
-    test('rewinding below five minutes does not erase saved progress',
-        () async {
-      await save(watched); // recorded at 6 min
-      await save(30); // viewer rewinds to 30 s and closes
-      final entries = await ResumeStore.all();
-      expect(entries, hasLength(1));
-      expect(entries.single.positionMs, watched * 1000);
-    });
+    test(
+      'rewinding below five minutes does not erase saved progress',
+      () async {
+        await save(watched); // recorded at 6 min
+        await save(30); // viewer rewinds to 30 s and closes
+        final entries = await ResumeStore.all();
+        expect(entries, hasLength(1));
+        expect(entries.single.positionMs, watched * 1000);
+      },
+    );
   });
 
   group('resume', () {
@@ -294,28 +315,38 @@ void main() {
       expect(done.durationMs, runtime.inMilliseconds);
     });
 
-    test('watching again below the threshold clears the finished marker',
-        () async {
-      await ResumeStore.markFinished(
-        title: title,
-        season: 1,
-        episode: 2,
-        position: const Duration(minutes: 44),
-        duration: const Duration(minutes: 45),
-      );
-      expect(
-        await ResumeStore.finishedEntryFor(title: title, season: 1, episode: 2),
-        isNotNull,
-      );
+    test(
+      'watching again below the threshold clears the finished marker',
+      () async {
+        await ResumeStore.markFinished(
+          title: title,
+          season: 1,
+          episode: 2,
+          position: const Duration(minutes: 44),
+          duration: const Duration(minutes: 45),
+        );
+        expect(
+          await ResumeStore.finishedEntryFor(
+            title: title,
+            season: 1,
+            episode: 2,
+          ),
+          isNotNull,
+        );
 
-      await save(watched); // 2 minutes: a re-watch, not a completion
+        await save(watched); // 2 minutes: a re-watch, not a completion
 
-      expect(
-        await ResumeStore.finishedEntryFor(title: title, season: 1, episode: 2),
-        isNull,
-      );
-      expect(await ResumeStore.finished(), isEmpty);
-    });
+        expect(
+          await ResumeStore.finishedEntryFor(
+            title: title,
+            season: 1,
+            episode: 2,
+          ),
+          isNull,
+        );
+        expect(await ResumeStore.finished(), isEmpty);
+      },
+    );
   });
 
   group('finished position rule (97 % watched)', () {
@@ -380,6 +411,31 @@ void main() {
         ),
         isFalse,
       );
+    });
+
+    test('the next-episode cue is the same 97 % mark', () {
+      const episode42 = Duration(minutes: 42);
+      final cue = ResumeStore.nextEpisodeCue(episode42);
+      expect(cue.inMilliseconds, (episode42.inMilliseconds * 0.97).round());
+      // The regression: the cue used to sit at 3 % of the duration, so any seek
+      // past the opening seconds revealed «الحلقة التالية».
+      expect(cue, greaterThan(const Duration(minutes: 40)));
+      expect(
+        ResumeStore.isFinishedPosition(cue, episode42),
+        isTrue,
+        reason: 'the hint and the finished mark must agree',
+      );
+      expect(
+        ResumeStore.isFinishedPosition(
+          cue - const Duration(seconds: 30),
+          episode42,
+        ),
+        isFalse,
+      );
+    });
+
+    test('a zero next-episode cue never triggers', () {
+      expect(ResumeStore.nextEpisodeCue(Duration.zero), Duration.zero);
     });
   });
 
