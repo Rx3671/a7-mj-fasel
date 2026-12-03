@@ -12,7 +12,9 @@ class RenewSubscriptionDialog extends StatefulWidget {
 
   final Future<SubscriptionSnapshot> Function(String code) onSubmit;
 
-  static final RegExp codePattern = RegExp(r'^MJ-[A-Z0-9]{5}-[A-Z0-9]{5}$');
+  static final RegExp codePattern = RegExp(
+    r'^MJ-(?:TRAIL-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5})$',
+  );
 
   @override
   State<RenewSubscriptionDialog> createState() =>

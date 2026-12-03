@@ -93,9 +93,12 @@ class _SubscriptionGateState extends State<SubscriptionGate>
   /// rapid taps cannot spend the server's per-email rate limit.
   DateTime? _nextCodeAttemptAt;
 
-  /// Same format the subscription server mints (`MJ-XXXXX-XXXXX`); rejecting a
-  /// malformed code locally avoids pointless network calls.
-  static final RegExp _codePattern = RegExp(r'^MJ-[A-Z0-9]{5}-[A-Z0-9]{5}$');
+  /// Same formats the subscription server mints: the classic `MJ-XXXXX-XXXXX`
+  /// and the three-day trial `MJ-TRAIL-XXXXX`; rejecting a malformed code
+  /// locally avoids pointless network calls, the server stays the authority.
+  static final RegExp _codePattern = RegExp(
+    r'^MJ-(?:TRAIL-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5})$',
+  );
 
   @override
   void initState() {
@@ -412,7 +415,7 @@ class _SubscriptionGateState extends State<SubscriptionGate>
                             enableSuggestions: false,
                             maxLength: 15,
                             decoration: InputDecoration(
-                              hintText: 'MJ-XXXXX-XXXXX',
+                              hintText: 'MJ-XXXXX-XXXXX / MJ-TRAIL-XXXXX',
                               labelText: expired
                                   ? 'كود التجديد'
                                   : 'كود الاشتراك',
