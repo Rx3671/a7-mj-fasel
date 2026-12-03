@@ -18,6 +18,7 @@ import 'package:fasel_plus/core/utils/html_parser.dart';
 import 'package:fasel_plus/core/widgets/app_back_button.dart';
 import 'package:fasel_plus/features/profile/downloads_page.dart';
 import 'package:fasel_plus/features/player/playback_recovery.dart';
+import 'package:fasel_plus/features/player/episode_display_label.dart';
 import 'package:fasel_plus/features/player/video_fit_mode.dart';
 import 'package:fasel_plus/features/profile/subscription_gate.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';

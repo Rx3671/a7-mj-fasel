@@ -1,7 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/widgets/content_column.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
@@ -177,164 +176,6 @@ class _SettingsPageState extends State<SettingsPage> {
     final profile = localProfileOf(account);
     setState(() => _currentProfile = profile);
     widget.onProfileChanged?.call(profile);
-  }
-
-  /// Authorship plate shown at the very bottom, under sign out.
-  ///
-  /// No gold anywhere: the accent belongs to actions, not to a signature. It is
-  /// built from the neutral steps the rest of the app already uses — the raised
-  /// surface, the standard border, white type — so it sits inside the palette
-  /// instead of competing with it.
-  Widget _buildCreditBadge() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSizes.paddingMedium,
-        vertical: AppSizes.paddingSmall,
-      ),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          color: AppColors.surfaceElevated,
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Column(
-          children: [
-            Row(
-              children: [
-                // Seal: plain white mark, no accent colour.
-                Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: Colors.white.withValues(alpha: 0.10),
-                    border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.22),
-                    ),
-                  ),
-                  child: const Icon(
-                    CupertinoIcons.checkmark_seal_fill,
-                    size: 16,
-                    color: AppColors.textPrimary,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                const Expanded(
-                  child: Text(
-                    // The store mark sits on the credit line, not on the button.
-                    'تم تطويره من قبل متجر A7',
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 13,
-                      height: 1.5,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: 'ThmanyahSans',
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-
-            // Hairline in white, fading at both ends.
-            Container(
-              height: 1,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Colors.transparent,
-                    Colors.white.withValues(alpha: 0.20),
-                    Colors.transparent,
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-
-            // Build signature.
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  CupertinoIcons.hammer_fill,
-                  size: 11,
-                  color: AppColors.textSecondary,
-                ),
-                const SizedBox(width: 7),
-                Text(
-                  'build by MJEED',
-                  textDirection: TextDirection.ltr,
-                  style: TextStyle(
-                    color: AppColors.textPrimary.withValues(alpha: 0.88),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 1.8,
-                    fontFamily: 'ThmanyahSans',
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 14),
-
-            // Contact the developer on WhatsApp.
-            SizedBox(
-              width: double.infinity,
-              height: 38,
-              child: OutlinedButton.icon(
-                onPressed: _openDeveloperWhatsApp,
-                icon: const Icon(
-                  CupertinoIcons.chat_bubble_text,
-                  size: 15,
-                  color: AppColors.textPrimary,
-                ),
-                label: const Text(
-                  // The mark belongs to the credit line above, not this button.
-                  'المتجر',
-                  style: TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    fontFamily: 'ThmanyahSans',
-                  ),
-                ),
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(
-                    color: Colors.white.withValues(alpha: 0.22),
-                  ),
-                  shape: const StadiumBorder(),
-                  padding: EdgeInsets.zero,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// Support contact for the store's customers.
-  static const String developerWhatsAppUrl =
-      'https://web.whatsapp.com/send/?phone=966563888398&text&type=phone_number&app_absent=0';
-
-  Future<void> _openDeveloperWhatsApp() async {
-    final uri = Uri.parse(developerWhatsAppUrl);
-    try {
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-        return;
-      }
-    } catch (_) {
-      // Fall through to the notice below.
-    }
-    if (!mounted) return;
-    TopNotification.show(
-      context,
-      title: 'واتساب',
-      message: 'تعذّر فتح واتساب على هذا الجهاز',
-      type: NotificationType.error,
-    );
   }
 
   /// Subscription status + end date, with the renew action under them.
@@ -994,9 +835,6 @@ class _SettingsPageState extends State<SettingsPage> {
                 showDivider: false,
               ),
             ]),
-
-            // Craft credit — the closing note of the page, under sign out.
-            _buildCreditBadge(),
 
             const SizedBox(height: 32),
           ],

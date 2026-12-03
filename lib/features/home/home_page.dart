@@ -425,6 +425,30 @@ class _HomeContentState extends State<_HomeContent>
   /// list, so pausing on this device always shows up here immediately.
   List<ResumeEntry> _localResume = const [];
 
+  /// Titles the viewer removed with the X on a continue-watching card. Kept in
+  /// memory so a server list cannot put the card back before the next refresh.
+  final Set<String> _hiddenContinueWatching = <String>{};
+
+  Future<void> _removeContinueWatching(Movie movie, ResumeEntry? resume) async {
+    if (resume != null) {
+      await ResumeStore.remove(resume.key);
+    } else {
+      await widget.service.removeMovieFromHistory(movie);
+    }
+    if (!mounted) return;
+    setState(() {
+      _hiddenContinueWatching.add(_continueWatchingKey(movie));
+      if (resume != null) {
+        _localResume = _localResume
+            .where((entry) => entry.key != resume.key)
+            .toList(growable: false);
+      }
+    });
+  }
+
+  String _continueWatchingKey(Movie movie) =>
+      movie.contentUrl.isNotEmpty ? movie.contentUrl : movie.title;
+
   Future<void> _loadLocalResume() async {
     final list = await ResumeStore.all();
     if (!mounted) return;
@@ -439,27 +463,31 @@ class _HomeContentState extends State<_HomeContent>
     List<Movie>? serverMovies,
   ) {
     String titleKey(String title) => ResumeStore.buildKey(title, null, null);
-    final localTitles = _localResume.map((entry) => titleKey(entry.title)).toSet();
+    final localTitles = _localResume
+        .where((entry) => !_hiddenContinueWatching.contains(entry.watchUrl))
+        .map((entry) => titleKey(entry.title))
+        .toSet();
     return [
       for (final entry in _localResume)
-        (resume: entry, movie: Movie(
-          title: entry.title,
-          imageUrl: entry.posterUrl ?? '',
-          // Keep the playable URL: without it the card could only open the
-          // details page instead of resuming the exact position.
-          contentUrl: entry.watchUrl ?? '',
-          resumePercentage: entry.fraction,
-          dataType: entry.isSeries ? 'series' : 'movie',
-          dataEpisode: entry.episode?.toString(),
-        )),
+        if (!_hiddenContinueWatching.contains(entry.watchUrl ?? ''))
+          (resume: entry, movie: Movie(
+            title: entry.title,
+            imageUrl: entry.posterUrl ?? '',
+            // Keep the playable URL: without it the card could only open the
+            // details page instead of resuming the exact position.
+            contentUrl: entry.watchUrl ?? '',
+            resumePercentage: entry.fraction,
+            dataType: entry.isSeries ? 'series' : 'movie',
+            dataEpisode: entry.episode?.toString(),
+          )),
       for (final movie in serverMovies ?? const <Movie>[])
-        if (!localTitles.contains(titleKey(movie.title)))
+        if (!localTitles.contains(titleKey(movie.title)) &&
+            !_hiddenContinueWatching.contains(_continueWatchingKey(movie)))
           (movie: movie, resume: null),
     ];
   }
 
   Widget _buildContinueWatchingSection(SliderSection section, List<Movie>? movies) {
-    // `loaded` drives the skeleton: the server list is null until it arrives.
     final rows = _mergedContinueWatching(movies);
     final loaded = movies != null || rows.isNotEmpty;
     if (rows.isEmpty && loaded) return const SizedBox.shrink();
@@ -506,6 +534,10 @@ class _HomeContentState extends State<_HomeContent>
                           service: widget.service,
                           profile: _currentProfile,
                           width: cardWidth,
+                          onRemove: () => _removeContinueWatching(
+                            rows[index].movie,
+                            rows[index].resume,
+                          ),
                         ),
                       ),
                     );

@@ -56,7 +56,26 @@ class _WatchHistoryPageState extends State<WatchHistoryPage> {
 
     try {
       final type = _selectedSegment == 0 ? 'movies' : 'tv';
-      final items = await widget.service.fetchWatchHistory(type);
+      final fetched = await widget.service.fetchWatchHistory(type);
+      // History is a content list: it must not replay the persisted position as
+      // a timeline. Continue-watching is the screen that shows where playback
+      // stopped.
+      final items = fetched
+          .map(
+            (item) => Movie(
+              title: item.title,
+              imageUrl: item.imageUrl,
+              contentUrl: item.contentUrl,
+              dataTitle: item.dataTitle,
+              dataEpisode: item.dataEpisode,
+              dataType: item.dataType,
+              dataSection: item.dataSection,
+              dataAction: item.dataAction,
+              dataPlayback: item.dataPlayback,
+              genres: item.genres,
+            ),
+          )
+          .toList();
 
       if (mounted && currentLoadId == _loadId) {
         _segmentCache[_selectedSegment] = items;

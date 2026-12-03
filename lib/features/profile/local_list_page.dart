@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
+import 'package:fasel_plus/features/player/video_player_page.dart';
 import 'package:fasel_plus/services/services.dart';
 
 /// Local list screen for the watch lists.
@@ -111,6 +112,10 @@ class _LocalListPageState extends State<LocalListPage> {
                 poster: e.posterUrl,
                 subtitle: _resumeLabel(e),
                 progress: e.fraction,
+                watchUrl: e.watchUrl,
+                season: e.season,
+                episode: e.episode,
+                isSeries: e.isSeries,
               ),
             )
             .toList();
@@ -124,6 +129,10 @@ class _LocalListPageState extends State<LocalListPage> {
                 title: e.title,
                 poster: e.posterUrl,
                 subtitle: _episodeLabel(e.season, e.episode),
+                watchUrl: e.watchUrl,
+                season: e.season,
+                episode: e.episode,
+                isSeries: e.isSeries,
               ),
             )
             .toList();
@@ -142,9 +151,9 @@ class _LocalListPageState extends State<LocalListPage> {
             .toList();
 
       case LocalListMode.history:
-        // Everything this device has played: unfinished first, then finished,
-        // each group newest first. Read locally only — the server history
-        // belongs to the transport account and stays hidden.
+        // Everything this device has played: a content list, not a timeline.
+        // The stored position is intentionally not shown here; continue-watching
+        // is the screen that shows where playback stopped.
         final resume = await ResumeStore.all();
         final done = await ResumeStore.finished();
         return [
@@ -153,8 +162,11 @@ class _LocalListPageState extends State<LocalListPage> {
               key: 'r:${e.key}',
               title: e.title,
               poster: e.posterUrl,
-              subtitle: _resumeLabel(e),
-              progress: e.fraction,
+              subtitle: _episodeLabel(e.season, e.episode),
+              watchUrl: e.watchUrl,
+              season: e.season,
+              episode: e.episode,
+              isSeries: e.isSeries,
             ),
           ),
           ...done.map(
@@ -167,10 +179,40 @@ class _LocalListPageState extends State<LocalListPage> {
                   _episodeLabel(e.season, e.episode),
                 'مكتمل',
               ].join(' • '),
+              watchUrl: e.watchUrl,
+              season: e.season,
+              episode: e.episode,
+              isSeries: e.isSeries,
             ),
           ),
         ];
     }
+  }
+
+  /// Opens the exact episode/film with its position; the player then resumes
+  /// from the stored time instead of starting over.
+  Future<void> _open(_Row row) async {
+    final url = row.watchUrl;
+    if (url == null || url.isEmpty || widget.mode == LocalListMode.watchlist) {
+      return;
+    }
+    final episodeLabel = _episodeLabel(row.season, row.episode);
+    await Navigator.push(
+      context,
+      CupertinoPageRoute(
+        builder: (_) => VideoPlayerPage(
+          service: FaselService(),
+          watchUrl: url,
+          title: row.title,
+          subtitle: episodeLabel.isEmpty ? null : episodeLabel,
+          posterUrl: row.poster,
+          dataType: row.isSeries ? 'series' : 'movie',
+          season: row.season,
+          episode: row.episode,
+        ),
+      ),
+    );
+    if (mounted) await _load();
   }
 
   String _episodeLabel(int? season, int? episode) {
@@ -274,20 +316,48 @@ class _LocalListPageState extends State<LocalListPage> {
         ),
         child: const Icon(CupertinoIcons.delete, color: Colors.white),
       ),
-      child: Row(
+      child: GestureDetector(
+        onTap: () => _open(row),
+        behavior: HitTestBehavior.opaque,
+        child: Row(
         children: [
           SizedBox(
             width: 64,
             height: 92,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: ColoredBox(
-                color: AppColors.surface,
-                child: AppCachedImage(
-                  imageUrl: row.poster ?? '',
-                  fit: BoxFit.contain,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: ColoredBox(
+                    color: AppColors.surface,
+                    child: AppCachedImage(
+                      imageUrl: row.poster ?? '',
+                      fit: BoxFit.contain,
+                    ),
+                  ),
                 ),
-              ),
+                // Removes this item from the history/continue list.
+                Positioned(
+                  top: -6,
+                  left: -6,
+                  child: GestureDetector(
+                    onTap: () => _delete(row),
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.75),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        CupertinoIcons.xmark,
+                        color: Colors.white,
+                        size: 12,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
           const SizedBox(width: 12),
@@ -329,6 +399,7 @@ class _LocalListPageState extends State<LocalListPage> {
             ),
           ),
         ],
+        ),
       ),
     );
   }
@@ -342,6 +413,10 @@ class _Row {
     this.subtitle = '',
     this.progress,
     this.url,
+    this.watchUrl,
+    this.season,
+    this.episode,
+    this.isSeries = false,
   });
 
   final String key;
@@ -350,4 +425,8 @@ class _Row {
   final String subtitle;
   final double? progress;
   final String? url;
+  final String? watchUrl;
+  final int? season;
+  final int? episode;
+  final bool isSeries;
 }

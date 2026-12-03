@@ -17,6 +17,10 @@ class ContinueWatchingCard extends StatelessWidget {
   final UserProfile? profile;
   final ResumeEntry? resume;
 
+  /// Deletes this entry from the continue-watching list (shown as the X on the
+  /// thumbnail). Null hides the button.
+  final Future<void> Function()? onRemove;
+
   /// Card width (height = width / 16 * 9)
   final double width;
 
@@ -68,6 +72,7 @@ class ContinueWatchingCard extends StatelessWidget {
     required this.width,
     this.profile,
     this.resume,
+    this.onRemove,
   });
 
   void _onTap(BuildContext context) {
@@ -163,6 +168,29 @@ class ContinueWatchingCard extends StatelessWidget {
                       ),
                     ),
                   ),
+
+                  // Remove from continue watching (and history) without
+                  // opening the card.
+                  if (onRemove != null)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: GestureDetector(
+                        onTap: () => onRemove!(),
+                        child: Container(
+                          padding: const EdgeInsets.all(4),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.65),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            CupertinoIcons.xmark,
+                            color: Colors.white,
+                            size: 13,
+                          ),
+                        ),
+                      ),
+                    ),
 
                   // Progress bar
                   if (progress > 0)

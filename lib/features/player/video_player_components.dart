@@ -253,21 +253,14 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
 
   /// `الموسم X • الحلقة Y`, or null when neither number is known.
   ///
-  /// Numbers win over the free-text subtitle: the subtitle is often just `3`,
-  /// which showed no season at all.
-  String? _episodeLine() {
-    if (widget.isAutoNext || widget.subtitle == 'الحلقة التالية') {
-      return widget.season != null
-          ? 'الموسم ${widget.season} • الحلقة التالية'
-          : 'الحلقة التالية';
-    }
-    if (widget.episode != null) {
-      return widget.season != null
-          ? 'الموسم ${widget.season} • الحلقة ${widget.episode}'
-          : 'الحلقة ${widget.episode}';
-    }
-    return null;
-  }
+  /// Numbers win over the free-text subtitle, including after auto-next: the
+  /// new episode must show its number instead of the wording that opened it.
+  String? _episodeLine() => episodeDisplayLine(
+    season: widget.season,
+    episode: widget.episode,
+    isAutoNext: widget.isAutoNext,
+    subtitle: widget.subtitle,
+  );
 
   /// Label for the loading card when no number is known at all.
   String _fallbackEpisodeLabel() {
