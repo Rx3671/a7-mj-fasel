@@ -8,22 +8,24 @@ import 'package:http/http.dart' as http;
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 
-/// Hidden operator switch: local-only mode.
+/// Operator switches read from the **subscription admin dashboard**.
 ///
-/// The operator turns it on from the **subscription admin dashboard** (the same
-/// page that manages codes): the server stores `localMode` and the message.
-/// While it is on, the app keeps writing the same data to its local stores but
-/// **does not touch Firebase**. Turning it off reconciles: every local record is
-/// queued and pushed through the normal newest-wins merge, so the newer copy
-/// wins on both sides.
+/// * `localMode` — keep writing locally, never touch Firebase.
+/// * `accountSyncEnabled` — allow the manual "sync with account" action in the
+///   backup screen. Off means the button is disabled with a reason.
 ///
-/// There is no button for this in the UI; it only reacts to the server command.
+/// There is no switch for either in the app UI; it only reacts to the server
+/// command.
 class AdminSyncMode {
   AdminSyncMode._();
   static final AdminSyncMode instance = AdminSyncMode._();
 
   final ValueNotifier<bool> enabled = ValueNotifier<bool>(false);
   final ValueNotifier<String> message = ValueNotifier<String>('');
+
+  /// Operator permission for the manual account sync (default allowed, so an
+  /// older server that does not send the key keeps working).
+  final ValueNotifier<bool> accountSync = ValueNotifier<bool>(true);
 
   DateTime? _lastRead;
   bool _reading = false;
@@ -41,7 +43,7 @@ class AdminSyncMode {
     try {
       final values = await _readFromServer() ?? await _readFromFirestore();
       if (values == null) return;
-      _apply(values.$1, values.$2);
+      _apply(values.$1, values.$2, values.$3);
     } catch (e) {
       debugPrint('[AdminMode] read failed: $e');
     } finally {
@@ -49,10 +51,11 @@ class AdminSyncMode {
     }
   }
 
-  void _apply(bool nowEnabled, String text) {
+  void _apply(bool nowEnabled, String text, bool syncAllowed) {
     final wasEnabled = enabled.value;
     enabled.value = nowEnabled;
     message.value = text;
+    accountSync.value = syncAllowed;
     CloudAccount.instance.setLocalMode(nowEnabled);
     if (wasEnabled && !nowEnabled) {
       // The operator asked to sync again: compare and upload the newer copy.
@@ -61,7 +64,7 @@ class AdminSyncMode {
   }
 
   /// Subscription server `/settings` is the primary source (admin dashboard).
-  Future<(bool, String)?> _readFromServer() async {
+  Future<(bool, String, bool)?> _readFromServer() async {
     final endpoint = Uri.tryParse(SubscriptionAccess.endpoint);
     if (endpoint == null || endpoint.host.isEmpty) return null;
     final settings = endpoint.replace(
@@ -76,12 +79,13 @@ class AdminSyncMode {
     return (
       body['localMode'] == true,
       (body['localModeMessage']?.toString() ?? '').trim(),
+      body['accountSyncEnabled'] != false,
     );
   }
 
   /// Older installs only had the Firestore document; keep reading it as a
   /// fallback so the command keeps working before the server is updated.
-  Future<(bool, String)?> _readFromFirestore() async {
+  Future<(bool, String, bool)?> _readFromFirestore() async {
     if (!await CloudAccount.instance.init()) return null;
     final snapshot = await FirebaseFirestore.instance
         .collection('app')
@@ -91,6 +95,7 @@ class AdminSyncMode {
     return (
       data['localMode'] == true,
       (data['localModeMessage']?.toString() ?? '').trim(),
+      data['accountSyncEnabled'] != false,
     );
   }
 }

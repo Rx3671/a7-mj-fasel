@@ -230,7 +230,14 @@ class LocalAccountStore {
   }) async {
     final normalizedEmail = email.trim().toLowerCase();
     if (SubscriptionAccess.configured) {
-      final existing = await current();
+      final stored = await current();
+      // Signing into a different address is a different identity: the previous
+      // profile must not follow it. Only the same account keeps its local name
+      // and avatar.
+      final existing =
+          stored != null && stored.email.trim().toLowerCase() == normalizedEmail
+          ? stored
+          : null;
       final authenticated = await CloudAccount.instance.signIn(
         normalizedEmail,
         password,

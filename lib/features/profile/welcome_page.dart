@@ -107,9 +107,9 @@ class WelcomePage extends StatelessWidget {
                         Text.rich(
                           TextSpan(
                             children: [
-                              const TextSpan(text: 'مكتبتك في مكانين:\n'),
+                              const TextSpan(text: 'قائمتك وموضع توقفك\n'),
                               TextSpan(
-                                text: 'جهازك وحسابك.',
+                                text: 'على جهازك وفي حسابك.',
                                 style: TextStyle(color: AppColors.primary),
                               ),
                             ],
@@ -126,9 +126,9 @@ class WelcomePage extends StatelessWidget {
 
                         // Lead
                         const Text(
-                          'كل ما تحفظه وتشاهده محفوظ على جهازك، ومحفوظ في حسابك '
-                          'أيضًا. غيّر الجوال أو أعد تثبيت التطبيق، وتجد قائمتك '
-                          'وموضع توقفك كما تركتها.',
+                          'قائمتك وموضع توقفك محفوظان على جهازك، ولك نسخة '
+                          'منهما في حسابك. أعد تثبيت التطبيق أو غيّر الجوال، '
+                          'وتجدهما كما تركتيهما.',
                           style: TextStyle(
                             color: Color(0xFF9A9AA3),
                             fontSize: 13.8,

@@ -1,8 +1,9 @@
 import 'dart:async';
-import 'dart:convert' show jsonEncode;
+import 'dart:convert' show jsonEncode, utf8;
 import 'dart:math' show Random;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:crypto/crypto.dart' as sha;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -572,6 +573,52 @@ class CloudAccount {
     debugPrint('[Cloud] reconciled local data after local-only mode');
   }
 
+  static const String _kSyncFingerprintPrefix = 'cloud_sync_fingerprint_v1_';
+
+  /// Fingerprint of everything the manual "sync with account" action uploads:
+  /// the watchlist and both playback lists, exactly as the transaction reads them.
+  Future<String> _localFingerprint() async {
+    final resume = await ResumeStore.forSync();
+    final finished = await ResumeStore.finishedForSync();
+    final watchlist = await WatchlistStore.rawItems();
+    final payload = jsonEncode({
+      'resume': [for (final entry in resume) entry.toJson()],
+      'finished': [for (final entry in finished) entry.toJson()],
+      'watchlist': watchlist,
+    });
+    return sha.sha256.convert(utf8.encode(payload)).toString();
+  }
+
+  /// True when the local data differs from the last successful upload for this
+  /// account. Drives the manual sync action, so pressing it twice without new
+  /// data does not upload the same document again.
+  Future<bool> hasUnsyncedLocalChanges() async {
+    if (!await init()) return true;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return true;
+    final prefs = await SharedPreferences.getInstance();
+    final last = prefs.getString('$_kSyncFingerprintPrefix$uid');
+    if (last == null) return true;
+    try {
+      return last != await _localFingerprint();
+    } catch (e) {
+      debugPrint('[Cloud] fingerprint read failed: $e');
+      return true;
+    }
+  }
+
+  Future<void> _rememberSyncedFingerprint(String uid) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        '$_kSyncFingerprintPrefix$uid',
+        await _localFingerprint(),
+      );
+    } catch (e) {
+      debugPrint('[Cloud] fingerprint write failed: $e');
+    }
+  }
+
   /// Safety net for a very long continuous play: refresh the cloud copy at most
   /// once per [PlaybackSyncPolicy.checkpoint]. Local storage already has the
   /// exact position, so this only keeps other devices close.
@@ -698,6 +745,7 @@ class CloudAccount {
       if (watchlistRevision == _watchlistRevision) {
         _syncedWatchlistRevision = watchlistRevision;
       }
+      await _rememberSyncedFingerprint(uid);
       _syncFailures = 0;
       debugPrint(
         '[Cloud] synced watchlist=${watchlist?.length ?? 0} '

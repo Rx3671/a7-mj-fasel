@@ -65,7 +65,9 @@ class LocalBackupService {
               'name': account.name,
               'avatar': account.avatarUrl,
             },
-      'resume': [for (final entry in await ResumeStore.forSync()) entry.toJson()],
+      'resume': [
+        for (final entry in await ResumeStore.forSync()) entry.toJson(),
+      ],
       'finished': [
         for (final entry in await ResumeStore.finishedForSync()) entry.toJson(),
       ],
@@ -83,10 +85,10 @@ class LocalBackupService {
       final body = jsonEncode(await _buildPayload());
       final sealed = await _encrypt(body);
       final dir = await getApplicationDocumentsDirectory();
-      final stamp = DateTime.now()
-          .toUtc()
-          .toIso8601String()
-          .replaceAll(RegExp(r'[:.]'), '-');
+      final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(
+        RegExp(r'[:.]'),
+        '-',
+      );
       final file = File('${dir.path}/mj_fasel_backup_$stamp.mjbackup');
       await file.writeAsString('$_fileHeader\n$sealed', flush: true);
       return file.path;
@@ -116,6 +118,19 @@ class LocalBackupService {
   }
 
   Future<bool> _restorePayload(Map<String, dynamic> decoded) async {
+    // A backup belongs to the account that created it: restoring another
+    // account's lists into this one would show the wrong viewer's data.
+    final current = await LocalAccountStore.current();
+    final backupAccount = decoded['account'];
+    final backupEmail = backupAccount is Map
+        ? (backupAccount['email']?.toString() ?? '').trim().toLowerCase()
+        : '';
+    if (backupEmail.isNotEmpty &&
+        current != null &&
+        backupEmail != current.email.trim().toLowerCase()) {
+      debugPrint('[Backup] ignoring a backup that belongs to another account');
+      return false;
+    }
     for (final raw in _rows(decoded['finished'])) {
       await ResumeStore.restoreFinished(raw);
     }
@@ -147,11 +162,7 @@ class LocalBackupService {
       utf8.encode(body),
       secretKey: await _fileKey(),
     );
-    return base64Encode([
-      ...box.nonce,
-      ...box.cipherText,
-      ...box.mac.bytes,
-    ]);
+    return base64Encode([...box.nonce, ...box.cipherText, ...box.mac.bytes]);
   }
 
   Future<String> _decrypt(String encoded) async {
@@ -175,17 +186,9 @@ class LocalBackupService {
     try {
       final decoded = await _readVerified();
       if (decoded == null) return false;
-      for (final raw in _rows(decoded['finished'])) {
-        await ResumeStore.restoreFinished(raw);
-      }
-      for (final raw in _rows(decoded['resume'])) {
-        await ResumeStore.restore(raw);
-      }
-      for (final raw in _rows(decoded['watchlist'])) {
-        await WatchlistStore.restore(raw);
-      }
-      debugPrint('[Backup] local backup restored (manual)');
-      return true;
+      final restored = await _restorePayload(decoded);
+      if (restored) debugPrint('[Backup] local backup restored (manual)');
+      return restored;
     } catch (e) {
       debugPrint('[Backup] restore failed: $e');
       return false;
@@ -227,5 +230,3 @@ class LocalBackupService {
     }
   }
 }
-
-

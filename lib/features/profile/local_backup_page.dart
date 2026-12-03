@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
+import 'package:fasel_plus/services/admin_sync_mode.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/local_backup_service.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
@@ -24,11 +25,20 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
   bool _busy = false;
   bool _serverUp = false;
   bool _checkingServer = true;
+  bool _syncAllowed = true;
+  bool _hasChanges = true;
+  bool _checkingChanges = true;
 
   @override
   void initState() {
     super.initState();
+    AdminSyncMode.instance.accountSync.addListener(_onSyncPermissionChanged);
     _probeServer();
+  }
+
+  void _onSyncPermissionChanged() {
+    if (!mounted) return;
+    setState(() => _syncAllowed = AdminSyncMode.instance.accountSync.value);
   }
 
   /// The cloud-sync action is only allowed while the subscription service (the
@@ -40,30 +50,62 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
       final endpoint = Uri.tryParse(SubscriptionAccess.endpoint);
       if (endpoint != null && endpoint.host.isNotEmpty) {
         final settings = endpoint.replace(
-          path: endpoint.path.replaceFirst(RegExp(r'/subscription$'), '/settings'),
+          path: endpoint.path.replaceFirst(
+            RegExp(r'/subscription$'),
+            '/settings',
+          ),
         );
         final response = await http
             .get(settings, headers: const {'Accept': 'application/json'})
             .timeout(const Duration(seconds: 6));
-        up = response.statusCode == 200 &&
-            jsonDecode(response.body) is Map;
+        up = response.statusCode == 200 && jsonDecode(response.body) is Map;
       }
     } catch (_) {
       up = false;
     }
+    // The admin command decides whether the manual sync action is offered at
+    // all; the same response above is re-read through the shared service so the
+    // switch stays in one place.
+    await AdminSyncMode.instance.refresh(force: true);
+    final changes = up
+        ? await CloudAccount.instance.hasUnsyncedLocalChanges()
+        : false;
     if (!mounted) return;
     setState(() {
       _serverUp = up;
       _checkingServer = false;
+      _syncAllowed = AdminSyncMode.instance.accountSync.value;
+      _hasChanges = changes;
+      _checkingChanges = false;
     });
+  }
+
+  @override
+  void dispose() {
+    AdminSyncMode.instance.accountSync.removeListener(_onSyncPermissionChanged);
+    super.dispose();
   }
 
   Future<void> _syncCloud() async {
     if (_busy || !_serverUp) return;
+    if (!AdminSyncMode.instance.accountSync.value) {
+      _notify('المزامنة موقوفة من لوحة الإدارة', NotificationType.warning);
+      return;
+    }
+    // One press per change set: without new local data the same document would
+    // be uploaded again for nothing.
+    if (!await CloudAccount.instance.hasUnsyncedLocalChanges()) {
+      if (!mounted) return;
+      setState(() => _hasChanges = false);
+      _notify('لا توجد بيانات جديدة للمزامنة', NotificationType.success);
+      return;
+    }
     setState(() => _busy = true);
     try {
       await CloudAccount.instance.reconcileLocalToCloud();
+      final changes = await CloudAccount.instance.hasUnsyncedLocalChanges();
       if (!mounted) return;
+      setState(() => _hasChanges = changes);
       _notify('تمت مزامنة أحدث البيانات مع حسابك', NotificationType.success);
     } catch (_) {
       if (!mounted) return;
@@ -115,7 +157,9 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     final restored = await LocalBackupService.instance.importFromFile(path);
     if (!mounted) return;
     _notify(
-      restored ? 'تمت استعادة البيانات من الملف' : 'الملف غير صالح أو لا يخص هذا الجهاز',
+      restored
+          ? 'تمت استعادة البيانات من الملف'
+          : 'الملف غير صالح أو يخص حسابًا آخر',
       restored ? NotificationType.success : NotificationType.error,
     );
   }
@@ -178,8 +222,11 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
             _actionTile(
               icon: CupertinoIcons.archivebox,
               title: 'إنشاء نسخة احتياطية مشفّرة',
-              subtitle: 'ينشئ ملفًا ويشاركه عبر تطبيقات الملفات أو التطبيقات الأخرى',
-              onTap: _busy ? null : () => _run(_exportAndShare, 'تم إنشاء الملف'),
+              subtitle:
+                  'ينشئ ملفًا ويشاركه عبر تطبيقات الملفات أو التطبيقات الأخرى',
+              onTap: _busy
+                  ? null
+                  : () => _run(_exportAndShare, 'تم إنشاء الملف'),
             ),
             _actionTile(
               icon: CupertinoIcons.folder,
@@ -192,10 +239,25 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
               title: _checkingServer
                   ? 'جارٍ التحقق من خدمة الحساب…'
                   : 'مزامنة مع الحساب',
-              subtitle: _serverUp
-                  ? 'يرفع الأحدث ويحافظ على أحدث نسخة في كل مكان'
-                  : 'غير متاح الآن — خدمة الحساب لا تستجيب',
-              onTap: (_busy || !_serverUp) ? null : _syncCloud,
+              subtitle: _checkingServer
+                  ? 'جارٍ التحقق من خدمة الحساب…'
+                  : !_serverUp
+                  ? 'غير متاح الآن — خدمة الحساب لا تستجيب'
+                  : !_syncAllowed
+                  ? 'موقوفة من لوحة الإدارة'
+                  : _checkingChanges
+                  ? 'جارٍ التحقق من التغييرات…'
+                  : !_hasChanges
+                  ? 'لا توجد بيانات جديدة للمزامنة'
+                  : 'يرفع الأحدث ويحافظ على أحدث نسخة في كل مكان',
+              onTap:
+                  (_busy ||
+                      !_serverUp ||
+                      !_syncAllowed ||
+                      _checkingChanges ||
+                      !_hasChanges)
+                  ? null
+                  : _syncCloud,
             ),
             const SizedBox(height: 24),
             Text(
@@ -256,5 +318,3 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     );
   }
 }
-
-
