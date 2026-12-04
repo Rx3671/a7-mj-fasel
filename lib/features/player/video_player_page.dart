@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' hide TextStyle, Gradient;
 import 'dart:math' as math;
@@ -181,6 +181,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// Label shown in the switch badge, and whether the switch failed.
   String _qualityBadgeLabel = '';
   bool _qualityBadgeFailed = false;
+  bool _qualityBadgeDone = false;
+
+  /// A stream swap is running. Separate from [_isChangingQuality], which also
+  /// stays true while the short "done" badge is visible, so a second pick is not
+  /// silently ignored during that confirmation window.
+  bool _qualitySwitching = false;
 
   // Watch Progress throttling
   double _lastSentPosition = -1;
@@ -215,13 +221,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     super.initState();
     CastService().addListener(_onCastServiceChanged);
 
-    // Force landscape orientation for the player
+    // Enter portrait first: the subscription check (and its code card) happens
+    // before playback, and reading/typing a code in the player's landscape
+    // layout was awkward. Landscape is locked only once playback may start.
     SystemChrome.setPreferredOrientations([
-      DeviceOrientation.landscapeLeft,
-      DeviceOrientation.landscapeRight,
+      DeviceOrientation.portraitUp,
+      DeviceOrientation.portraitDown,
     ]);
-    // Hide system UI for immersive experience
-    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
     _controlsAnimController = AnimationController(
       vsync: this,
@@ -263,6 +270,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// a refusal is shown in place instead of leaving the page.
   Future<void> _beginPlayback() async {
     if (_isLocalPlayback) {
+      await _enterPlayerLandscape();
+      if (!mounted || _isDisposed) return;
       _loadVideo();
       return;
     }
@@ -284,8 +293,27 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       return;
     }
     setState(() => _accessChecking = false);
+    await _enterPlayerLandscape();
+    if (!mounted || _isDisposed) return;
     _scheduleAccessWatchers(result.expiresAt);
     _loadVideo();
+  }
+
+  /// Locks the player to landscape and hides the system UI.
+  ///
+  /// The page starts in portrait (subscription check + code card). The short
+  /// wait lets iOS finish the rotation before the first video frame is laid out,
+  /// so the stream does not start on a portrait-sized surface and jump.
+  Future<void> _enterPlayerLandscape() async {
+    await SystemChrome.setPreferredOrientations([
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ]);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    await Future<void>.delayed(const Duration(milliseconds: 220));
+    if (!mounted || _isDisposed) return;
+    // Rebuild with the landscape MediaQuery after the rotation.
+    setState(() {});
   }
 
   /// Called from the blocked screen: verify again and start when allowed.
@@ -452,6 +480,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _showForwardSeek = false;
     _showBackwardSeek = false;
     _isChangingQuality = false;
+    _qualitySwitching = false;
+    _qualityBadgeDone = false;
+    _qualityBadgeFailed = false;
     _currentQualityLabel = 'تلقائي';
     // Every new playback starts in the stream's own frame, exactly like an
     // episode; the viewer can still cycle cover/stretch from the player.
@@ -2586,6 +2617,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                   child: QualityChangeHUD(
                     qualityLabel: _qualityBadgeLabel,
                     failed: _qualityBadgeFailed,
+                    done: _qualityBadgeDone,
                   ),
                 ),
             ],
@@ -2614,10 +2646,15 @@ class QualityChangeHUD extends StatelessWidget {
     super.key,
     required this.qualityLabel,
     this.failed = false,
+    this.done = false,
   });
 
   final String qualityLabel;
   final bool failed;
+
+  /// True once the new stream is live: the same badge turns into a short
+  /// confirmation instead of keeping the "switching" wording after it finished.
+  final bool done;
 
   @override
   Widget build(BuildContext context) {
@@ -2649,6 +2686,8 @@ class QualityChangeHUD extends StatelessWidget {
                     Icon(
                       failed
                           ? CupertinoIcons.exclamationmark_triangle
+                          : done
+                          ? CupertinoIcons.checkmark_circle_fill
                           : CupertinoIcons.arrow_2_circlepath,
                       size: 15,
                       color: accent,
@@ -2657,6 +2696,8 @@ class QualityChangeHUD extends StatelessWidget {
                     Text(
                       failed
                           ? 'تعذر تغيير الجودة'
+                          : done
+                          ? 'تم التبديل إلى $qualityLabel'
                           : 'جاري التبديل إلى $qualityLabel',
                       style: const TextStyle(
                         color: AppColors.textPrimary,
@@ -2666,7 +2707,7 @@ class QualityChangeHUD extends StatelessWidget {
                     ),
                   ],
                 ),
-                if (!failed) ...[
+                if (!failed && !done) ...[
                   const SizedBox(height: 8),
                   SizedBox(
                     width: 132,
@@ -2683,7 +2724,11 @@ class QualityChangeHUD extends StatelessWidget {
                 ],
                 const SizedBox(height: 6),
                 Text(
-                  failed ? 'حاول مرة أخرى' : 'وقت المشاهدة محفوظ',
+                  failed
+                      ? 'حاول مرة أخرى'
+                      : done
+                      ? 'وقت المشاهدة محفوظ'
+                      : 'لحظات…',
                   style: const TextStyle(
                     color: AppColors.textSecondary,
                     fontSize: 11,

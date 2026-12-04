@@ -1231,15 +1231,43 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                           ),
                         ),
                         const SizedBox(height: 16),
-                        const Text(
-                          'قائمة الحلقات',
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                CupertinoIcons.list_bullet,
+                                color: AppColors.primary,
+                                size: 17,
+                              ),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  'الحلقات',
+                                  style: TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    fontFamily: 'ThmanyahSans',
+                                  ),
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () => Navigator.pop(ctx),
+                                behavior: HitTestBehavior.opaque,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(6),
+                                  child: Icon(
+                                    CupertinoIcons.xmark,
+                                    color: AppColors.textMuted,
+                                    size: 18,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 14),
                         Expanded(
                           child: Column(
                             children: [
@@ -1339,6 +1367,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                                               ep.watchUrl == widget.watchUrl;
                                           return _buildEpisodeSplitItem(
                                             ep,
+                                            index,
                                             isCurrent,
                                             ctx,
                                             setModalState,
@@ -1374,11 +1403,11 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           onTap: onTap,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
             decoration: BoxDecoration(
               color: isSelected
-                  ? AppColors.primary.withValues(alpha: 0.16)
-                  : AppColors.surfaceElevated,
+                  ? AppColors.primary
+                  : AppColors.surfaceElevated.withValues(alpha: 0.45),
               borderRadius: BorderRadius.circular(99),
               border: Border.all(
                 color: isSelected ? AppColors.primary : AppColors.border,
@@ -1389,7 +1418,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                color: isSelected ? AppColors.primary : AppColors.textSecondary,
+                color: isSelected ? Colors.black : AppColors.textSecondary,
                 fontSize: 12.5,
                 fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
                 fontFamily: 'ThmanyahSans',
@@ -1403,69 +1432,100 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
 
   Widget _buildEpisodeSplitItem(
     Episode ep,
+    int index,
     bool isCurrent,
     BuildContext ctx,
     StateSetter setModalState,
     int? selectedSeasonNumber,
   ) {
-    return Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
+    final markers = MirrorStreamService.parseEpisodeMarkers(ep.title);
+    final number = markers.episode ?? (index + 1);
+    final subtitle = isCurrent
+        ? (ep.duration == null ? 'تُعرض الآن' : 'تُعرض الآن • ${ep.duration}')
+        : (ep.duration ?? 'الحلقة $number');
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(AppRadius.md),
           onTap: () {
             Navigator.pop(ctx);
             _playSelectedEpisode(ep, selectedSeasonNumber);
           },
-          child: Container(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             decoration: BoxDecoration(
-              color: isCurrent ? AppColors.surfaceElevated : Colors.transparent,
+              color: isCurrent
+                  ? AppColors.primary.withValues(alpha: 0.08)
+                  : AppColors.surfaceElevated.withValues(alpha: 0.35),
               borderRadius: BorderRadius.circular(AppRadius.md),
               border: Border.all(
-                color: isCurrent
-                    ? AppColors.primary.withValues(alpha: 0.45)
-                    : AppColors.border,
+                color: isCurrent ? AppColors.primary : AppColors.border,
               ),
             ),
             child: Row(
               children: [
-                // Right: Text (since it's RTL app)
+                Container(
+                  width: 34,
+                  height: 34,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: isCurrent ? AppColors.primary : AppColors.background,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                      color: isCurrent ? AppColors.primary : AppColors.border,
+                    ),
+                  ),
+                  child: Text(
+                    '$number',
+                    style: TextStyle(
+                      color: isCurrent ? Colors.black : AppColors.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      fontFamily: 'ThmanyahSans',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         ep.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: AppColors.textPrimary,
-                          fontSize: 13,
+                          fontSize: 13.5,
                           fontWeight: isCurrent
                               ? FontWeight.w600
-                              : FontWeight.w400,
+                              : FontWeight.w500,
+                          fontFamily: 'ThmanyahSans',
                         ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
                       ),
-                      if (ep.duration != null) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          ep.duration!,
-                          style: const TextStyle(
-                            color: AppColors.textMuted,
-                            fontSize: 11,
-                          ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: isCurrent
+                              ? AppColors.primary
+                              : AppColors.textMuted,
+                          fontSize: 11,
+                          fontFamily: 'ThmanyahSans',
                         ),
-                      ],
+                      ),
                     ],
                   ),
                 ),
-
-                // Download Button
                 if (_loadingEpisodeDownloads.contains(ep.watchUrl))
                   const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8.0),
+                    padding: EdgeInsets.symmetric(horizontal: 8),
                     child: AppLoader(size: AppLoader.tiny),
                   )
                 else
@@ -1479,22 +1539,20 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                       color: isCurrent
                           ? AppColors.primary
                           : AppColors.textSecondary,
-                      size: 20,
+                      size: 19,
                     ),
                   ),
-
-                const SizedBox(width: 4),
-                // Left: Image
+                const SizedBox(width: 2),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(6),
                   child: ep.imageUrl != null
                       ? AppCachedImage(
                           imageUrl: ep.imageUrl!,
-                          width: 60,
-                          height: 40,
+                          width: 56,
+                          height: 36,
                           fit: BoxFit.cover,
                         )
-                      : Container(width: 60, height: 40, color: Colors.white10),
+                      : Container(width: 56, height: 36, color: Colors.white10),
                 ),
               ],
             ),
@@ -1627,9 +1685,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     }
     if (!mounted) return;
 
-    final Map<String, String> qualities = {};
+    final qualities = <String, String>{};
     final websiteQualities = _watchData?.qualities ?? <String, String>{};
-    final speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+    const speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 
     String autoUrl = _watchData?.streamUrl ?? '';
     for (final entry in websiteQualities.entries) {
@@ -1639,52 +1697,19 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     }
     if (autoUrl.isNotEmpty) qualities['تلقائي'] = autoUrl;
     for (final entry in websiteQualities.entries) {
-      final k = entry.key;
-      if (k.startsWith('_')) continue;
-      if (k.toLowerCase() != 'auto' && k != 'تلقائي')
-        qualities[k] = entry.value;
+      final key = entry.key;
+      if (key.startsWith('_')) continue;
+      if (key.toLowerCase() != 'auto' && key != 'تلقائي') {
+        qualities[key] = entry.value;
+      }
     }
-    final activeQuality = _currentQualityLabel.toLowerCase() == 'auto'
+    final activeQuality =
+        _currentQualityLabel.toLowerCase() == 'auto' ||
+            _currentQualityLabel == 'تلقائي'
         ? 'تلقائي'
         : _currentQualityLabel;
 
-    Widget choiceChip({
-      required String label,
-      required bool selected,
-      required VoidCallback onTap,
-    }) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(99),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-            decoration: BoxDecoration(
-              color: selected
-                  ? AppColors.primary.withValues(alpha: 0.16)
-                  : AppColors.surfaceElevated,
-              borderRadius: BorderRadius.circular(99),
-              border: Border.all(
-                color: selected ? AppColors.primary : AppColors.border,
-              ),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                color: selected ? AppColors.primary : AppColors.textSecondary,
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                fontFamily: 'ThmanyahSans',
-              ),
-            ),
-          ),
-        ),
-      );
-    }
-
-    showModalBottomSheet(
+    showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -1692,25 +1717,184 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         maxWidth: MediaQuery.of(context).size.width < 600 ? 520 : 560,
       ),
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) => ClipRRect(
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
-            child: Container(
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                border: Border(top: BorderSide(color: AppColors.border)),
+        builder: (ctx, setModalState) {
+          Widget sectionLabel(String title, String value) => Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12.5,
+                    fontFamily: 'ThmanyahSans',
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  value,
+                  style: const TextStyle(
+                    color: AppColors.primary,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    fontFamily: 'ThmanyahSans',
+                  ),
+                ),
+              ],
+            ),
+          );
+
+          Widget qualityRow(String label, bool selected, VoidCallback onTap) {
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  onTap: onTap,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 13,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? AppColors.primary.withValues(alpha: 0.10)
+                          : AppColors.surfaceElevated.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      border: Border.all(
+                        color: selected ? AppColors.primary : AppColors.border,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                label,
+                                style: TextStyle(
+                                  color: selected
+                                      ? AppColors.textPrimary
+                                      : AppColors.textSecondary,
+                                  fontSize: 14,
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  fontFamily: 'ThmanyahSans',
+                                ),
+                              ),
+                              if (label == 'تلقائي')
+                                const Padding(
+                                  padding: EdgeInsets.only(top: 2),
+                                  child: Text(
+                                    'يُختار حسب سرعة الاتصال',
+                                    style: TextStyle(
+                                      color: AppColors.textMuted,
+                                      fontSize: 11,
+                                      fontFamily: 'ThmanyahSans',
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          width: 20,
+                          height: 20,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: selected
+                                ? AppColors.primary
+                                : Colors.transparent,
+                            border: Border.all(
+                              color: selected
+                                  ? AppColors.primary
+                                  : AppColors.textMuted,
+                              width: 1.4,
+                            ),
+                          ),
+                          child: selected
+                              ? const Icon(
+                                  CupertinoIcons.checkmark,
+                                  size: 12,
+                                  color: Colors.black,
+                                )
+                              : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-              child: SafeArea(
-                top: false,
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Center(
-                        child: Container(
+            );
+          }
+
+          Widget speedChip(double speed, bool selected) {
+            final label = speed == 1.0 ? '1x' : '${speed}x';
+            return Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(99),
+                onTap: () {
+                  unawaited(_applyPlaybackSpeed(speed));
+                  _playbackSpeed = speed;
+                  setState(() => _playbackSpeed = speed);
+                  setModalState(() {});
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? AppColors.primary
+                        : AppColors.surfaceElevated.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(
+                      color: selected ? AppColors.primary : AppColors.border,
+                    ),
+                  ),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: selected ? Colors.black : AppColors.textSecondary,
+                      fontSize: 12.5,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      fontFamily: 'ThmanyahSans',
+                    ),
+                  ),
+                ),
+              ),
+            );
+          }
+
+          return ClipRRect(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  border: Border(top: BorderSide(color: AppColors.border)),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.of(context).size.height * 0.64,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(height: 12),
+                        Container(
                           width: 40,
                           height: 5,
                           decoration: BoxDecoration(
@@ -1718,104 +1902,125 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                             borderRadius: BorderRadius.circular(2.5),
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
-                      Row(
-                        children: [
-                          const Icon(
-                            CupertinoIcons.slider_horizontal_3,
-                            color: AppColors.primary,
-                            size: 18,
-                          ),
-                          const SizedBox(width: 8),
-                          const Expanded(
-                            child: Text(
-                              'الجودة والسرعة',
-                              style: TextStyle(
-                                color: AppColors.textPrimary,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                fontFamily: 'ThmanyahSans',
+                        const SizedBox(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Row(
+                            children: [
+                              const Icon(
+                                CupertinoIcons.slider_horizontal_3,
+                                color: AppColors.primary,
+                                size: 17,
                               ),
-                            ),
-                          ),
-                          GestureDetector(
-                            onTap: () => Navigator.pop(ctx),
-                            behavior: HitTestBehavior.opaque,
-                            child: const Padding(
-                              padding: EdgeInsets.all(4),
-                              child: Icon(
-                                CupertinoIcons.xmark,
-                                color: AppColors.textMuted,
-                                size: 18,
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  'الجودة والسرعة',
+                                  style: TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    fontFamily: 'ThmanyahSans',
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (!widget.isLocalPage && qualities.isNotEmpty) ...[
-                        const SizedBox(height: 22),
-                        const Text(
-                          'الجودة',
-                          style: TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: 12.5,
-                            fontFamily: 'ThmanyahSans',
+                              GestureDetector(
+                                onTap: () => Navigator.pop(ctx),
+                                behavior: HitTestBehavior.opaque,
+                                child: const Padding(
+                                  padding: EdgeInsets.all(6),
+                                  child: Icon(
+                                    CupertinoIcons.xmark,
+                                    color: AppColors.textMuted,
+                                    size: 18,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (final entry in qualities.entries)
-                              choiceChip(
-                                label: entry.key,
-                                selected: activeQuality == entry.key,
-                                onTap: () {
-                                  Navigator.pop(ctx);
-                                  if (activeQuality != entry.key) {
-                                    _changeQuality(entry.value, entry.key);
-                                  }
-                                },
-                              ),
-                          ],
+                        const SizedBox(height: 8),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (!widget.isLocalPage) ...[
+                                  sectionLabel('الجودة', activeQuality),
+                                  if (qualities.isEmpty)
+                                    const Padding(
+                                      padding: EdgeInsets.only(bottom: 8),
+                                      child: Text(
+                                        'لا توجد مستويات جودة معلنة لهذا الرابط',
+                                        style: TextStyle(
+                                          color: AppColors.textMuted,
+                                          fontSize: 12,
+                                          fontFamily: 'ThmanyahSans',
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    ...qualities.entries.map(
+                                      (entry) => qualityRow(
+                                        entry.key,
+                                        activeQuality == entry.key,
+                                        () {
+                                          Navigator.pop(ctx);
+                                          if (activeQuality != entry.key) {
+                                            _changeQuality(
+                                              entry.value,
+                                              entry.key,
+                                            );
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                  const SizedBox(height: 14),
+                                  Divider(
+                                    height: 1,
+                                    color: AppColors.border.withValues(
+                                      alpha: 0.7,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 16),
+                                ],
+                                sectionLabel(
+                                  'سرعة التشغيل',
+                                  '${_playbackSpeed}x',
+                                ),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    for (final speed in speeds)
+                                      speedChip(speed, speed == _playbackSpeed),
+                                  ],
+                                ),
+                                if (widget.isLocalPage) ...[
+                                  const SizedBox(height: 16),
+                                  const Text(
+                                    'ملف منزَّل: الجودة محددة داخل الملف.',
+                                    style: TextStyle(
+                                      color: AppColors.textMuted,
+                                      fontSize: 11.5,
+                                      fontFamily: 'ThmanyahSans',
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
                       ],
-                      const SizedBox(height: 22),
-                      const Text(
-                        'سرعة التشغيل',
-                        style: TextStyle(
-                          color: AppColors.textSecondary,
-                          fontSize: 12.5,
-                          fontFamily: 'ThmanyahSans',
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final speed in speeds)
-                            choiceChip(
-                              label: '${speed}x',
-                              selected: speed == _playbackSpeed,
-                              onTap: () {
-                                unawaited(_applyPlaybackSpeed(speed));
-                                _playbackSpeed = speed;
-                                setState(() => _playbackSpeed = speed);
-                                setModalState(() {});
-                              },
-                            ),
-                        ],
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }
@@ -2441,6 +2646,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     setState(() {
       _qualityBadgeLabel = label;
       _qualityBadgeFailed = !switched;
+      _qualityBadgeDone = switched;
       _isChangingQuality = true;
     });
     Future<void>.delayed(Duration(milliseconds: switched ? 900 : 1800), () {
@@ -2454,29 +2660,37 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   /// an unknown label asks the mirror again. The position and the playing state
   /// are captured before stopping and restored after the new stream is live.
   void _changeQuality(String newUrl, String newLabel) async {
-    if (!mounted || _isChangingQuality) return;
+    if (!mounted || _qualitySwitching) return;
 
-    _isChangingQuality = true;
+    _qualitySwitching = true;
     final qualityLoadId = _loadId;
     final previousLabel = _currentQualityLabel;
+    var hudScheduled = false;
 
     VideoLogger.log(PlayerOp.playback, 'Changing quality to: $newLabel');
 
     final oldController = _controller;
     if (oldController == null) {
-      _isChangingQuality = false;
+      _qualitySwitching = false;
       return;
     }
     final currentPos = oldController.value.position;
     final isPlaying = oldController.value.isPlaying;
 
     if (qualityLoadId != _loadId || !mounted) {
-      _isChangingQuality = false;
+      _qualitySwitching = false;
       return;
     }
 
+    // The badge carries the label the viewer just picked from the moment the
+    // switch starts. It used to keep the previous label until the new stream
+    // was live, so picking 1080 after 360 showed "جاري التبديل إلى 360".
     setState(() {
       _currentQualityLabel = newLabel;
+      _qualityBadgeLabel = newLabel;
+      _qualityBadgeFailed = false;
+      _qualityBadgeDone = false;
+      _isChangingQuality = true;
     });
 
     try {
@@ -2518,7 +2732,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
 
       if (mounted && qualityLoadId == _loadId) {
         _currentResolvedStreamUrl = newUrl;
-        setState(() => _isChangingQuality = false);
+        hudScheduled = true;
         _showQualityToast(newLabel, switched: true);
         VideoLogger.log(PlayerOp.playback, 'Quality changed to $newLabel');
       }
@@ -2599,7 +2813,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       if (reverted) {
         _currentResolvedStreamUrl = auto;
         setState(() => _currentQualityLabel = 'تلقائي');
-        _showQualityToast('تلقائي (auto)', switched: true);
+        hudScheduled = true;
+        _showQualityToast('تلقائي', switched: true);
         VideoLogger.log(
           PlayerOp.playback,
           'Quality fallback to auto after failure',
@@ -2618,10 +2833,12 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
             // Keep the failed-quality toast; the old stream stays paused.
           }
         }
+        hudScheduled = true;
         _showQualityToast(newLabel, switched: false);
       }
     } finally {
-      _isChangingQuality = false;
+      _qualitySwitching = false;
+      if (!hudScheduled) _isChangingQuality = false;
     }
   }
 
