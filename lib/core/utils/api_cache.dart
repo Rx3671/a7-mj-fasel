@@ -1,53 +1,112 @@
+import 'dart:async';
 import 'dart:collection';
 
-/// In-memory, TTL-bounded, LRU-capped response cache for read-only catalogue
-/// endpoints — the same pattern streaming apps use for catalogue data.
-///
-/// Safety rules:
-/// * entries expire after their TTL and are evicted lazily on read, so stale
-///   data can never outlive its window;
-/// * the map is LRU-capped, so a long session never grows memory;
-/// * only successful, non-empty values are stored — null/errors are never
-///   cached, so a failure is always retried against the network;
-/// * keys are the full request identity (URL or ids), so two items can never
-///   collide.
+import 'package:fasel_plus/core/models/domain_models.dart';
+
+/// In-memory catalogue cache with bounded storage, TTL and request coalescing.
 class ApiCache {
   ApiCache._();
 
   static final ApiCache instance = ApiCache._();
-
   static const int maxEntries = 120;
+  static const catalogueTtl = Duration(minutes: 3);
+  static const searchTtl = Duration(minutes: 2);
 
-  final LinkedHashMap<String, _ApiCacheEntry> _map = LinkedHashMap();
+  final _entries = LinkedHashMap<String, _ApiCacheEntry>();
+  final _pending = <String, Future<Object?>>{};
 
-  /// Fresh cached value for [key], or null when absent or expired.
   T? get<T>(String key) {
-    final entry = _map.remove(key);
-    if (entry == null) return null;
-    if (DateTime.now().difference(entry.at) >= entry.ttl) {
-      return null;
-    }
-    _map[key] = entry; // re-insert as most-recently-used
-    return entry.value as T;
+    final entry = _entries.remove(key);
+    if (entry == null || !DateTime.now().isBefore(entry.expiresAt)) return null;
+    _entries[key] = entry;
+    final value = entry.value;
+    return value is T ? value as T : null;
   }
 
-  /// Stores a non-null [value] for [key] with its freshness window.
+  Future<T> load<T>(
+    String key,
+    Duration ttl,
+    Future<T> Function() fetch,
+  ) async {
+    final cached = get<T>(key);
+    if (cached != null) return cached;
+    final pending = _pending[key];
+    if (pending != null) return await pending as T;
+
+    final operation = Future<T>.sync(fetch);
+    _pending[key] = operation;
+    try {
+      final value = await operation;
+      if (identical(_pending[key], operation)) put(key, value, ttl);
+      return value;
+    } finally {
+      if (identical(_pending[key], operation)) _pending.remove(key);
+    }
+  }
+
   void put(String key, Object? value, Duration ttl) {
-    if (value == null) return;
-    _map.remove(key);
-    _map[key] = _ApiCacheEntry(value, ttl, DateTime.now());
-    while (_map.length > maxEntries) {
-      _map.remove(_map.keys.first);
+    if (!isCatalogueUrl(key) || !_cacheable(value) || ttl <= Duration.zero) {
+      return;
+    }
+    _entries.remove(key);
+    _entries[key] = _ApiCacheEntry(value!, DateTime.now().add(ttl));
+    while (_entries.length > maxEntries) {
+      _entries.remove(_entries.keys.first);
     }
   }
 
-  void invalidate(String key) => _map.remove(key);
+  void invalidatePrefix(String prefix) {
+    _entries.removeWhere((key, _) => key.startsWith(prefix));
+    _pending.removeWhere((key, _) => key.startsWith(prefix));
+  }
+
+  static final _encodedByte = RegExp(r'%([0-9a-f]{2})');
+
+  /// Catalogue page and image links may be retained. HLS playlists may not.
+  static bool isCatalogueUrl(String? url) {
+    if (url == null || url.isEmpty) return true;
+    final value = url.toLowerCase();
+    if (value.contains('.m3u8')) return false;
+    if (!value.contains('%')) return true;
+    final decoded = value.replaceAllMapped(_encodedByte, (match) {
+      return String.fromCharCode(int.parse(match.group(1)!, radix: 16));
+    });
+    return !decoded.toLowerCase().contains('.m3u8');
+  }
+
+  static bool _cacheable(Object? value) => switch (value) {
+    Movie movie =>
+      isCatalogueUrl(movie.contentUrl) &&
+          isCatalogueUrl(movie.imageUrl) &&
+          isCatalogueUrl(movie.dataPlayback),
+    FeaturedContent card =>
+      isCatalogueUrl(card.contentUrl) &&
+          isCatalogueUrl(card.watchUrl) &&
+          isCatalogueUrl(card.backdropUrl),
+    Episode episode =>
+      isCatalogueUrl(episode.watchUrl) && isCatalogueUrl(episode.imageUrl),
+    SliderSection section => section.initialMovies.every(_cacheable),
+    ContentDetails details =>
+      details.title != 'Unknown Title' &&
+          isCatalogueUrl(details.watchUrl) &&
+          isCatalogueUrl(details.trailerId) &&
+          isCatalogueUrl(details.imageUrl) &&
+          isCatalogueUrl(details.backdropUrl) &&
+          details.episodes.every(_cacheable) &&
+          details.related.every(_cacheable) &&
+          details.cast.every(
+            (member) =>
+                isCatalogueUrl(member.imageUrl) &&
+                isCatalogueUrl(member.profileUrl),
+          ),
+    List<Object?> items => items.isNotEmpty && items.every(_cacheable),
+    _ => false,
+  };
 }
 
 class _ApiCacheEntry {
-  _ApiCacheEntry(this.value, this.ttl, this.at);
+  const _ApiCacheEntry(this.value, this.expiresAt);
 
-  final Object? value;
-  final Duration ttl;
-  final DateTime at;
+  final Object value;
+  final DateTime expiresAt;
 }

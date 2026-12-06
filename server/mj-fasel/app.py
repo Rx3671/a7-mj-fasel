@@ -167,6 +167,8 @@ def start_session():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         abort(400)
+    if "code" in data:
+        return {"status": "invalid_code"}, 422
     device_id = data.get("deviceId")
     platform = data.get("platform", "other")
     device_name = data.get("deviceName", "")

@@ -1,5 +1,6 @@
 """Isolated protocol tests; Firebase Admin token verification is replaced by a fake."""
 
+from contextlib import closing
 import importlib.util
 import os
 from pathlib import Path
@@ -107,7 +108,7 @@ class SubscriptionServerTest(unittest.TestCase):
         repeated = self.client.post(url, headers=self.headers("user", device),
                                     json={"code": code})
         self.assertEqual(repeated.json["expiresAt"], redemption.json["expiresAt"])
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db:
             record = db.execute("SELECT used_by, device_id, device_platform, device_name "
                                 "FROM license_codes WHERE used_by = 'user'").fetchone()
         self.assertEqual(record, ("user", device[0], "ios", "Test iPhone"))
@@ -138,7 +139,7 @@ class SubscriptionServerTest(unittest.TestCase):
         endpoint = "/mj-fasel/subscription/redeem"
         self.assertEqual(self.client.post(endpoint, headers=self.headers("user", device),
                                           json={"code": first}).json["status"], "active")
-        with sqlite3.connect(self.db) as db:
+        with closing(sqlite3.connect(self.db)) as db, db:
             db.execute("UPDATE subscribers SET ends_at = '2020-01-01T00:00:00+00:00' "
                        "WHERE uid = 'user'")
         self.assertEqual(self.client.get("/mj-fasel/subscription",

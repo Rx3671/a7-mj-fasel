@@ -15,25 +15,18 @@ class ContentService extends BaseService {
 
   /// Fetch content details using High-Performance Client.
   Future<ContentDetails?> fetchDetails(String url) async {
-    String absUrl = url.startsWith('http') ? url : '${BaseService.baseUrl}${url.startsWith('/') ? '' : '/'}$url';
+    String absUrl = url.startsWith('http')
+        ? url
+        : '${BaseService.baseUrl}${url.startsWith('/') ? '' : '/'}$url';
 
-    final cached = ApiCache.instance.get<ContentDetails>(absUrl);
-    if (cached != null) return cached;
-
-    final response = await fastNet.get(
-      absUrl,
-      cookieJar: cookieJar,
-      isFullUrl: true,
-    );
-
-    if (response.isSuccess) {
-      final details = _parseDetails(response.data, absUrl);
-      if (details != null) {
-        ApiCache.instance.put(absUrl, details, _detailsTtl);
-      }
-      return details;
-    }
-    return null;
+    return ApiCache.instance.load('details|$absUrl', _detailsTtl, () async {
+      final response = await fastNet.get(
+        absUrl,
+        cookieJar: cookieJar,
+        isFullUrl: true,
+      );
+      return response.isSuccess ? _parseDetails(response.data, absUrl) : null;
+    });
   }
 
   ContentDetails? _parseDetails(String htmlBody, String originalUrl) {
@@ -320,15 +313,21 @@ class ContentService extends BaseService {
     }
 
     final cacheKey = 'episodes|$numericTitleId|$numericSeasonId';
-    final cached = ApiCache.instance.get<List<Episode>>(cacheKey);
-    if (cached != null) return cached;
+    return ApiCache.instance.load(
+      cacheKey,
+      _episodesTtl,
+      () => _fetchSeasonEpisodes(numericTitleId, numericSeasonId),
+    );
+  }
 
+  Future<List<Episode>> _fetchSeasonEpisodes(
+    String numericTitleId,
+    String numericSeasonId,
+  ) async {
     final response = await fastNet.get(
       '/api/episodes?page=title'
       '&title_id=$numericTitleId&season_id=$numericSeasonId',
-      headers: {
-        'X-Requested-With': 'XMLHttpRequest',
-      },
+      headers: {'X-Requested-With': 'XMLHttpRequest'},
       referer: '${BaseService.baseUrl}/title/$numericTitleId',
       cookieJar: cookieJar,
     );
@@ -337,7 +336,7 @@ class ContentService extends BaseService {
       AppLogger.warning(
         'ContentService',
         '/api/episodes HTTP ${response.statusCode} '
-        '(title=$numericTitleId season=$numericSeasonId)',
+            '(title=$numericTitleId season=$numericSeasonId)',
       );
       return [];
     }
@@ -353,11 +352,6 @@ class ContentService extends BaseService {
               ),
             )
           : HtmlParser.extractEpisodes(parser.parse(response.data));
-      // Empty seasons are not cached: a later fill would be masked by the
-      // empty snapshot until the TTL passed.
-      if (episodes.isNotEmpty) {
-        ApiCache.instance.put(cacheKey, episodes, _episodesTtl);
-      }
       return episodes;
     } catch (_) {
       return HtmlParser.extractEpisodes(parser.parse(response.data));

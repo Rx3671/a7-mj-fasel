@@ -1,10 +1,10 @@
 {
     "name": "MJ FASEL",
-    "short_name": "myfasel",
+    "short_name": "MJ Fasel",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
+    "background_color": "#08080A",
+    "theme_color": "#08080A",
     "description": "A new Flutter project.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,

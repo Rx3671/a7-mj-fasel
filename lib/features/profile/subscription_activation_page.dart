@@ -28,10 +28,6 @@ class SubscriptionActivationPage extends StatefulWidget {
 
 class _SubscriptionActivationPageState
     extends State<SubscriptionActivationPage> {
-  static final RegExp _codePattern = RegExp(
-    r'^MJ-(?:TRAIL-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5})$',
-  );
-
   final _code = TextEditingController();
   bool _busy = false;
   String? _error;
@@ -49,7 +45,7 @@ class _SubscriptionActivationPageState
       setState(() => _error = 'أدخل كود الاشتراك للمتابعة.');
       return;
     }
-    if (!_codePattern.hasMatch(code)) {
+    if (!SubscriptionAccess.validCodeFormat(code)) {
       setState(() => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.');
       return;
     }
@@ -91,10 +87,7 @@ class _SubscriptionActivationPageState
       case SubscriptionStatus.invalidCode:
         setState(() => _error = 'الكود غير صالح أو سبق استخدامه.');
       case SubscriptionStatus.otherDevice:
-        setState(
-          () => _error =
-              'هذا الحساب مفعّل على جهاز آخر. سجّل الخروج هناك ثم أعد المحاولة.',
-        );
+        await _signOut(releaseSession: false);
       case SubscriptionStatus.expired:
         setState(() => _error = 'انتهت صلاحية هذا الكود. استخدم كودًا جديدًا.');
       default:
@@ -127,8 +120,8 @@ class _SubscriptionActivationPageState
     );
   }
 
-  Future<void> _signOut() async {
-    await LocalAccountStore.signOut();
+  Future<void> _signOut({bool releaseSession = true}) async {
+    await LocalAccountStore.signOut(releaseSession: releaseSession);
     if (!mounted) return;
     Navigator.pushAndRemoveUntil(
       context,

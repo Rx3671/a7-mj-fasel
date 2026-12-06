@@ -469,73 +469,56 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                           // Fixed Height Poster Area
                           SizedBox(
                             height: () {
-                                final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
-                                if (isLandscape) {
-                                  return MediaQuery.of(context).size.height * 0.72;
-                                }
-                                final w = MediaQuery.of(context).size.width;
-                                if (w >= 1024) return MediaQuery.of(context).size.height * 0.38;
-                                if (w >= 600) return MediaQuery.of(context).size.height * 0.45;
-                                // 0.48 (was 0.56) lifts the whole block, so the
-                                // title, story and tabs start higher up the page.
-                                return MediaQuery.of(context).size.height * 0.48;
-                              }(),
+                              final isLandscape =
+                                  MediaQuery.of(context).orientation ==
+                                  Orientation.landscape;
+                              if (isLandscape) {
+                                return MediaQuery.of(context).size.height *
+                                    0.72;
+                              }
+                              final w = MediaQuery.of(context).size.width;
+                              if (w >= 1024)
+                                return MediaQuery.of(context).size.height *
+                                    0.38;
+                              if (w >= 600)
+                                return MediaQuery.of(context).size.height *
+                                    0.45;
+                              // 0.48 (was 0.56) lifts the whole block, so the
+                              // title, story and tabs start higher up the page.
+                              return MediaQuery.of(context).size.height * 0.48;
+                            }(),
                             width: double.infinity,
                             child: Stack(
                               fit: StackFit.expand,
                               children: [
                                 if (!_isTrailerLoaded)
-                                  ShaderMask(
-                                    shaderCallback: (rect) {
-                                      return const LinearGradient(
-                                        begin: Alignment.topCenter,
-                                        end: Alignment.bottomCenter,
-                                        colors: [
-                                          AppColors.background,
-                                          Colors.transparent,
-                                        ],
-                                        stops: [0.6, 1.0],
-                                      ).createShader(
-                                        Rect.fromLTRB(
-                                          0,
-                                          0,
-                                          rect.width,
-                                          rect.height,
-                                        ),
-                                      );
-                                    },
-                                    blendMode: BlendMode.dstIn,
-                                    child: Hero(
-                                      tag: widget.movie.contentUrl,
-                                      child: AppCachedImage(
-                                        imageUrl:
-                                            (_details?.backdropUrl != null &&
-                                                _details!
-                                                    .backdropUrl!
-                                                    .isNotEmpty)
-                                            ? _details!.backdropUrl!
-                                            : (_details?.imageUrl.isNotEmpty ??
-                                                  false)
-                                            ? _details!.imageUrl
-                                            : widget.movie.imageUrl,
-                                        // cover, not fill: fill stretched the
-                                        // artwork to the hero box, so a title
-                                        // without a wide backdrop (most films)
-                                        // showed a squashed poster while a
-                                        // series with a backdrop looked right.
-                                        fit: BoxFit.cover,
-                                        width: double.infinity,
-                                        height: double.infinity,
-                                      ),
+                                  Hero(
+                                    tag: widget.movie.contentUrl,
+                                    child: AppCachedImage(
+                                      imageUrl:
+                                          (_details?.backdropUrl != null &&
+                                              _details!.backdropUrl!.isNotEmpty)
+                                          ? _details!.backdropUrl!
+                                          : (_details?.imageUrl.isNotEmpty ??
+                                                false)
+                                          ? _details!.imageUrl
+                                          : widget.movie.imageUrl,
+                                      // cover, not fill: fill stretched the
+                                      // artwork to the hero box, so a title
+                                      // without a wide backdrop (most films)
+                                      // showed a squashed poster while a
+                                      // series with a backdrop looked right.
+                                      fit: BoxFit.cover,
+                                      width: double.infinity,
+                                      height: double.infinity,
                                     ),
                                   ),
                                 if (_isTrailerLoaded &&
                                     _videoController != null &&
                                     _videoController!.value.isInitialized)
                                   FittedBox(
-                                    // cover keeps the trailer's aspect ratio;
-                                    // fill stretched it to the hero box.
                                     fit: BoxFit.cover,
+                                    clipBehavior: Clip.hardEdge,
                                     child: SizedBox(
                                       width: _videoController!.value.size.width,
                                       height:
@@ -543,41 +526,28 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                       child: VideoPlayer(_videoController!),
                                     ),
                                   ),
+                                const IgnorePointer(
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topCenter,
+                                        end: Alignment.bottomCenter,
+                                        colors: [
+                                          Color(0x55000000),
+                                          Color(0x00000000),
+                                          Color(0xB0000000),
+                                          AppColors.background,
+                                        ],
+                                        stops: [0, 0.25, 0.77, 1],
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
                           ),
 
-                           // تم حذف زر الرجوع المكرر من هنا — يظهر كزر عائم في الأسفل
-
-                           // The artwork ended in a straight line wherever the
-                           // info block stopped covering it, which read as a grey
-                           // band under the hero. This fade sits above the image
-                           // and below the title block, so the picture always
-                           // dissolves into the page colour.
-                           Positioned(
-                             left: 0,
-                             right: 0,
-                             bottom: 0,
-                             height: 130,
-                             child: IgnorePointer(
-                               child: DecoratedBox(
-                                 decoration: BoxDecoration(
-                                   gradient: LinearGradient(
-                                     begin: Alignment.topCenter,
-                                     end: Alignment.bottomCenter,
-                                     colors: [
-                                       AppColors.background.withValues(
-                                         alpha: 0.0,
-                                       ),
-                                       AppColors.background,
-                                     ],
-                                   ),
-                                 ),
-                               ),
-                             ),
-                           ),
-
-                           // Mute button relocated below details info container to prevent overlap
+                          // تم حذف زر الرجوع المكرر من هنا — يظهر كزر عائم في الأسفل
                           Positioned(
                             bottom:
                                 -2, // Extends 2px below stack to obliterate rounding seams
@@ -587,25 +557,20 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                               width: double.infinity,
                               padding: EdgeInsets.fromLTRB(
                                 20,
-                                MediaQuery.of(context).orientation == Orientation.landscape ? 32 : 56,
-                                MediaQuery.of(context).orientation == Orientation.landscape
-                                    ? AppSizes.detailsPosterWidth(context) + 36.0
-                                    : AppSizes.detailsPosterWidth(context) + 44.0,
+                                MediaQuery.of(context).orientation ==
+                                        Orientation.landscape
+                                    ? 32
+                                    : 56,
+                                MediaQuery.of(context).orientation ==
+                                        Orientation.landscape
+                                    ? AppSizes.detailsPosterWidth(context) +
+                                          36.0
+                                    : AppSizes.detailsPosterWidth(context) +
+                                          44.0,
                                 // Bottom padding positions the title block: it is
                                 // anchored to the fold, so a smaller value drops
                                 // the title and its metadata lower. 44 → 36 → 28.
                                 28,
-                              ),
-                              decoration: const BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.bottomCenter,
-                                  end: Alignment.topCenter,
-                                  colors: [
-                                    AppColors.background,
-                                    Colors.transparent,
-                                  ],
-                                  stops: [0.2, 1.0],
-                                ),
                               ),
                               child: SafeArea(
                                 top: false,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:dio/dio.dart';
+import 'package:fasel_plus/core/utils/api_cache.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/core/models/watch_data.dart';
 import 'package:fasel_plus/core/utils/html_parser.dart';
@@ -150,6 +151,10 @@ class FaselService extends BaseService {
   // ============================================================
   // DELEGATE: PAGES
   // ============================================================
+  void invalidateCataloguePage(String page) {
+    ApiCache.instance.invalidatePrefix('page|$page|');
+  }
+
   Future<List<SliderSection>> fetchHomeData() => home.fetchHomeData();
   Future<List<FeaturedContent>> fetchHomeFeaturedContent() =>
       home.fetchHomeFeaturedContent();

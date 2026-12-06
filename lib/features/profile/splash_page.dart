@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter_svg/flutter_svg.dart';
+import 'package:fasel_plus/core/widgets/mj_fasel_logo.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
 import 'package:fasel_plus/features/profile/welcome_page.dart';
@@ -136,12 +136,7 @@ class _SplashPageState extends State<SplashPage>
       body: Center(
         child: FadeTransition(
           opacity: _opacityAnimation,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SvgPicture.asset('assets/images/intro_logo.svg', width: 200),
-            ],
-          ),
+          child: const MjFaselLogo(),
         ),
       ),
     );

@@ -868,133 +868,81 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   // SPEED SELECTOR
   // ==============================================================
 
-  void _showSpeedSelector() {
-    VideoLogger.log(PlayerOp.ui, 'Opening Speed Selector Menu');
-    final speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+  void _showSpeedSelector() => unawaited(_showQualitySelector(speedOnly: true));
 
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      constraints: const BoxConstraints(maxWidth: 450),
-      builder: (ctx) => ClipRRect(
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-          child: Container(
-            constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.85,
-            ),
-            decoration: BoxDecoration(
-              color: const Color(0xFF1C1C1E).withValues(alpha: 0.9),
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(20),
-              ),
-              border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-            ),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(height: 12),
-                  Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'سرعة التشغيل',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  ...speeds.map(
-                    (speed) => Container(
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: 16,
-                        vertical: 4,
-                      ),
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(10),
-                          onTap: () {
-                            VideoLogger.log(
-                              PlayerOp.playback,
-                              'Setting speed to $speed',
-                            );
-                            unawaited(_applyPlaybackSpeed(speed));
-                            setState(() => _playbackSpeed = speed);
-                            Navigator.pop(ctx);
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 24,
-                              vertical: 10,
-                            ),
-                            decoration: BoxDecoration(
-                              color: speed == _playbackSpeed
-                                  ? const Color(
-                                      0xFFFFFFFF,
-                                    ).withValues(alpha: 0.1)
-                                  : Colors.white.withValues(alpha: 0.03),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: speed == _playbackSpeed
-                                    ? const Color(
-                                        0xFFFFFFFF,
-                                      ).withValues(alpha: 0.3)
-                                    : Colors.white.withValues(alpha: 0.05),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '${speed}x',
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(
-                                      color: speed == _playbackSpeed
-                                          ? const Color(0xFFFFFFFF)
-                                          : Colors.white70,
-                                      fontSize: 14,
-                                      fontWeight: speed == _playbackSpeed
-                                          ? FontWeight.bold
-                                          : FontWeight.w500,
-                                    ),
-                                  ),
-                                ),
-                                if (speed == _playbackSpeed)
-                                  const Icon(
-                                    CupertinoIcons.checkmark_alt_circle_fill,
-                                    color: Color(0xFFFFFFFF),
-                                    size: 18,
-                                  )
-                                else
-                                  const SizedBox(width: 18),
-                              ],
-                            ),
-                          ),
+  Widget _playerPanel(
+    BuildContext panelContext, {
+    required String title,
+    required IconData icon,
+    required Widget child,
+  }) {
+    final media = MediaQuery.of(panelContext);
+    final height =
+        media.size.height *
+        (media.orientation == Orientation.landscape ? 0.9 : 0.78);
+    return Material(
+      color: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        side: BorderSide(color: AppColors.border),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SafeArea(
+        top: false,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: height),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(18, 8, 8, 4),
+                child: Row(
+                  children: [
+                    Icon(icon, color: AppColors.primary, size: 19),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
-                  ),
-                  SizedBox(height: MediaQuery.of(context).padding.bottom + 16),
-                ],
+                    IconButton(
+                      tooltip: 'إغلاق',
+                      icon: const Icon(CupertinoIcons.xmark, size: 18),
+                      onPressed: () => Navigator.pop(panelContext),
+                    ),
+                  ],
+                ),
               ),
-            ),
+              const Divider(height: 1, color: AppColors.border),
+              Flexible(child: child),
+            ],
           ),
         ),
       ),
     );
   }
+
+  Widget _playerChoice(
+    String label, {
+    required bool selected,
+    required VoidCallback onTap,
+  }) => ChoiceChip(
+    label: Text(label),
+    selected: selected,
+    onSelected: (_) => onTap(),
+    selectedColor: AppColors.primary,
+    backgroundColor: AppColors.surfaceElevated,
+    checkmarkColor: AppColors.background,
+    side: BorderSide(color: selected ? AppColors.primary : AppColors.border),
+    labelStyle: TextStyle(
+      color: selected ? AppColors.background : AppColors.textPrimary,
+      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+    ),
+  );
 
   /// Numeric title id for `/api/episodes` (`title_id`).
   ///
@@ -1087,553 +1035,380 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   Future<void> _showEpisodesList() async {
     VideoLogger.log(PlayerOp.ui, 'Opening Episodes List Menu');
     // Opening the sheet twice stacks two copies of it; ignore re-entrant taps.
-    if (_episodesSheetOpen) return;
+    if (_episodesSheetOpen || _playerSettingsOpen) return;
     _episodesSheetOpen = true;
-    // The first open may fetch seasons/episodes from the title page; without
-    // this the button looked dead for a second or more.
-    if (mounted) setState(() => _panelLoading = true);
+    try {
+      // The first open may fetch seasons/episodes from the title page; without
+      // this the button looked dead for a second or more.
+      if (mounted) setState(() => _panelLoading = true);
 
-    if ((_watchData?.isPartial ?? false) &&
-        ((_watchData?.episodes.isEmpty ?? true) &&
-            (_watchData?.seasons.isEmpty ?? true))) {
-      await _ensureFullWatchData();
-      if (!mounted) {
-        _episodesSheetOpen = false;
+      if ((_watchData?.isPartial ?? false) &&
+          ((_watchData?.episodes.isEmpty ?? true) &&
+              (_watchData?.seasons.isEmpty ?? true))) {
+        await _ensureFullWatchData();
+        if (!mounted) return;
+      }
+
+      // Playback only needs the stream; the season/episode list lives on the
+      // faselplus title page. Recover it so the player never claims "no episodes"
+      // just because the watch page was rendered without it.
+      //
+      // Also recover when only one season is known: a series opened from a hero
+      // slider carries the season of the playing episode alone, so a multi-season
+      // show offered a single season in this menu. A genuinely one-season show
+      // costs one extra request, once, because the attempt is remembered.
+      final needsEpisodes = _watchData?.episodes.isEmpty ?? true;
+      final needsSeasons =
+          (_watchData?.seasons.isEmpty ?? true) ||
+          (_watchData?.seasons.length ?? 0) <= 1;
+      if ((needsEpisodes || needsSeasons) && !_seriesMetadataTried) {
+        _seriesMetadataTried = true;
+        await _loadSeriesMetadataFromFaselPlus();
+        if (!mounted) return;
+      }
+
+      List<Episode> currentEpisodes = _watchData?.episodes ?? [];
+      final List<Season> seasons = _watchData?.seasons ?? [];
+
+      // `/api/episodes` needs the numeric title id; `watchHistoryTitle` is a
+      // display title and used to be sent instead, which made every season change
+      // come back empty ("لا توجد حلقات").
+      final titleId = _episodeTitleId();
+
+      if (currentEpisodes.isEmpty && seasons.isEmpty) {
+        TopNotification.show(
+          context,
+          message: 'لا توجد حلقات متاحة',
+          type: NotificationType.warning,
+        );
         return;
       }
-    }
 
-    // Playback only needs the stream; the season/episode list lives on the
-    // faselplus title page. Recover it so the player never claims "no episodes"
-    // just because the watch page was rendered without it.
-    //
-    // Also recover when only one season is known: a series opened from a hero
-    // slider carries the season of the playing episode alone, so a multi-season
-    // show offered a single season in this menu. A genuinely one-season show
-    // costs one extra request, once, because the attempt is remembered.
-    final needsEpisodes = _watchData?.episodes.isEmpty ?? true;
-    final needsSeasons =
-        (_watchData?.seasons.isEmpty ?? true) ||
-        (_watchData?.seasons.length ?? 0) <= 1;
-    if ((needsEpisodes || needsSeasons) && !_seriesMetadataTried) {
-      _seriesMetadataTried = true;
-      await _loadSeriesMetadataFromFaselPlus();
-      if (!mounted) {
-        _episodesSheetOpen = false;
-        return;
+      // Which season the sheet opens on. The number handed to the player is the
+      // authority: matching it by label or by position keeps the current episode
+      // highlighted instead of jumping to season 1.
+      String? selectedSeasonId =
+          _seasonIdFor(widget.season) ??
+          _watchData?.watchHistorySeason ??
+          (seasons.isNotEmpty ? seasons.first.id : null);
+      int? selectedSeasonNumber = widget.season;
+      final selectedIndex = seasons.indexWhere((s) => s.id == selectedSeasonId);
+      if (selectedIndex >= 0) {
+        selectedSeasonNumber = MirrorStreamService.seasonNumberForLabel(
+          seasons[selectedIndex].name,
+          selectedIndex,
+        );
       }
-    }
+      final loadedSeasons = <String, List<Episode>>{
+        if (selectedSeasonId != null && currentEpisodes.isNotEmpty)
+          selectedSeasonId: currentEpisodes,
+      };
+      bool isLoading =
+          currentEpisodes.isEmpty &&
+          selectedSeasonId != null &&
+          titleId.isNotEmpty;
+      bool initialRequest = isLoading;
+      bool loadFailed = false;
+      int requestId = 0;
 
-    List<Episode> currentEpisodes = _watchData?.episodes ?? [];
-    final List<Season> seasons = _watchData?.seasons ?? [];
+      setState(() => _panelLoading = false);
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: Colors.transparent,
+        constraints: const BoxConstraints(maxWidth: 760),
+        builder: (sheetContext) => StatefulBuilder(
+          builder: (panelContext, updatePanel) {
+            Future<void> loadSeason(String id) async {
+              final request = ++requestId;
+              final cached = loadedSeasons[id];
+              if (cached != null) {
+                updatePanel(() {
+                  currentEpisodes = cached;
+                  isLoading = false;
+                  loadFailed = false;
+                });
+                return;
+              }
+              try {
+                final episodes = await widget.service.fetchSeasonEpisodes(
+                  titleId,
+                  id,
+                );
+                if (!panelContext.mounted || request != requestId) return;
+                if (episodes.isNotEmpty) loadedSeasons[id] = episodes;
+                updatePanel(() {
+                  currentEpisodes = episodes;
+                  isLoading = false;
+                });
+              } catch (_) {
+                if (!panelContext.mounted || request != requestId) return;
+                updatePanel(() {
+                  isLoading = false;
+                  loadFailed = true;
+                });
+              }
+            }
 
-    // `/api/episodes` needs the numeric title id; `watchHistoryTitle` is a
-    // display title and used to be sent instead, which made every season change
-    // come back empty ("لا توجد حلقات").
-    final titleId = _episodeTitleId();
+            if (initialRequest) {
+              initialRequest = false;
+              final firstSeason = selectedSeasonId!;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (panelContext.mounted && requestId == 0) {
+                  unawaited(loadSeason(firstSeason));
+                }
+              });
+            }
 
-    if (currentEpisodes.isEmpty && seasons.isEmpty) {
-      _episodesSheetOpen = false;
-      if (mounted) setState(() => _panelLoading = false);
-      TopNotification.show(
-        context,
-        message: 'لا توجد حلقات متاحة',
-        type: NotificationType.warning,
-      );
-      return;
-    }
-
-    // Which season the sheet opens on. The number handed to the player is the
-    // authority: matching it by label or by position keeps the current episode
-    // highlighted instead of jumping to season 1.
-    String? selectedSeasonId =
-        _seasonIdFor(widget.season) ??
-        _watchData?.watchHistorySeason ??
-        (seasons.isNotEmpty ? seasons.first.id : null);
-    int? selectedSeasonNumber = widget.season;
-    final selectedIndex = seasons.indexWhere((s) => s.id == selectedSeasonId);
-    if (selectedIndex >= 0) {
-      selectedSeasonNumber = MirrorStreamService.seasonNumberForLabel(
-        seasons[selectedIndex].name,
-        selectedIndex,
-      );
-    }
-    bool isLoadingEpisodes = false;
-    final Set<String> attemptedSeasons = {};
-
-    if (mounted) setState(() => _panelLoading = false);
-    final sheet = showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      constraints: BoxConstraints(
-        maxWidth: MediaQuery.of(context).size.width < 600 ? 520 : 560,
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          // جلب الحلقات بشكل تلقائي إذا كانت القائمة فارغة عند الفتح الأول
-          if (currentEpisodes.isEmpty &&
-              selectedSeasonId != null &&
-              !isLoadingEpisodes &&
-              !attemptedSeasons.contains(selectedSeasonId)) {
-            final requestedId = selectedSeasonId!;
-            attemptedSeasons.add(requestedId);
-            isLoadingEpisodes = true;
-            Future.microtask(() {
-              widget.service
-                  .fetchSeasonEpisodes(titleId, requestedId)
-                  .then((eps) {
-                    if (ctx.mounted && selectedSeasonId == requestedId) {
-                      setModalState(() {
-                        currentEpisodes = eps;
-                        isLoadingEpisodes = false;
-                      });
-                    }
-                  })
-                  .catchError((_) {
-                    if (ctx.mounted && selectedSeasonId == requestedId) {
-                      setModalState(() {
-                        isLoadingEpisodes = false;
-                      });
-                    }
-                  });
-            });
-          }
-
-          return ClipRRect(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
-              child: Stack(
+            return _playerPanel(
+              sheetContext,
+              title: 'الحلقات',
+              icon: CupertinoIcons.list_bullet,
+              child: Column(
                 children: [
-                  Positioned.fill(child: Container(color: AppColors.surface)),
-                  Container(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.of(context).size.height * 0.72,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.transparent,
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(24),
-                      ),
-                      border: Border.all(color: AppColors.border),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const SizedBox(height: 12),
-                        Container(
-                          width: 40,
-                          height: 5,
-                          decoration: BoxDecoration(
-                            color: Colors.white24,
-                            borderRadius: BorderRadius.circular(2.5),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                CupertinoIcons.list_bullet,
-                                color: AppColors.primary,
-                                size: 17,
-                              ),
-                              const SizedBox(width: 8),
-                              const Expanded(
-                                child: Text(
-                                  'الحلقات',
-                                  style: TextStyle(
-                                    color: AppColors.textPrimary,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w700,
-                                    fontFamily: 'ThmanyahSans',
-                                  ),
-                                ),
-                              ),
-                              GestureDetector(
-                                onTap: () => Navigator.pop(ctx),
-                                behavior: HitTestBehavior.opaque,
-                                child: const Padding(
-                                  padding: EdgeInsets.all(6),
-                                  child: Icon(
-                                    CupertinoIcons.xmark,
-                                    color: AppColors.textMuted,
-                                    size: 18,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 14),
-                        Expanded(
-                          child: Column(
-                            children: [
-                              // Seasons as one horizontal chip row instead of a
-                              // second column: the split layout was cramped on phones
-                              // and the season names wrapped badly.
-                              if (seasons.isNotEmpty)
-                                SizedBox(
-                                  height: 40,
-                                  child: ListView.separated(
-                                    scrollDirection: Axis.horizontal,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                    ),
-                                    itemCount: seasons.length,
-                                    separatorBuilder: (_, __) =>
-                                        const SizedBox(width: 8),
-                                    itemBuilder: (context, index) {
-                                      final season = seasons[index];
-                                      final isSelected =
-                                          selectedSeasonId == season.id ||
-                                          (selectedSeasonId == null &&
-                                              index == 0);
-                                      return _buildSeasonChip(
-                                        season,
-                                        isSelected,
-                                        () async {
-                                          if (season.id == selectedSeasonId)
-                                            return;
-                                          if (titleId.isEmpty) {
-                                            TopNotification.show(
-                                              context,
-                                              message: 'تعذر تحديد رقم المسلسل',
-                                              type: NotificationType.warning,
-                                            );
-                                            return;
-                                          }
-                                          setModalState(() {
-                                            selectedSeasonId = season.id;
-                                            selectedSeasonNumber =
-                                                MirrorStreamService.seasonNumberForLabel(
-                                                  season.name,
-                                                  index,
-                                                );
-                                            currentEpisodes = [];
-                                            isLoadingEpisodes = true;
-                                          });
-                                          final newEpisodes = await widget
-                                              .service
-                                              .fetchSeasonEpisodes(
-                                                titleId,
-                                                season.id,
-                                              );
-                                          if (ctx.mounted &&
-                                              selectedSeasonId == season.id) {
-                                            setModalState(() {
-                                              currentEpisodes = newEpisodes;
-                                              isLoadingEpisodes = false;
-                                            });
-                                          }
-                                        },
+                  if (seasons.isNotEmpty)
+                    SizedBox(
+                      height: 56,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        itemCount: seasons.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (_, index) {
+                          final season = seasons[index];
+                          return Center(
+                            child: _playerChoice(
+                              season.name,
+                              selected: season.id == selectedSeasonId,
+                              onTap: () {
+                                if (season.id == selectedSeasonId ||
+                                    titleId.isEmpty)
+                                  return;
+                                updatePanel(() {
+                                  selectedSeasonId = season.id;
+                                  selectedSeasonNumber =
+                                      MirrorStreamService.seasonNumberForLabel(
+                                        season.name,
+                                        index,
                                       );
-                                    },
-                                  ),
-                                ),
-                              const SizedBox(height: 8),
-                              Expanded(
-                                child: isLoadingEpisodes
-                                    ? const Center(
-                                        child: AppLoader(size: AppLoader.small),
-                                      )
-                                    : currentEpisodes.isEmpty
-                                    ? const Center(
-                                        child: Text(
-                                          'لا توجد حلقات لهذا الموسم',
-                                          style: TextStyle(
-                                            color: AppColors.textMuted,
-                                            fontSize: 13,
-                                          ),
-                                        ),
-                                      )
-                                    : ListView.builder(
-                                        padding: EdgeInsets.fromLTRB(
-                                          16,
-                                          0,
-                                          16,
-                                          MediaQuery.of(
-                                                context,
-                                              ).padding.bottom +
-                                              16,
-                                        ),
-                                        physics: const BouncingScrollPhysics(),
-                                        itemCount: currentEpisodes.length,
-                                        itemBuilder: (context, index) {
-                                          final ep = currentEpisodes[index];
-                                          final isCurrent =
-                                              ep.watchUrl == widget.watchUrl;
-                                          return _buildEpisodeSplitItem(
-                                            ep,
-                                            index,
-                                            isCurrent,
-                                            ctx,
-                                            setModalState,
-                                            selectedSeasonNumber,
-                                          );
-                                        },
-                                      ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+                                  currentEpisodes = const [];
+                                  isLoading = true;
+                                  loadFailed = false;
+                                });
+                                unawaited(loadSeason(season.id));
+                              },
+                            ),
+                          );
+                        },
+                      ),
                     ),
+                  Expanded(
+                    child: isLoading
+                        ? const Center(child: AppLoader(size: AppLoader.small))
+                        : currentEpisodes.isEmpty
+                        ? Center(
+                            child: loadFailed && selectedSeasonId != null
+                                ? TextButton(
+                                    onPressed: () {
+                                      updatePanel(() {
+                                        isLoading = true;
+                                        loadFailed = false;
+                                      });
+                                      unawaited(loadSeason(selectedSeasonId!));
+                                    },
+                                    child: const Text(
+                                      'إعادة محاولة تحميل الحلقات',
+                                    ),
+                                  )
+                                : const Text('لا توجد حلقات لهذا الموسم'),
+                          )
+                        : LayoutBuilder(
+                            builder: (context, constraints) {
+                              Widget episodeAt(BuildContext _, int index) {
+                                final episode = currentEpisodes[index];
+                                final playing = Uri.tryParse(widget.watchUrl);
+                                final candidate = Uri.tryParse(
+                                  episode.watchUrl,
+                                );
+                                final playingId =
+                                    playing?.queryParameters['episode_id'];
+                                final isCurrent =
+                                    episode.watchUrl == widget.watchUrl ||
+                                    (playingId != null &&
+                                        candidate
+                                                ?.queryParameters['episode_id'] ==
+                                            playingId &&
+                                        (selectedSeasonNumber == null ||
+                                            widget.season == null ||
+                                            selectedSeasonNumber ==
+                                                widget.season));
+                                return _buildEpisodeTile(
+                                  episode,
+                                  index,
+                                  isCurrent,
+                                  sheetContext,
+                                  updatePanel,
+                                  selectedSeasonNumber,
+                                );
+                              }
+
+                              const padding = EdgeInsets.fromLTRB(
+                                16,
+                                8,
+                                16,
+                                16,
+                              );
+                              return constraints.maxWidth >= 620
+                                  ? GridView.builder(
+                                      padding: padding,
+                                      gridDelegate:
+                                          const SliverGridDelegateWithFixedCrossAxisCount(
+                                            crossAxisCount: 2,
+                                            mainAxisExtent: 90,
+                                            mainAxisSpacing: 8,
+                                            crossAxisSpacing: 8,
+                                          ),
+                                      itemCount: currentEpisodes.length,
+                                      itemBuilder: episodeAt,
+                                    )
+                                  : ListView.separated(
+                                      padding: padding,
+                                      itemCount: currentEpisodes.length,
+                                      separatorBuilder: (_, _) =>
+                                          const SizedBox(height: 8),
+                                      itemBuilder: episodeAt,
+                                    );
+                            },
+                          ),
                   ),
                 ],
               ),
-            ),
-          );
-        },
-      ),
-    );
-    sheet.whenComplete(() {
-      _episodesSheetOpen = false;
-    });
-  }
-
-  Widget _buildSeasonChip(Season season, bool isSelected, VoidCallback onTap) {
-    return Center(
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(99),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-            decoration: BoxDecoration(
-              color: isSelected
-                  ? AppColors.primary
-                  : AppColors.surfaceElevated.withValues(alpha: 0.45),
-              borderRadius: BorderRadius.circular(99),
-              border: Border.all(
-                color: isSelected ? AppColors.primary : AppColors.border,
-              ),
-            ),
-            child: Text(
-              season.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: isSelected ? Colors.black : AppColors.textSecondary,
-                fontSize: 12.5,
-                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                fontFamily: 'ThmanyahSans',
-              ),
-            ),
-          ),
+            );
+          },
         ),
-      ),
-    );
+      );
+    } catch (error) {
+      VideoLogger.error('Could not open episodes panel', error);
+      if (mounted) {
+        TopNotification.show(
+          context,
+          message: 'تعذّر تحميل الحلقات',
+          type: NotificationType.warning,
+        );
+      }
+    } finally {
+      _episodesSheetOpen = false;
+      if (mounted && _panelLoading) setState(() => _panelLoading = false);
+    }
   }
 
-  Widget _buildEpisodeSplitItem(
-    Episode ep,
+  Widget _buildEpisodeTile(
+    Episode episode,
     int index,
     bool isCurrent,
-    BuildContext ctx,
-    StateSetter setModalState,
+    BuildContext sheetContext,
+    StateSetter updatePanel,
     int? selectedSeasonNumber,
   ) {
-    final markers = MirrorStreamService.parseEpisodeMarkers(ep.title);
-    final number = markers.episode ?? (index + 1);
-    final subtitle = isCurrent
-        ? (ep.duration == null ? 'تُعرض الآن' : 'تُعرض الآن • ${ep.duration}')
-        : (ep.duration ?? 'الحلقة $number');
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(AppRadius.md),
-          onTap: () {
-            Navigator.pop(ctx);
-            _playSelectedEpisode(ep, selectedSeasonNumber);
-          },
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: isCurrent
-                  ? AppColors.primary.withValues(alpha: 0.08)
-                  : AppColors.surfaceElevated.withValues(alpha: 0.35),
-              borderRadius: BorderRadius.circular(AppRadius.md),
-              border: Border.all(
-                color: isCurrent ? AppColors.primary : AppColors.border,
-              ),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 34,
-                  height: 34,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: isCurrent ? AppColors.primary : AppColors.background,
-                    borderRadius: BorderRadius.circular(9),
-                    border: Border.all(
-                      color: isCurrent ? AppColors.primary : AppColors.border,
-                    ),
-                  ),
-                  child: Text(
-                    '$number',
-                    style: TextStyle(
-                      color: isCurrent ? Colors.black : AppColors.textSecondary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: 'ThmanyahSans',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        ep.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: AppColors.textPrimary,
-                          fontSize: 13.5,
-                          fontWeight: isCurrent
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          fontFamily: 'ThmanyahSans',
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: isCurrent
-                              ? AppColors.primary
-                              : AppColors.textMuted,
-                          fontSize: 11,
-                          fontFamily: 'ThmanyahSans',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (_loadingEpisodeDownloads.contains(ep.watchUrl))
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
-                    child: AppLoader(size: AppLoader.tiny),
-                  )
-                else
-                  CupertinoButton(
-                    padding: EdgeInsets.zero,
-                    onPressed: () =>
-                        _startEpisodeDownloadFlow(ep, ctx, setModalState),
-                    minimumSize: const Size(32, 32),
-                    child: Icon(
-                      CupertinoIcons.cloud_download,
-                      color: isCurrent
-                          ? AppColors.primary
-                          : AppColors.textSecondary,
-                      size: 19,
-                    ),
-                  ),
-                const SizedBox(width: 2),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
-                  child: ep.imageUrl != null
-                      ? AppCachedImage(
-                          imageUrl: ep.imageUrl!,
-                          width: 56,
-                          height: 36,
-                          fit: BoxFit.cover,
+    final markers = MirrorStreamService.parseEpisodeMarkers(episode.title);
+    final number = markers.episode ?? index + 1;
+    final image = episode.imageUrl;
+    final status = isCurrent ? 'تُعرض الآن' : 'الحلقة $number';
+    return Material(
+      color: isCurrent
+          ? AppColors.primary.withValues(alpha: 0.10)
+          : AppColors.surfaceElevated,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        side: BorderSide(
+          color: isCurrent ? AppColors.primary : AppColors.border,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () {
+          Navigator.pop(sheetContext);
+          if (!isCurrent) _playSelectedEpisode(episode, selectedSeasonNumber);
+        },
+        child: Padding(
+          padding: const EdgeInsetsDirectional.fromSTEB(8, 8, 4, 8),
+          child: Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(AppRadius.sm),
+                child: SizedBox(
+                  width: 78,
+                  height: 52,
+                  child: image == null || image.isEmpty
+                      ? ColoredBox(
+                          color: AppColors.background,
+                          child: Icon(
+                            isCurrent
+                                ? CupertinoIcons.play_fill
+                                : CupertinoIcons.film,
+                            size: 19,
+                            color: isCurrent
+                                ? AppColors.primary
+                                : AppColors.textSecondary,
+                          ),
                         )
-                      : Container(width: 56, height: 36, color: Colors.white10),
+                      : AppCachedImage(imageUrl: image, fit: BoxFit.cover),
                 ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  // ignore: unused_element
-  Widget _buildSettingsSplitItem({
-    required String label,
-    required bool isSelected,
-    required VoidCallback onTap,
-    IconData? icon,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 160),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: isSelected
-                  ? AppColors.surfaceElevated
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppRadius.sm),
-              border: Border.all(
-                color: isSelected
-                    ? AppColors.primary.withValues(alpha: 0.45)
-                    : AppColors.border,
               ),
-            ),
-            child: Row(
-              children: [
-                if (icon != null) ...[
-                  Icon(
-                    icon,
-                    color: isSelected ? AppColors.primary : AppColors.textMuted,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                Expanded(
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      color: isSelected
-                          ? AppColors.textPrimary
-                          : AppColors.textSecondary,
-                      fontSize: 13,
-                      fontWeight: isSelected
-                          ? FontWeight.w600
-                          : FontWeight.w400,
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      episode.title,
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 4),
+                    Text(
+                      [
+                        status,
+                        if (episode.duration != null) episode.duration!,
+                      ].join(' · '),
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                      style: TextStyle(
+                        color: isCurrent
+                            ? AppColors.primary
+                            : AppColors.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
                 ),
-                if (isSelected)
-                  const Icon(
-                    CupertinoIcons.checkmark_alt,
-                    color: AppColors.primary,
-                    size: 14,
+              ),
+              if (_loadingEpisodeDownloads.contains(episode.watchUrl))
+                const SizedBox(
+                  width: 44,
+                  child: Center(child: AppLoader(size: AppLoader.tiny)),
+                )
+              else
+                IconButton(
+                  tooltip: 'تحميل الحلقة',
+                  onPressed: () => _startEpisodeDownloadFlow(
+                    episode,
+                    sheetContext,
+                    updatePanel,
                   ),
-              ],
-            ),
+                  icon: const Icon(CupertinoIcons.cloud_download, size: 20),
+                ),
+            ],
           ),
         ),
       ),
     );
-  }
-
-  /// Episode number of [ep] from its label or URL slug.
-  int? _episodeNumberFrom(Episode ep) {
-    final markers = MirrorStreamService.parseEpisodeMarkers(
-      '${ep.title} ${Uri.decodeFull(ep.watchUrl).replaceAll(RegExp(r'[-–_]'), ' ')}',
-    );
-    return markers.episode;
   }
 
   void _playSelectedEpisode(Episode ep, int? selectedSeasonNumber) {
@@ -1668,361 +1443,142 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   // QUALITY SELECTOR
   // ==============================================================
 
-  Future<void> _showQualitySelector() async {
-    VideoLogger.log(PlayerOp.ui, 'Opening Settings (Quality/Speed) Menu');
-    if (mounted) setState(() => _panelLoading = true);
+  Future<void> _showQualitySelector({bool speedOnly = false}) async {
+    if (_playerSettingsOpen || _episodesSheetOpen) return;
+    _playerSettingsOpen = true;
+    final showQuality = !speedOnly && !widget.isLocalPage;
+
     try {
-      // A partial watch page can arrive without the quality map; resolving it
-      // now is exactly what the spinner covers.
-      final knownQualities = _watchData?.qualities;
-      if (knownQualities == null ||
-          knownQualities.isEmpty ||
-          (_watchData?.streamUrl ?? '').isEmpty) {
-        await _ensureFullWatchData();
+      if (showQuality &&
+          ((_watchData?.qualities?.isEmpty ?? true) ||
+              (_watchData?.streamUrl ?? '').isEmpty)) {
+        setState(() => _panelLoading = true);
+        try {
+          await _ensureFullWatchData();
+        } catch (error) {
+          VideoLogger.error('Could not load playback quality options', error);
+        } finally {
+          if (mounted) setState(() => _panelLoading = false);
+        }
       }
-    } finally {
-      if (mounted) setState(() => _panelLoading = false);
-    }
-    if (!mounted) return;
-
-    final qualities = <String, String>{};
-    final websiteQualities = _watchData?.qualities ?? <String, String>{};
-    const speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
-
-    String autoUrl = _watchData?.streamUrl ?? '';
-    for (final entry in websiteQualities.entries) {
-      if (entry.key.toLowerCase() == 'auto' || entry.key == 'تلقائي') {
-        autoUrl = entry.value;
+      if (!mounted) return;
+      final qualities = <String, String>{
+        if ((_watchData?.streamUrl ?? '').isNotEmpty)
+          'تلقائي': _watchData!.streamUrl!,
+      };
+      for (final entry
+          in (_watchData?.qualities ?? <String, String>{}).entries) {
+        if (entry.key.startsWith('_') || entry.value.trim().isEmpty) continue;
+        final label = entry.key.toLowerCase() == 'auto' ? 'تلقائي' : entry.key;
+        qualities[label] = entry.value;
       }
-    }
-    if (autoUrl.isNotEmpty) qualities['تلقائي'] = autoUrl;
-    for (final entry in websiteQualities.entries) {
-      final key = entry.key;
-      if (key.startsWith('_')) continue;
-      if (key.toLowerCase() != 'auto' && key != 'تلقائي') {
-        qualities[key] = entry.value;
-      }
-    }
-    final activeQuality =
-        _currentQualityLabel.toLowerCase() == 'auto' ||
-            _currentQualityLabel == 'تلقائي'
-        ? 'تلقائي'
-        : _currentQualityLabel;
+      final active = _currentQualityLabel.toLowerCase() == 'auto'
+          ? 'تلقائي'
+          : _currentQualityLabel;
+      const speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+      var applyingSpeed = false;
 
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      constraints: BoxConstraints(
-        maxWidth: MediaQuery.of(context).size.width < 600 ? 520 : 560,
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          Widget sectionLabel(String title, String value) => Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        backgroundColor: Colors.transparent,
+        constraints: const BoxConstraints(maxWidth: 680),
+        builder: (sheetContext) => StatefulBuilder(
+          builder: (panelContext, updatePanel) {
+            Widget group(String label, List<Widget> choices) => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  title,
+                  label,
                   style: const TextStyle(
                     color: AppColors.textSecondary,
-                    fontSize: 12.5,
-                    fontFamily: 'ThmanyahSans',
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
-                const Spacer(),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    color: AppColors.primary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: 'ThmanyahSans',
-                  ),
-                ),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 4, children: choices),
               ],
-            ),
-          );
+            );
 
-          Widget qualityRow(String label, bool selected, VoidCallback onTap) {
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                  onTap: onTap,
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 13,
-                    ),
-                    decoration: BoxDecoration(
-                      color: selected
-                          ? AppColors.primary.withValues(alpha: 0.10)
-                          : AppColors.surfaceElevated.withValues(alpha: 0.45),
-                      borderRadius: BorderRadius.circular(AppRadius.md),
-                      border: Border.all(
-                        color: selected ? AppColors.primary : AppColors.border,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                label,
-                                style: TextStyle(
-                                  color: selected
-                                      ? AppColors.textPrimary
-                                      : AppColors.textSecondary,
-                                  fontSize: 14,
-                                  fontWeight: selected
-                                      ? FontWeight.w700
-                                      : FontWeight.w500,
-                                  fontFamily: 'ThmanyahSans',
-                                ),
-                              ),
-                              if (label == 'تلقائي')
-                                const Padding(
-                                  padding: EdgeInsets.only(top: 2),
-                                  child: Text(
-                                    'يُختار حسب سرعة الاتصال',
-                                    style: TextStyle(
-                                      color: AppColors.textMuted,
-                                      fontSize: 11,
-                                      fontFamily: 'ThmanyahSans',
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          width: 20,
-                          height: 20,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: selected
-                                ? AppColors.primary
-                                : Colors.transparent,
-                            border: Border.all(
-                              color: selected
-                                  ? AppColors.primary
-                                  : AppColors.textMuted,
-                              width: 1.4,
-                            ),
-                          ),
-                          child: selected
-                              ? const Icon(
-                                  CupertinoIcons.checkmark,
-                                  size: 12,
-                                  color: Colors.black,
-                                )
-                              : null,
-                        ),
-                      ],
-                    ),
+            final qualityOptions = group('جودة الفيديو', [
+              if (qualities.isEmpty)
+                const Text('لا توجد خيارات جودة متاحة')
+              else
+                for (final entry in qualities.entries)
+                  _playerChoice(
+                    entry.key,
+                    selected: active == entry.key,
+                    onTap: () {
+                      Navigator.pop(sheetContext);
+                      if (active != entry.key)
+                        _changeQuality(entry.value, entry.key);
+                    },
                   ),
+            ]);
+            final speedOptions = group('سرعة التشغيل', [
+              for (final speed in speeds)
+                _playerChoice(
+                  speed == 1 ? '1×' : '$speed×',
+                  selected: speed == _playbackSpeed,
+                  onTap: () async {
+                    if (applyingSpeed || _playbackSpeed == speed) return;
+                    applyingSpeed = true;
+                    final applied = await _applyPlaybackSpeed(speed);
+                    applyingSpeed = false;
+                    if (!mounted) return;
+                    if (applied) {
+                      setState(() => _playbackSpeed = speed);
+                      if (panelContext.mounted) updatePanel(() {});
+                    } else if (panelContext.mounted) {
+                      TopNotification.show(
+                        panelContext,
+                        message: 'تعذّر تطبيق سرعة التشغيل',
+                        type: NotificationType.warning,
+                      );
+                    }
+                  },
+                ),
+            ]);
+            return _playerPanel(
+              sheetContext,
+              title: showQuality ? 'إعدادات التشغيل' : 'سرعة التشغيل',
+              icon: CupertinoIcons.slider_horizontal_3,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(18, 16, 18, 20),
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    if (!showQuality) return speedOptions;
+                    if (constraints.maxWidth >= 510) {
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: qualityOptions),
+                          const SizedBox(width: 24),
+                          Expanded(child: speedOptions),
+                        ],
+                      );
+                    }
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        qualityOptions,
+                        const SizedBox(height: 16),
+                        const Divider(height: 1, color: AppColors.border),
+                        const SizedBox(height: 16),
+                        speedOptions,
+                      ],
+                    );
+                  },
                 ),
               ),
             );
-          }
-
-          Widget speedChip(double speed, bool selected) {
-            final label = speed == 1.0 ? '1x' : '${speed}x';
-            return Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(99),
-                onTap: () {
-                  unawaited(_applyPlaybackSpeed(speed));
-                  _playbackSpeed = speed;
-                  setState(() => _playbackSpeed = speed);
-                  setModalState(() {});
-                },
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? AppColors.primary
-                        : AppColors.surfaceElevated.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(99),
-                    border: Border.all(
-                      color: selected ? AppColors.primary : AppColors.border,
-                    ),
-                  ),
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      color: selected ? Colors.black : AppColors.textSecondary,
-                      fontSize: 12.5,
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                      fontFamily: 'ThmanyahSans',
-                    ),
-                  ),
-                ),
-              ),
-            );
-          }
-
-          return ClipRRect(
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            child: BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: 25, sigmaY: 25),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  border: Border(top: BorderSide(color: AppColors.border)),
-                ),
-                child: SafeArea(
-                  top: false,
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.of(context).size.height * 0.64,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const SizedBox(height: 12),
-                        Container(
-                          width: 40,
-                          height: 5,
-                          decoration: BoxDecoration(
-                            color: Colors.white24,
-                            borderRadius: BorderRadius.circular(2.5),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 20),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                CupertinoIcons.slider_horizontal_3,
-                                color: AppColors.primary,
-                                size: 17,
-                              ),
-                              const SizedBox(width: 8),
-                              const Expanded(
-                                child: Text(
-                                  'الجودة والسرعة',
-                                  style: TextStyle(
-                                    color: AppColors.textPrimary,
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w700,
-                                    fontFamily: 'ThmanyahSans',
-                                  ),
-                                ),
-                              ),
-                              GestureDetector(
-                                onTap: () => Navigator.pop(ctx),
-                                behavior: HitTestBehavior.opaque,
-                                child: const Padding(
-                                  padding: EdgeInsets.all(6),
-                                  child: Icon(
-                                    CupertinoIcons.xmark,
-                                    color: AppColors.textMuted,
-                                    size: 18,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Flexible(
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.fromLTRB(20, 6, 20, 20),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                if (!widget.isLocalPage) ...[
-                                  sectionLabel('الجودة', activeQuality),
-                                  if (qualities.isEmpty)
-                                    const Padding(
-                                      padding: EdgeInsets.only(bottom: 8),
-                                      child: Text(
-                                        'لا توجد مستويات جودة معلنة لهذا الرابط',
-                                        style: TextStyle(
-                                          color: AppColors.textMuted,
-                                          fontSize: 12,
-                                          fontFamily: 'ThmanyahSans',
-                                        ),
-                                      ),
-                                    )
-                                  else
-                                    ...qualities.entries.map(
-                                      (entry) => qualityRow(
-                                        entry.key,
-                                        activeQuality == entry.key,
-                                        () {
-                                          Navigator.pop(ctx);
-                                          if (activeQuality != entry.key) {
-                                            _changeQuality(
-                                              entry.value,
-                                              entry.key,
-                                            );
-                                          }
-                                        },
-                                      ),
-                                    ),
-                                  const SizedBox(height: 14),
-                                  Divider(
-                                    height: 1,
-                                    color: AppColors.border.withValues(
-                                      alpha: 0.7,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 16),
-                                ],
-                                sectionLabel(
-                                  'سرعة التشغيل',
-                                  '${_playbackSpeed}x',
-                                ),
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    for (final speed in speeds)
-                                      speedChip(speed, speed == _playbackSpeed),
-                                  ],
-                                ),
-                                if (widget.isLocalPage) ...[
-                                  const SizedBox(height: 16),
-                                  const Text(
-                                    'ملف منزَّل: الجودة محددة داخل الملف.',
-                                    style: TextStyle(
-                                      color: AppColors.textMuted,
-                                      fontSize: 11.5,
-                                      fontFamily: 'ThmanyahSans',
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
+          },
+        ),
+      );
+    } finally {
+      _playerSettingsOpen = false;
+    }
   }
 
   // ==============================================================

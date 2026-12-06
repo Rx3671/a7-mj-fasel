@@ -84,7 +84,8 @@ class RelatedHorizontalList extends StatelessWidget {
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
         itemCount: related.length,
-        separatorBuilder: (context, index) => const SizedBox(width: 12),
+        separatorBuilder: (context, index) =>
+            SizedBox(width: context.posterRowSpacing),
         itemBuilder: (context, index) {
           final movie = related[index];
           return SharedMovieCard(

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:fasel_plus/core/utils/api_cache.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
 
 /// On-disk index of where things live on the mirror.
@@ -43,11 +44,13 @@ class MirrorIndexCache {
   Future<String?> contentPage(String query) async {
     final entry = await _get(_kSearch, _normalize(query));
     final url = entry?['url']?.toString() ?? '';
-    return url.isEmpty ? null : url;
+    return url.isEmpty || !ApiCache.isCatalogueUrl(url) ? null : url;
   }
 
-  Future<void> putContentPage(String query, String pageUrl) =>
-      _put(_kSearch, _normalize(query), {'url': pageUrl});
+  Future<void> putContentPage(String query, String pageUrl) async {
+    if (!ApiCache.isCatalogueUrl(pageUrl)) return;
+    await _put(_kSearch, _normalize(query), {'url': pageUrl});
+  }
 
   // ── (series page, season) → episode list ─────────────────────────────────
 
@@ -67,7 +70,7 @@ class MirrorIndexCache {
     for (final item in raw) {
       if (item is! Map) continue;
       final url = item['url']?.toString() ?? '';
-      if (url.isEmpty) continue;
+      if (url.isEmpty || !ApiCache.isCatalogueUrl(url)) continue;
       out.add(
         MirrorEpisodeLink(
           url: url,
@@ -84,9 +87,12 @@ class MirrorIndexCache {
     int season,
     List<MirrorEpisodeLink> episodes,
   ) async {
-    if (episodes.isEmpty) return;
+    final catalogueEpisodes = episodes
+        .where((e) => ApiCache.isCatalogueUrl(e.url))
+        .toList();
+    if (catalogueEpisodes.isEmpty) return;
     await _put(_kEpisodes, episodeKey(seriesUrl, season), {
-      'episodes': episodes
+      'episodes': catalogueEpisodes
           .map((e) => {'url': e.url, 'label': e.label, 'n': e.number})
           .toList(),
     });
@@ -137,8 +143,9 @@ class MirrorIndexCache {
     if (entries.length > maxEntries) {
       final sorted = entries.entries.toList()
         ..sort(
-          (a, b) => (b.value['at']?.toString() ?? '')
-              .compareTo(a.value['at']?.toString() ?? ''),
+          (a, b) => (b.value['at']?.toString() ?? '').compareTo(
+            a.value['at']?.toString() ?? '',
+          ),
         );
       entries
         ..clear()

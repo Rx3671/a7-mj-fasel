@@ -6,28 +6,16 @@ import 'package:flutter/foundation.dart';
 import 'package:html/parser.dart' as parser;
 
 import 'package:fasel_plus/core/models/domain_models.dart';
+import 'package:fasel_plus/core/utils/api_cache.dart';
+import 'package:fasel_plus/core/utils/title_search.dart';
 import 'package:fasel_plus/core/utils/html_parser.dart';
 import 'package:fasel_plus/services/base_service.dart';
 
 /// Home page data operations.
 class HomeService extends BaseService {
-  static const Duration _homeHtmlTtl = Duration(seconds: 20);
-
-  String? _homeHtmlCache;
-  DateTime? _homeHtmlCachedAt;
   Future<String?>? _homeHtmlInFlight;
 
   Future<String?> _getHomeHtml() async {
-    final now = DateTime.now();
-    final cachedHtml = _homeHtmlCache;
-    final cachedAt = _homeHtmlCachedAt;
-
-    if (cachedHtml != null &&
-        cachedAt != null &&
-        now.difference(cachedAt) < _homeHtmlTtl) {
-      return cachedHtml;
-    }
-
     final inFlight = _homeHtmlInFlight;
     if (inFlight != null) return inFlight;
 
@@ -41,30 +29,19 @@ class HomeService extends BaseService {
   }
 
   Future<String?> _fetchHomeHtml() async {
-    final response = await fastNet.get(
-      '/',
-      cookieJar: cookieJar,
-    );
-    if (response.isSuccess) {
-      _homeHtmlCache = response.data;
-      _homeHtmlCachedAt = DateTime.now();
-      return _homeHtmlCache;
-    }
-    return null;
+    final response = await fastNet.get('/', cookieJar: cookieJar);
+    return response.isSuccess ? response.data : null;
   }
 
-  /// Fetch home page slider sections.
-  Future<List<SliderSection>> fetchHomeData() async {
-    final html = await _getHomeHtml();
-    if (html == null) return [];
-
-    if (html.contains('usr-det-box-item-card')) {
-      debugPrint('Redirected to Profiles Page. Profile might not be selected.');
-      return [];
-    }
-
-    return _parseHomeSliders(html);
-  }
+  Future<List<SliderSection>> fetchHomeData() => ApiCache.instance.load(
+    'page|home|sections',
+    ApiCache.catalogueTtl,
+    () async {
+      final html = await _getHomeHtml();
+      if (html == null || html.contains('usr-det-box-item-card')) return [];
+      return _parseHomeSliders(html);
+    },
+  );
 
   List<SliderSection> _parseHomeSliders(String htmlBody) {
     final document = parser.parse(htmlBody);
@@ -107,7 +84,21 @@ class HomeService extends BaseService {
   }
 
   /// Fetch content for a specific section using High-Performance Client.
-  Future<List<Movie>> fetchSectionContent(String requestKey) async {
+  Future<List<Movie>> fetchSectionContent(String requestKey) {
+    if (RegExp(
+      r'continue|watchlist|favorite|history|watched',
+      caseSensitive: false,
+    ).hasMatch(requestKey)) {
+      return _fetchSectionContent(requestKey);
+    }
+    return ApiCache.instance.load(
+      'page|home|section|$requestKey',
+      ApiCache.catalogueTtl,
+      () => _fetchSectionContent(requestKey),
+    );
+  }
+
+  Future<List<Movie>> _fetchSectionContent(String requestKey) async {
     final response = await fastNet.post(
       '/api/more',
       data: {'type': requestKey, 'page': 'home'},
@@ -120,7 +111,14 @@ class HomeService extends BaseService {
   }
 
   /// Fetch home featured content.
-  Future<List<FeaturedContent>> fetchHomeFeaturedContent() async {
+  Future<List<FeaturedContent>> fetchHomeFeaturedContent() =>
+      ApiCache.instance.load(
+        'page|home|featured',
+        ApiCache.catalogueTtl,
+        _fetchHomeFeaturedContent,
+      );
+
+  Future<List<FeaturedContent>> _fetchHomeFeaturedContent() async {
     final html = await _getHomeHtml();
     if (html == null) return [];
 
@@ -179,6 +177,26 @@ class HomeService extends BaseService {
     String type = 'all',
     int page = 1,
   }) async {
+    final exact = query.trim();
+    if (exact.isEmpty) return [];
+    final fallback = titleSearchFallback(exact);
+    if (fallback.isEmpty || fallback == exact) {
+      return _cachedSearch(exact, type, page);
+    }
+    // Keep using the first-page variant for the remaining pages.
+    final first = await _cachedSearch(exact, type, 1);
+    if (first.isEmpty) return _cachedSearch(fallback, type, page);
+    return page == 1 ? first : _cachedSearch(exact, type, page);
+  }
+
+  Future<List<Movie>> _cachedSearch(String query, String type, int page) =>
+      ApiCache.instance.load(
+        'search|${jsonEncode([query, type, page])}',
+        ApiCache.searchTtl,
+        () => _search(query, type, page),
+      );
+
+  Future<List<Movie>> _search(String query, String type, int page) async {
     try {
       final response = await dio.get(
         '/api/search',

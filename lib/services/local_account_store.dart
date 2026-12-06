@@ -146,55 +146,6 @@ class LocalAccountStore {
     return null;
   }
 
-  /// Opens the session for an account Firebase already authenticated.
-  ///
-  /// The Google profile is **not** pulled over an existing one: the name and
-  /// avatar the user set in this app stay, and Google's values are used only when
-  /// there is no local account yet (fresh install). Signing in must not silently
-  /// rewrite the profile the user chose. No password is written — Firebase Auth
-  /// owns the credential.
-  /// Returns an error message, or null on success.
-  static Future<String?> mirrorGoogleAccount({
-    required String email,
-    required String name,
-    required String avatarUrl,
-    bool activated = true,
-  }) async {
-    final prefs = await SharedPreferences.getInstance();
-    final mail = email.trim().toLowerCase();
-    final stored = await current();
-    // A different Google address is a different identity on this device: its
-    // own profile, activation state and lists, never the previous account's.
-    final existing = stored != null && stored.email.trim().toLowerCase() == mail
-        ? stored
-        : null;
-    final cloud = existing == null
-        ? await CloudAccount.instance.fetchProfile()
-        : null;
-
-    final account = LocalAccount(
-      email: mail,
-      // Keep the local profile when one exists; only seed it on first sign-in.
-      name:
-          existing?.name ??
-          (cloud != null && cloud.name.trim().isNotEmpty
-              ? cloud.name
-              : (name.isEmpty ? suggestedName(mail) : name)),
-      createdAt: existing?.createdAt ?? DateTime.now(),
-      avatarUrl: existing?.avatarUrl.isNotEmpty == true
-          ? existing!.avatarUrl
-          : (cloud != null && cloud.avatar.isNotEmpty
-                ? cloud.avatar
-                : avatarUrl),
-      activated: existing?.activated ?? activated,
-    );
-    await prefs.setString(_kAccount, jsonEncode(account.toJson()));
-    await prefs.setBool(_kSignedIn, true);
-    await _adoptIdentity(mail);
-    debugPrint('[LocalAccount] session opened for Google account $mail');
-    return null;
-  }
-
   /// Updates the profile name and avatar of the stored account.
   static Future<String?> updateProfile({
     required String name,
@@ -410,10 +361,10 @@ class LocalAccountStore {
   }
 
   /// Ends the session but keeps the account.
-  static Future<void> signOut() async {
+  static Future<void> signOut({bool releaseSession = true}) async {
     final prefs = await SharedPreferences.getInstance();
-    await CloudAccount.instance.signOut();
     await prefs.setBool(_kSignedIn, false);
+    await CloudAccount.instance.signOut(releaseSession: releaseSession);
   }
 
   /// Pref holding the e-mail that owns the local lists.

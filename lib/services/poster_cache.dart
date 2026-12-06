@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fasel_plus/core/utils/api_cache.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:path_provider/path_provider.dart';
@@ -43,7 +44,7 @@ class PosterCache {
   ///
   /// Returns null on failure; callers keep the remote URL then.
   static Future<String?> localPathFor(String url) async {
-    if (url.isEmpty) return null;
+    if (url.isEmpty || !ApiCache.isCatalogueUrl(url)) return null;
     if (!url.startsWith('http://') && !url.startsWith('https://')) {
       return File(url).existsSync() ? url : null;
     }
@@ -74,7 +75,7 @@ class PosterCache {
 
   /// Cached path when present, without any network call.
   static Future<String?> cachedPathFor(String url) async {
-    if (url.isEmpty) return null;
+    if (url.isEmpty || !ApiCache.isCatalogueUrl(url)) return null;
     if (!url.startsWith('http')) return File(url).existsSync() ? url : null;
     try {
       final dir = await _cacheDir();

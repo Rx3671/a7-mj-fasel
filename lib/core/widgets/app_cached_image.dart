@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fasel_plus/core/utils/api_cache.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
@@ -35,7 +36,7 @@ class AppCachedImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (imageUrl.isEmpty) {
+    if (imageUrl.isEmpty || !ApiCache.isCatalogueUrl(imageUrl)) {
       return _buildErrorWidget();
     }
 

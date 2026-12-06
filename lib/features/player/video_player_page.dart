@@ -106,6 +106,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   /// Guards against stacking two copies of the episodes sheet.
   bool _episodesSheetOpen = false;
+  bool _playerSettingsOpen = false;
 
   /// Whether the season/episode list was already recovered from the title page.
   ///
@@ -683,16 +684,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     });
   }
 
-  /// Applies a playback speed without ever letting a platform refusal (iOS
-  /// rejects some extreme rates) take down playback. On failure the last good
-  /// speed is kept and the UI still shows the requested one.
-  Future<void> _applyPlaybackSpeed(double speed) async {
+  /// Returns whether the active controller accepted the requested speed.
+  Future<bool> _applyPlaybackSpeed(double speed) async {
     final controller = _controller;
-    if (controller == null) return;
+    if (controller == null || !controller.value.isInitialized) return false;
     try {
       await controller.setPlaybackSpeed(speed);
+      return identical(controller, _controller);
     } catch (e) {
       VideoLogger.error('setPlaybackSpeed($speed) rejected', e);
+      return false;
     }
   }
 

@@ -3,15 +3,13 @@ import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
-import 'package:flutter_svg/svg.dart';
+import 'package:fasel_plus/core/widgets/mj_fasel_logo.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/features/profile/sign_up_page.dart';
 import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
-import 'package:fasel_plus/features/profile/avatar_picker_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/services.dart';
-import 'package:fasel_plus/services/google_auth.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/core/widgets/tv_text_field.dart';
@@ -179,79 +177,6 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     }
   }
 
-  /// Google sign-in: Firebase Auth holds the session, the profile lands in the
-  /// same local store so the rest of the app cannot tell the two paths apart.
-  void _signInWithGoogle() async {
-    final int currentLoadId = ++_loginLoadId;
-    if (mounted) setState(() => _isLoading = true);
-
-    final result = await GoogleAuth.instance.signIn(
-      chooseProfile: _chooseGoogleProfile,
-    );
-
-    if (!mounted || currentLoadId != _loginLoadId) return;
-    setState(() => _isLoading = false);
-
-    switch (result.status) {
-      case GoogleAuthStatus.success:
-        setState(() => _isLoading = true);
-        // A Google identity bound for the first time is a sign-up: it picked a
-        // name and avatar, and still needs the subscription code before the app
-        // opens. A returning Google account goes straight through.
-        final pending = await LocalAccountStore.needsActivation();
-        if (!mounted || currentLoadId != _loginLoadId) return;
-        if (pending) {
-          setState(() => _isLoading = false);
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const SubscriptionActivationPage(),
-            ),
-          );
-          return;
-        }
-        final sessionError = await _startSubscriptionSession();
-        if (!mounted || currentLoadId != _loginLoadId) return;
-        setState(() => _isLoading = false);
-        if (sessionError != null) {
-          _showErrorDialog(title: 'تعذّر بدء الجلسة', message: sessionError);
-          return;
-        }
-        unawaited(SilentSessionService.instance.run());
-        if (mounted) _openHome();
-      case GoogleAuthStatus.cancelled:
-        // Consent sheet closed, or the profile step was dismissed.
-        break;
-      case GoogleAuthStatus.failed:
-        _showErrorDialog(
-          title: 'فشل تسجيل الدخول',
-          message: result.message ?? 'تعذّر تسجيل الدخول عبر Google',
-        );
-    }
-  }
-
-  /// Profile step for a new Google account: the same name + avatar screen a
-  /// manual sign-up uses, seeded with the Google display name.
-  Future<GoogleProfileChoice?> _chooseGoogleProfile({
-    required String email,
-    required String suggestedName,
-    required String googleName,
-    required String googleAvatar,
-  }) async {
-    if (!mounted) return null;
-    final seed = googleName.isNotEmpty ? googleName : suggestedName;
-    final choice = await Navigator.push<AvatarChoice>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => AvatarPickerPage(
-          suggestedName: seed.length > 20 ? seed.substring(0, 20) : seed,
-        ),
-      ),
-    );
-    if (choice == null) return null;
-    return (name: choice.name, avatarUrl: choice.avatarUrl);
-  }
-
   /// Password recovery.
   ///
   /// Firebase owns the cloud credential, so recovery uses its reset e-mail flow.
@@ -318,20 +243,11 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     final access = SubscriptionAccess();
     try {
       final result = await access.startSession(user);
-      if (result.status == SubscriptionStatus.unavailable) {
-        // Signing in only means "you may browse". The player re-checks the
-        // subscription server before any stream, so an unreachable server must
-        // not keep the viewer out of the app.
-        if (mounted) {
-          TopNotification.show(
-            context,
-            title: 'التحقق من الاشتراك',
-            message:
-                'تعذّر الاتصال بخادم الاشتراك. يمكنك التصفح، والتشغيل يتطلب التحقق.',
-            type: NotificationType.warning,
-          );
-        }
-        return null;
+      if (result.status == SubscriptionStatus.unavailable ||
+          result.status == SubscriptionStatus.invalidCode ||
+          result.status == SubscriptionStatus.otherDevice) {
+        await LocalAccountStore.signOut(releaseSession: false);
+        return 'تعذّر بدء الجلسة مع خادم الاشتراك. تحقق من الاتصال وحاول مرة أخرى.';
       }
       if (result.otherDeviceSignedOut && mounted) {
         TopNotification.show(
@@ -482,31 +398,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildLogo() {
-    // Responsive logo size — 3-tier
-    final double logoWidth = AppSizes.responsiveValue(context, 150, 200, 240);
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          width: logoWidth,
-          child: Center(
-            child: SvgPicture.asset(
-              'assets/images/intro_logo.svg',
-              width: logoWidth,
-              fit: BoxFit.contain,
-            ),
-          ),
-        ),
-
-        // Store mark sits under the logo, centred on it and clearly smaller than
-        // the wordmark so it reads as a caption rather than a second logo.
-        const SizedBox(height: 8),
-        _AnimatedBrandMark(size: (logoWidth * 0.13).clamp(18.0, 30.0)),
-      ],
-    );
-  }
+  Widget _buildLogo() => MjFaselLogo(
+    width: AppSizes.responsiveValue(context, 174, 200, 240),
+  );
 
   Widget _buildForm() {
     return Column(
@@ -589,62 +483,6 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         ),
         const SizedBox(height: 18),
 
-        // Separator between the two ways in.
-        Row(
-          children: [
-            Expanded(
-              child: Divider(color: Colors.white.withValues(alpha: 0.15)),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                'أو',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.45),
-                  fontSize: 12.5,
-                  fontFamily: 'ThmanyahSans',
-                ),
-              ),
-            ),
-            Expanded(
-              child: Divider(color: Colors.white.withValues(alpha: 0.15)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 18),
-
-        // Secondary action: Google through Firebase Auth. Same destination,
-        // cloud-synced session.
-        SizedBox(
-          width: double.infinity,
-          height: 52,
-          child: OutlinedButton(
-            onPressed: _isLoading ? null : _signInWithGoogle,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.white,
-              side: BorderSide(color: Colors.white.withValues(alpha: 0.28)),
-              shape: const StadiumBorder(),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const _GoogleMark(size: 20),
-                const SizedBox(width: 10),
-                Text(
-                  'المتابعة عبر Google',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: 'ThmanyahSans',
-                    color: Colors.white.withValues(alpha: 0.92),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 14),
-
         // Forgot password: Firebase can reset an account that was mirrored to the
         // cloud; a local-only account has no reset path, so the dialog explains
         // the delete-and-restart route.
@@ -660,7 +498,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           ),
         ),
         const SizedBox(height: 4),
-        // Create account — still the local path, separate from Google.
+        // Create account.
         TextButton(
           onPressed: _isLoading
               ? null
@@ -756,142 +594,4 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       ],
     );
   }
-}
-
-// ==============================================================
-// ANIMATED BRAND MARK
-// ==============================================================
-
-/// Large store mark shown above the wordmark.
-///
-/// The fill is a gradient that sweeps across the glyph continuously, so the mark
-/// reads as alive without moving or scaling — a transform on the logo would
-/// fight the entrance animation already running on the login header.
-class _AnimatedBrandMark extends StatefulWidget {
-  const _AnimatedBrandMark({required this.size});
-
-  final double size;
-
-  @override
-  State<_AnimatedBrandMark> createState() => _AnimatedBrandMarkState();
-}
-
-class _AnimatedBrandMarkState extends State<_AnimatedBrandMark>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  // Brand gold and brand red, sweeping past the glyph.
-  static const List<Color> _colors = [
-    Color(0xFFFFC107),
-    Color(0xFFFFE082),
-    Color(0xFFE50914),
-    Color(0xFFFFC107),
-  ];
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 5),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, _) {
-        // -2 → +2 keeps the band fully off both edges at the extremes.
-        final shift = (_controller.value * 4) - 2;
-        final child = Text(
-          'A7 Store',
-          textDirection: TextDirection.ltr,
-          style: TextStyle(
-            fontSize: widget.size,
-            fontWeight: FontWeight.w900,
-            fontFamily: 'ThmanyahSans',
-            letterSpacing: 0.5,
-            height: 1.0,
-            color: Colors.white,
-          ),
-        );
-
-        return ShaderMask(
-          blendMode: BlendMode.srcIn,
-          shaderCallback: (rect) => LinearGradient(
-            begin: Alignment(shift - 1, -1),
-            end: Alignment(shift + 1, 1),
-            colors: _colors,
-          ).createShader(rect),
-          child: child,
-        );
-      },
-    );
-  }
-}
-
-/// The Google "G" drawn with the brand colours, so the button needs no asset.
-class _GoogleMark extends StatelessWidget {
-  const _GoogleMark({this.size = 20});
-
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: CustomPaint(painter: const _GoogleMarkPainter()),
-    );
-  }
-}
-
-class _GoogleMarkPainter extends CustomPainter {
-  const _GoogleMarkPainter();
-
-  static const Color _blue = Color(0xFF4285F4);
-  static const Color _red = Color(0xFFEA4335);
-  static const Color _yellow = Color(0xFFFBBC05);
-  static const Color _green = Color(0xFF34A853);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final stroke = size.width * 0.22;
-    final rect = Rect.fromLTWH(
-      stroke / 2,
-      stroke / 2,
-      size.width - stroke,
-      size.height - stroke,
-    );
-    final arcPaint = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke
-      ..strokeCap = StrokeCap.butt;
-
-    // Four coloured arcs, then the horizontal bar of the G.
-    canvas.drawArc(rect, -0.35, 1.05, false, arcPaint..color = _red);
-    canvas.drawArc(rect, 0.70, 1.15, false, arcPaint..color = _yellow);
-    canvas.drawArc(rect, 1.85, 1.15, false, arcPaint..color = _green);
-    canvas.drawArc(rect, 3.00, 1.00, false, arcPaint..color = _blue);
-
-    final barPaint = Paint()
-      ..color = _blue
-      ..strokeWidth = stroke
-      ..strokeCap = StrokeCap.butt;
-    canvas.drawLine(
-      Offset(size.width * 0.52, size.height * 0.55),
-      Offset(size.width - stroke / 2, size.height * 0.55),
-      barPaint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

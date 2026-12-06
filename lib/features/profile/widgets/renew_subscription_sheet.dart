@@ -39,12 +39,6 @@ class RenewSubscriptionSheet extends StatefulWidget {
 
   final Future<SubscriptionSnapshot> Function(String code) onSubmit;
 
-  /// Same formats the subscription server mints: the classic `MJ-XXXXX-XXXXX`
-  /// and the three-day trial `MJ-TRAIL-XXXXX`.
-  static final RegExp codePattern = RegExp(
-    r'^MJ-(?:TRAIL-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5})$',
-  );
-
   @override
   State<RenewSubscriptionSheet> createState() => _RenewSubscriptionSheetState();
 }
@@ -73,7 +67,7 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
       return;
     }
     final code = _controller.text.trim().toUpperCase();
-    if (!RenewSubscriptionSheet.codePattern.hasMatch(code)) {
+    if (!SubscriptionAccess.validCodeFormat(code)) {
       setState(() => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.');
       return;
     }
@@ -184,7 +178,7 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                     textAlignVertical: TextAlignVertical.center,
                     autocorrect: false,
                     enableSuggestions: false,
-                    maxLength: 15,
+                    maxLength: 35,
                     textCapitalization: TextCapitalization.characters,
                     style: const TextStyle(
                       color: AppColors.textPrimary,

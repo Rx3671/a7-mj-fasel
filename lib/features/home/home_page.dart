@@ -1,5 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui';
+import 'package:crypto/crypto.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/utils/scroll_state.dart';
@@ -8,7 +11,11 @@ import 'package:fasel_plus/core/widgets/app_loader.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/features/search/search_page.dart';
 import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/local_account_store.dart';
+import 'package:fasel_plus/services/subscription_access.dart';
+import 'package:fasel_plus/services/subscription_status_service.dart';
 import 'package:fasel_plus/services/local_backup_service.dart';
 import 'package:fasel_plus/services/admin_sync_mode.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
@@ -42,7 +49,12 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
+  final _sessionStatus = SubscriptionStatusService();
+  Timer? _sessionTimer;
+  bool _checkingSession = false;
+  bool _sessionRevoked = false;
+
   /// One warning per app run: entering the app with an expired subscription
   /// says so once, then the person can keep browsing.
   static bool _expiryAlertShown = false;
@@ -50,23 +62,59 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback(
-      (_) => _warnIfSubscriptionExpired(),
+    if (!SubscriptionAccess.configured) return;
+    WidgetsBinding.instance.addObserver(this);
+    _sessionTimer = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => unawaited(_checkSession()),
     );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkSession());
   }
 
-  Future<void> _warnIfSubscriptionExpired() async {
-    if (_expiryAlertShown) return;
-    final access = StreamingAccess();
-    StreamingAccessResult result;
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) unawaited(_checkSession());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _sessionTimer?.cancel();
+    _sessionStatus.close();
+    super.dispose();
+  }
+
+  Future<void> _checkSession() async {
+    if (!mounted || _checkingSession || _sessionRevoked) return;
+    _checkingSession = true;
     try {
-      result = await access.check();
+      final session = await _sessionStatus.load();
+      if (!mounted) return;
+      if (session.status == SubscriptionStatus.otherDevice) {
+        if (!await LocalAccountStore.isSignedIn() || !mounted) return;
+        _sessionRevoked = true;
+        _sessionTimer?.cancel();
+        await LocalAccountStore.signOut(releaseSession: false);
+        if (!mounted) return;
+        Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => LoginPage(service: widget.service)),
+          (_) => false,
+        );
+        return;
+      }
+      if (ModalRoute.of(context)?.isCurrent == true) {
+        final kind = StreamingAccess.kindFor(session);
+        unawaited(_warnIfSubscriptionExpired(kind));
+      }
     } finally {
-      access.close();
+      _checkingSession = false;
     }
-    if (!mounted) return;
-    final trial = result.kind == StreamingAccessKind.trialExpired;
-    if (!trial && result.kind != StreamingAccessKind.expired) return;
+  }
+
+  Future<void> _warnIfSubscriptionExpired(StreamingAccessKind kind) async {
+    if (_expiryAlertShown) return;
+    final trial = kind == StreamingAccessKind.trialExpired;
+    if (!trial && kind != StreamingAccessKind.expired) return;
     _expiryAlertShown = true;
 
     final renew = await showDialog<bool>(
@@ -196,31 +244,36 @@ class _HomeContentState extends State<_HomeContent>
     WidgetsBinding.instance.addPostFrameCallback((_) => _autoCheckUpdate());
   }
 
-  /// Reads the hidden operator switch and surfaces its message.
-  ///
-  /// The switch is invisible by design: it only exists in the remote document.
-  /// When it is on, the app works locally and stops mirroring to Firebase; when
-  /// it is turned off, CloudAccount reconciles and uploads the newer local copy.
-  ///
-  /// The message is the operator's own wording, so it is shown as the native
-  /// Apple alert (CupertinoAlertDialog), not as an in-app top banner. The same
-  /// text is not repeated on every return to the app.
-  String? _lastAdminNotice;
+  bool _adminNoticeInProgress = false;
 
   Future<void> _applyAdminMode() async {
-    await AdminSyncMode.instance.refresh();
-    if (!mounted) return;
-    if (!AdminSyncMode.instance.enabled.value) {
-      _lastAdminNotice = null;
-      return;
+    if (_adminNoticeInProgress) return;
+    _adminNoticeInProgress = true;
+    try {
+      await AdminSyncMode.instance.refresh();
+      if (!mounted || !AdminSyncMode.instance.enabled.value) return;
+      final account = await LocalAccountStore.current();
+      if (account == null) return;
+      final text = AdminSyncMode.instance.message.value.trim();
+      final notice = text.isEmpty ? 'وضع الحفظ المحلي مفعّل مؤقتًا' : text;
+      final receipt = sha256.convert(
+        utf8.encode(jsonEncode([account.email.trim().toLowerCase(), notice])),
+      );
+      final key = 'admin_notice_read_$receipt';
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted || prefs.getBool(key) == true) return;
+      if (await _showAdminNotice(notice) == true) {
+        await prefs.setBool(key, true);
+      }
+    } finally {
+      _adminNoticeInProgress = false;
     }
-    final text = AdminSyncMode.instance.message.value.trim();
-    final notice = text.isEmpty ? 'وضع الحفظ المحلي مفعّل مؤقتًا' : text;
-    if (_lastAdminNotice == notice) return;
-    _lastAdminNotice = notice;
-    await showDialog<void>(
+  }
+
+  Future<bool?> _showAdminNotice(String notice) {
+    return showDialog<bool>(
       context: context,
-      barrierDismissible: true,
+      barrierDismissible: false,
       builder: (dialogContext) => Directionality(
         textDirection: TextDirection.rtl,
         child: CupertinoAlertDialog(
@@ -242,7 +295,7 @@ class _HomeContentState extends State<_HomeContent>
           actions: [
             CupertinoDialogAction(
               isDefaultAction: true,
-              onPressed: () => Navigator.of(dialogContext).pop(),
+              onPressed: () => Navigator.of(dialogContext).pop(true),
               child: const Text(
                 'حسنًا',
                 style: TextStyle(fontFamily: 'ThmanyahSans'),
@@ -539,7 +592,7 @@ class _HomeContentState extends State<_HomeContent>
                         section.requestKey.contains('episode');
                     return Padding(
                       padding: EdgeInsets.symmetric(
-                        horizontal: context.dp(context.isPhone ? 4.0 : 6.0),
+                        horizontal: context.posterRowSpacing / 2,
                       ),
                       child: SharedMovieCard(
                         movie: movies[index],
@@ -811,6 +864,7 @@ class _HomeContentState extends State<_HomeContent>
       color: Colors.white,
       backgroundColor: Colors.black54,
       onRefresh: () async {
+        widget.service.invalidateCataloguePage('home');
         await Future.wait([
           _initializeData(),
           CloudAccount.instance.hydratePlayback(),
@@ -1224,25 +1278,16 @@ class _HomeContentState extends State<_HomeContent>
               runOutsideLayout(apply);
               return false;
             },
-            // Tablet and desktop get a centred content column; a phone keeps the
-            // full width. Before, only >= 1440 was constrained, so tablets ran
-            // the phone layout edge to edge.
-            child: context.isPhone
-                ? IndexedStack(
-                    index: _selectedTab,
-                    children: _buildTabChildren(),
-                  )
-                : Center(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: context.maxContentWidth,
-                      ),
-                      child: IndexedStack(
-                        index: _selectedTab,
-                        children: _buildTabChildren(),
-                      ),
-                    ),
-                  ),
+            // Keep the same element tree when the player changes orientation.
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: context.maxContentWidth),
+                child: IndexedStack(
+                  index: _selectedTab,
+                  children: _buildTabChildren(),
+                ),
+              ),
+            ),
           ),
 
           // ── Top header (always visible on all tabs) ──

@@ -5,25 +5,15 @@ import 'package:flutter/foundation.dart';
 import 'package:html/parser.dart' as parser;
 
 import 'package:fasel_plus/core/models/domain_models.dart';
-import 'package:fasel_plus/core/utils/bounded_cache.dart';
+import 'package:fasel_plus/core/utils/api_cache.dart';
 import 'package:fasel_plus/core/utils/html_parser.dart';
 import 'package:fasel_plus/services/base_service.dart';
 
 /// Handles movies and series pages (sliders, featured content).
 class PageService extends BaseService {
-  static const Duration _pageHtmlTtl = Duration(seconds: 20);
-
-  final BoundedCache<String, (String, DateTime)> _pageHtmlCache = BoundedCache(
-    maxSize: 8,
-  );
   final Map<String, Future<String?>> _inFlightPageHtml = {};
 
   Future<String?> _getPageHtml(String endpoint) async {
-    final cached = _pageHtmlCache.get(endpoint);
-    if (cached != null && DateTime.now().difference(cached.$2) < _pageHtmlTtl) {
-      return cached.$1;
-    }
-
     final inFlight = _inFlightPageHtml[endpoint];
     if (inFlight != null) return inFlight;
 
@@ -45,9 +35,7 @@ class PageService extends BaseService {
         ),
       );
       if (response.statusCode == 200) {
-        final html = response.data.toString();
-        _pageHtmlCache.put(endpoint, (html, DateTime.now()));
-        return html;
+        return response.data.toString();
       }
     } catch (e) {
       debugPrint('Fetch page [$endpoint] error: $e');
@@ -93,13 +81,26 @@ class PageService extends BaseService {
     return null;
   }
 
-  Future<List<SliderSection>> _fetchPageData(String endpoint) async {
-    final html = await _getPageHtml(endpoint);
-    if (html == null) return [];
-    return _parsePageSliders(html);
-  }
+  Future<List<SliderSection>> _fetchPageData(String endpoint) =>
+      ApiCache.instance.load(
+        'page|${endpoint.substring(1)}|sections',
+        ApiCache.catalogueTtl,
+        () async {
+          final html = await _getPageHtml(endpoint);
+          return html == null ? <SliderSection>[] : _parsePageSliders(html);
+        },
+      );
 
   Future<List<Movie>> _fetchSectionContent({
+    required String requestKey,
+    required String page,
+  }) => ApiCache.instance.load(
+    'page|$page|section|$requestKey',
+    ApiCache.catalogueTtl,
+    () => _loadSectionContent(requestKey: requestKey, page: page),
+  );
+
+  Future<List<Movie>> _loadSectionContent({
     required String requestKey,
     required String page,
   }) async {
@@ -118,6 +119,20 @@ class PageService extends BaseService {
   }
 
   Future<List<FeaturedContent>> _fetchFeatured({
+    required String endpoint,
+    required String page,
+    required bool onlyFullWidth,
+  }) => ApiCache.instance.load(
+    'page|$page|featured',
+    ApiCache.catalogueTtl,
+    () => _loadFeatured(
+      endpoint: endpoint,
+      page: page,
+      onlyFullWidth: onlyFullWidth,
+    ),
+  );
+
+  Future<List<FeaturedContent>> _loadFeatured({
     required String endpoint,
     required String page,
     required bool onlyFullWidth,
@@ -201,7 +216,14 @@ class PageService extends BaseService {
       _fetchFeatured(endpoint: '/anime', page: 'anime', onlyFullWidth: false);
 
   /// Fetch generic content list.
-  Future<List<Movie>> fetchGenericContentList(String endpoint) async {
+  Future<List<Movie>> fetchGenericContentList(String endpoint) =>
+      ApiCache.instance.load(
+        'list|$endpoint',
+        ApiCache.catalogueTtl,
+        () => _loadGenericContentList(endpoint),
+      );
+
+  Future<List<Movie>> _loadGenericContentList(String endpoint) async {
     try {
       final response = await dio.get(
         endpoint,

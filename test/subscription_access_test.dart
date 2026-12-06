@@ -155,8 +155,7 @@ void main() {
     'stores the session securely and locks on server-side device revocation',
     () async {
       final user = _User('firebase-uid');
-      final store = _MemorySessionStore()
-        ..values['mj_fasel_code_v1_${user.uid}'] = 'MF-${'B' * 32}';
+      final store = _MemorySessionStore();
       final client = _Client();
       final access = SubscriptionAccess(
         client: client,
@@ -180,6 +179,10 @@ void main() {
         ),
         hasLength(1),
       );
+
+      final claim = client.requests.single as http.Request;
+      expect(claim.headers['Authorization'], 'Bearer firebase-token');
+      expect(jsonDecode(claim.body), isNot(contains('code')));
 
       final token = store.values['mj_fasel_session_v1_${user.uid}'];
       expect(token, 'a' * 43);
@@ -205,7 +208,7 @@ void main() {
         store.values['mj_fasel_device_v1'],
       );
       expect(statusRequest.headers['X-MJ-Email'], 'member@example.test');
-      expect(statusRequest.headers.containsKey('Authorization'), isFalse);
+      expect(statusRequest.headers['Authorization'], 'Bearer firebase-token');
 
       client.revoked = true;
       expect(

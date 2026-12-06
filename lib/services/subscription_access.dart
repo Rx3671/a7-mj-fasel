@@ -191,65 +191,72 @@ class SubscriptionAccess {
     });
   }
 
-  Future<SubscriptionCheck> _startSession(User user) async {
-    final code = await _store.read(_codeKey(user.uid));
-    if (code == null || code.isEmpty) {
-      return const SubscriptionCheck(SubscriptionStatus.required);
-    }
-    return _startSessionWithCode(user, code, saveCode: false);
-  }
+  static bool validCodeFormat(String code) => RegExp(
+    r'^(?:MF-[A-F0-9]{32}|MJ-(?:TRAIL-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5}))$',
+  ).hasMatch(code);
 
-  Future<SubscriptionCheck> _startSessionWithCode(
-    User user,
-    String code, {
-    required bool saveCode,
+  Future<SubscriptionCheck> _startSession(User user) => _claimSession(user);
+
+  Future<SubscriptionCheck> _claimSession(
+    User user, {
+    String? legacyCode,
   }) async {
     const unavailable = SubscriptionCheck(SubscriptionStatus.unavailable);
     final endpoint = _endpoint();
     final email = user.email?.trim().toLowerCase();
     if (endpoint == null || email == null || email.isEmpty) return unavailable;
+    if (_currentUid() != user.uid) return unavailable;
     try {
       return await (() async {
         final deviceId = await _deviceId();
-        final response = await _send(
-          'POST',
-          _sessionUrl(endpoint),
-          body: {
-            'email': email,
-            'code': code.trim().toUpperCase(),
-            'deviceId': deviceId,
-            'platform': _platform(),
-            'deviceName': 'iPhone',
-          },
-        );
+        final body = <String, Object?>{
+          'email': email,
+          if (legacyCode != null) 'code': legacyCode,
+          'deviceId': deviceId,
+          'platform': _platform(),
+          'deviceName': _platform() == 'ios' ? 'iPhone' : '',
+        };
+        final url = _sessionUrl(endpoint);
+        var response = await _send('POST', url, user: user, body: body);
+        // Older subscription servers require an already redeemed code.
+        if (legacyCode == null &&
+            (response?.statusCode == 400 || response?.statusCode == 422)) {
+          final savedCode = await _store.read(_codeKey(user.uid));
+          if (savedCode == null || savedCode.isEmpty) return unavailable;
+          body['code'] = savedCode;
+          response = await _send('POST', url, user: user, body: body);
+        }
         if (response == null) return unavailable;
-        final body = response.body;
+        final result = response.body;
         if (response.statusCode == 410 &&
-            body?['status'] == 'subscription_removed') {
+            result?['status'] == 'subscription_removed') {
           await _clearSubscription(user);
           return const SubscriptionCheck(SubscriptionStatus.required);
         }
-        if (response.statusCode == 422 && body?['status'] == 'invalid_code') {
+        if (response.statusCode == 422 && result?['status'] == 'invalid_code') {
           return const SubscriptionCheck(SubscriptionStatus.invalidCode);
         }
         if (response.statusCode != 200) return unavailable;
-        final token = body?['sessionToken'];
-        final subscription = body?['subscription'];
+        final token = result?['sessionToken'];
+        final subscription = result?['subscription'];
         if (token is! String ||
             !RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(token) ||
-            subscription is! Map<String, dynamic>) {
+            subscription is! Map<String, dynamic> ||
+            _currentUid() != user.uid) {
           return unavailable;
         }
-        if (_currentUid() != user.uid) return unavailable;
-        await _store.write(_sessionKey(user.uid), token);
-        if (saveCode) {
-          await _store.write(_codeKey(user.uid), code.trim().toUpperCase());
-        }
         final check = SubscriptionCheck.fromJson(subscription);
+        if (check.status == SubscriptionStatus.unavailable) return check;
+        await _store.write(_sessionKey(user.uid), token);
+        if (legacyCode != null && check.status == SubscriptionStatus.active) {
+          await _store.write(_codeKey(user.uid), legacyCode);
+        }
         return SubscriptionCheck(
           check.status,
           validFor: check.validFor,
-          otherDeviceSignedOut: body?['otherDeviceSignedOut'] == true,
+          otherDeviceSignedOut: result?['otherDeviceSignedOut'] == true,
+          expiresAt: check.expiresAt,
+          isTrial: check.isTrial,
         );
       })().timeout(const Duration(seconds: 8));
     } on Exception {
@@ -267,13 +274,29 @@ class SubscriptionAccess {
 
   Future<SubscriptionCheck> status(User user) => _request(user);
 
-  Future<SubscriptionCheck> redeem(User user, String code) =>
-      _request(user, code: code);
+  Future<SubscriptionCheck> redeem(User user, String code) async {
+    final normalized = code.trim().toUpperCase();
+    if (!validCodeFormat(normalized)) {
+      return const SubscriptionCheck(SubscriptionStatus.invalidCode);
+    }
+    if (normalized.startsWith('MJ-')) {
+      if (await hasSession(user)) {
+        final current = await status(user);
+        if (current.status == SubscriptionStatus.otherDevice ||
+            current.status == SubscriptionStatus.unavailable) {
+          return current;
+        }
+      }
+      return _claimSession(user, legacyCode: normalized);
+    }
+    if (!await hasSession(user)) {
+      final session = await startSession(user);
+      if (!await hasSession(user)) return session;
+    }
+    return _request(user, code: normalized);
+  }
 
   Future<SubscriptionCheck> _request(User user, {String? code}) async {
-    if (code != null) {
-      return _startSessionWithCode(user, code, saveCode: true);
-    }
     const unavailable = SubscriptionCheck(SubscriptionStatus.unavailable);
     final endpoint = _endpoint();
     final email = user.email?.trim().toLowerCase();
@@ -285,8 +308,12 @@ class SubscriptionAccess {
           return const SubscriptionCheck(SubscriptionStatus.required);
         }
         final response = await _send(
-          'GET',
-          endpoint,
+          code == null ? 'GET' : 'POST',
+          code == null
+              ? endpoint
+              : endpoint.replace(path: '${endpoint.path}/redeem'),
+          user: user,
+          body: code == null ? null : {'code': code},
           sessionToken: token,
           deviceId: await _deviceId(),
           email: email,
@@ -299,7 +326,14 @@ class SubscriptionAccess {
         }
         if (response.statusCode == 409 &&
             response.body?['status'] == 'other_device') {
+          if (await _store.read(_sessionKey(user.uid)) != token) {
+            return unavailable;
+          }
           return const SubscriptionCheck(SubscriptionStatus.otherDevice);
+        }
+        if (response.statusCode == 422 &&
+            response.body?['status'] == 'invalid_code') {
+          return const SubscriptionCheck(SubscriptionStatus.invalidCode);
         }
         if (response.statusCode != 200 || response.body == null) {
           return unavailable;
@@ -340,6 +374,7 @@ class SubscriptionAccess {
         await _send(
           'DELETE',
           _sessionUrl(endpoint),
+          user: user,
           sessionToken: token,
           deviceId: await _deviceId(),
           email: user.email?.trim().toLowerCase(),
@@ -359,14 +394,18 @@ class SubscriptionAccess {
   Future<({int statusCode, Map<String, dynamic>? body})?> _send(
     String method,
     Uri uri, {
+    required User user,
     Map<String, Object?>? body,
     String? sessionToken,
     String? deviceId,
     String? email,
   }) async {
+    final idToken = await user.getIdToken();
+    if (idToken == null || idToken.isEmpty) return null;
     final request = http.Request(method, uri)
       ..followRedirects = false
-      ..headers['Accept'] = 'application/json';
+      ..headers['Accept'] = 'application/json'
+      ..headers['Authorization'] = 'Bearer $idToken';
     if (email != null && email.isNotEmpty) {
       request.headers['X-MJ-Email'] = email;
     }
@@ -385,11 +424,15 @@ class SubscriptionAccess {
       bytes.addAll(chunk);
     }
     if (bytes.isEmpty) return (statusCode: response.statusCode, body: null);
-    final decoded = jsonDecode(utf8.decode(bytes));
-    return (
-      statusCode: response.statusCode,
-      body: decoded is Map<String, dynamic> ? decoded : null,
-    );
+    try {
+      final decoded = jsonDecode(utf8.decode(bytes));
+      return (
+        statusCode: response.statusCode,
+        body: decoded is Map<String, dynamic> ? decoded : null,
+      );
+    } on FormatException {
+      return (statusCode: response.statusCode, body: null);
+    }
   }
 
   void close() => _client.close();

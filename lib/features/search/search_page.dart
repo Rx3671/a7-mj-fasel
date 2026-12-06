@@ -30,21 +30,13 @@ class _SearchPageState extends State<SearchPage> {
   /// Monotonic id so a slow earlier response can never overwrite a newer one.
   int _requestId = 0;
 
-  /// Repeated terms (backspace then retype) are served from memory, no request.
-  final Map<String, List<Movie>> _cache = {};
-
-  /// Pagination. The API takes `page`, and one page is too thin a result set —
-  /// the first two pages are fetched up front, then more as the list is scrolled.
+  String _activeQuery = '';
   int _page = 0;
   double _lastLoadOffset = 0;
   bool _isLoadingMore = false;
   bool _hasMore = true;
 
-  /// Pages fetched automatically for each new query.
-  static const int _autoPages = 1;
-
-  /// Hard ceiling on pages. The API answers {response: failure, status: 409}`n  /// once a client asks for too many, so we stop well before that instead of
-  /// letting a scroll gesture hammer the server into an error.
+  /// The provider caps the number of pages per search.
   static const int _maxPages = 4;
 
   @override
@@ -78,21 +70,11 @@ class _SearchPageState extends State<SearchPage> {
     if (query.isEmpty) return;
     _focusNode.unfocus();
 
-    final cached = _cache[query.toLowerCase()];
-    if (cached != null) {
-      setState(() {
-        _results = List.of(cached);
-        _isLoading = false;
-        _hasSearched = true;
-        _page = _autoPages;
-        _hasMore = true;
-      });
-      return;
-    }
-
     final id = ++_requestId;
     setState(() {
+      _activeQuery = query;
       _isLoading = true;
+      _isLoadingMore = false;
       _hasSearched = true;
       _results = [];
       _page = 0;
@@ -106,29 +88,18 @@ class _SearchPageState extends State<SearchPage> {
       _results = first;
       _isLoading = false;
       _page = 1;
+      _hasMore = first.isNotEmpty;
     });
-
-    // Fill the screen: page 2 arrives without the user asking for it.
-    while (mounted && id == _requestId && _page < _autoPages && _hasMore) {
-      await _loadMore();
-    }
-
-    if (_results.isNotEmpty) {
-      _cache[query.toLowerCase()] = List.of(_results);
-      if (_cache.length > 20) {
-        _cache.remove(_cache.keys.first);
-      }
-    }
   }
 
   /// Appends the next page. De-duplicated, since pages can overlap.
   Future<bool> _loadMore() async {
-    if (_isLoadingMore || !_hasMore) return false;
+    if (_isLoading || _isLoadingMore || !_hasMore) return false;
     if (_page >= _maxPages) {
       setState(() => _hasMore = false);
       return false;
     }
-    final query = _controller.text.trim();
+    final query = _activeQuery;
     if (query.isEmpty) return false;
 
     final id = _requestId;
@@ -144,9 +115,7 @@ class _SearchPageState extends State<SearchPage> {
         _hasMore = false;
       } else {
         final seen = _results.map((m) => m.contentUrl).toSet();
-        final fresh = more
-            .where((m) => !seen.contains(m.contentUrl))
-            .toList();
+        final fresh = more.where((m) => !seen.contains(m.contentUrl)).toList();
         if (fresh.isEmpty) {
           _hasMore = false;
         } else {
@@ -162,6 +131,8 @@ class _SearchPageState extends State<SearchPage> {
     _requestId++;
     _controller.clear();
     setState(() {
+      _activeQuery = '';
+      _isLoadingMore = false;
       _results = [];
       _hasSearched = false;
       _isLoading = false;
@@ -255,162 +226,162 @@ class _SearchPageState extends State<SearchPage> {
               child: _isLoading
                   ? const Center(child: AppLoader())
                   : _results.isEmpty
-                      ? Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                _hasSearched
-                                    ? CupertinoIcons.search
-                                    : CupertinoIcons.search,
-                                size: 64,
-                                color: Colors.white24,
-                              ),
-                              const SizedBox(height: 16),
-                              Text(
-                                _hasSearched
-                                    ? 'لا توجد نتائج بحث لـ "${_controller.text}"'
-                                    : 'ابحث عن الأفلام والمسلسلات المفضلة لديك',
-                                style: const TextStyle(
-                                  color: CupertinoColors.systemGrey,
-                                  fontSize: 17,
-                                ),
-                              ),
-                            ],
+                  ? Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            _hasSearched
+                                ? CupertinoIcons.search
+                                : CupertinoIcons.search,
+                            size: 64,
+                            color: Colors.white24,
                           ),
-                        )
-                      : Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsetsDirectional.only(
-                                start: 20.0,
-                                end: 20.0,
-                                top: 16.0,
-                                bottom: 8.0,
-                              ),
-                              child: Text(
-                                'نتائج البحث (${_results.length})',
-                                style: const TextStyle(
-                                  color: CupertinoColors.systemGrey,
-                                  fontSize: 14,
-                                ),
-                              ),
+                          const SizedBox(height: 16),
+                          Text(
+                            _hasSearched
+                                ? 'لا توجد نتائج بحث لـ "${_controller.text}"'
+                                : 'ابحث عن الأفلام والمسلسلات المفضلة لديك',
+                            style: const TextStyle(
+                              color: CupertinoColors.systemGrey,
+                              fontSize: 17,
                             ),
-                            Expanded(
-                              child: SingleChildScrollView(
-                                controller: _scroll,
-                                physics: const BouncingScrollPhysics(),
-                                child: Padding(
-                                  padding: EdgeInsetsDirectional.only(
-                                    top: context.dp(12.0),
-                                    bottom: context.dp(80.0),
-                                  ),
-                                  // Same fixed-size poster layout the browse page
-                                  // uses, so a result card and an explore card are
-                                  // the same size instead of merely close.
-                                  child: Builder(
-                                    builder: (context) {
-                                      final cardWidth =
-                                          AppSizes.posterWidth(context);
-                                      final cardHeight =
-                                          AppSizes.posterHeight(context);
-                                      final gaps = context.dp(7.0);
-                                      final perRow =
-                                          AppSizes.posterPerRow(context);
-                                      final rowCount =
-                                          (_results.length + perRow - 1) ~/
-                                              perRow;
-                                      return ListView.builder(
-                                        shrinkWrap: true,
-                                        physics:
-                                            const NeverScrollableScrollPhysics(),
-                                        itemCount:
-                                            rowCount +
-                                            (_isLoadingMore ? 1 : 0),
-                                        itemBuilder: (context, rowIndex) {
-                                          // Trailing slot: the next page is on
-                                          // its way.
-                                          if (rowIndex >= rowCount) {
-                                            return const Padding(
-                                              padding: EdgeInsets.symmetric(
-                                                vertical: 20,
-                                              ),
-                                              child: Center(
-                                                child: AppLoader(
-                                                  size: AppLoader.small,
-                                                ),
-                                              ),
-                                            );
-                                          }
-                                          final start = rowIndex * perRow;
-                                          final end = (start + perRow).clamp(
-                                            0,
-                                            _results.length,
-                                          );
-                                          return Padding(
-                                            padding:
-                                                EdgeInsets.only(bottom: gaps),
-                                            child: Row(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                for (var i = start;
-                                                    i < end;
-                                                    i++) ...[
-                                                  if (i > start)
-                                                    SizedBox(width: gaps),
-                                                  SizedBox(
-                                                    width: cardWidth,
-                                                    height: cardHeight,
-                                                    child: PosterCard(
-                                                      imageUrl:
-                                                          _results[i].imageUrl,
-                                                      title: _results[i].title,
-                                                      subtitle:
-                                                          _results[i]
-                                                                  .genres
-                                                                  .isNotEmpty
-                                                              ? _results[i]
-                                                                    .genres
-                                                                    .first
-                                                              : null,
-                                                      showTitle: true,
-                                                      onTap: () {
-                                                        Navigator.push(
-                                                          context,
-                                                          CupertinoPageRoute(
-                                                            builder: (_) =>
-                                                                ContentDetailsPage(
-                                                              service:
-                                                                  widget.service,
+                          ),
+                        ],
+                      ),
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsetsDirectional.only(
+                            start: 20.0,
+                            end: 20.0,
+                            top: 16.0,
+                            bottom: 8.0,
+                          ),
+                          child: Text(
+                            'نتائج البحث (${_results.length})',
+                            style: const TextStyle(
+                              color: CupertinoColors.systemGrey,
+                              fontSize: 14,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            controller: _scroll,
+                            physics: const BouncingScrollPhysics(),
+                            child: Padding(
+                              padding: EdgeInsetsDirectional.only(
+                                top: context.dp(12.0),
+                                bottom: context.dp(80.0),
+                              ),
+                              // Same fixed-size poster layout the browse page
+                              // uses, so a result card and an explore card are
+                              // the same size instead of merely close.
+                              child: Builder(
+                                builder: (context) {
+                                  final cardWidth = AppSizes.posterWidth(
+                                    context,
+                                  );
+                                  final cardHeight = AppSizes.posterHeight(
+                                    context,
+                                  );
+                                  final gaps = context.dp(7.0);
+                                  final perRow = AppSizes.posterPerRow(context);
+                                  final rowCount =
+                                      (_results.length + perRow - 1) ~/ perRow;
+                                  return ListView.builder(
+                                    shrinkWrap: true,
+                                    physics:
+                                        const NeverScrollableScrollPhysics(),
+                                    itemCount:
+                                        rowCount + (_isLoadingMore ? 1 : 0),
+                                    itemBuilder: (context, rowIndex) {
+                                      // Trailing slot: the next page is on
+                                      // its way.
+                                      if (rowIndex >= rowCount) {
+                                        return const Padding(
+                                          padding: EdgeInsets.symmetric(
+                                            vertical: 20,
+                                          ),
+                                          child: Center(
+                                            child: AppLoader(
+                                              size: AppLoader.small,
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                      final start = rowIndex * perRow;
+                                      final end = (start + perRow).clamp(
+                                        0,
+                                        _results.length,
+                                      );
+                                      return Padding(
+                                        padding: EdgeInsets.only(bottom: gaps),
+                                        child: Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            for (
+                                              var i = start;
+                                              i < end;
+                                              i++
+                                            ) ...[
+                                              if (i > start)
+                                                SizedBox(width: gaps),
+                                              SizedBox(
+                                                width: cardWidth,
+                                                height: cardHeight,
+                                                child: PosterCard(
+                                                  imageUrl:
+                                                      _results[i].imageUrl,
+                                                  title: _results[i].title,
+                                                  subtitle:
+                                                      _results[i]
+                                                          .genres
+                                                          .isNotEmpty
+                                                      ? _results[i].genres.first
+                                                      : null,
+                                                  showTitle: true,
+                                                  onTap: () {
+                                                    Navigator.push(
+                                                      context,
+                                                      CupertinoPageRoute(
+                                                        builder: (_) =>
+                                                            ContentDetailsPage(
+                                                              service: widget
+                                                                  .service,
                                                               movie:
                                                                   _results[i],
-                                                              profile: widget
+                                                              profile:
+                                                                  widget
                                                                       .profile ??
-                                                                  widget.service
+                                                                  widget
+                                                                      .service
                                                                       .currentProfile,
                                                             ),
-                                                          ),
-                                                        );
-                                                      },
-                                                    ),
-                                                  ),
-                                                ],
-                                              ],
-                                            ),
-                                          );
-                                        },
+                                                      ),
+                                                    );
+                                                  },
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
                                       );
                                     },
-                                  ),
-                                ),
+                                  );
+                                },
                               ),
                             ),
-                          ],
+                          ),
                         ),
+                      ],
+                    ),
             ),
           ],
         ),

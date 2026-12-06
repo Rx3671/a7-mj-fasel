@@ -263,26 +263,6 @@ class CloudAccount {
     }
   }
 
-  /// True when the signed-in Firebase user already has a profile document.
-  ///
-  /// A Google identity with no document is signing up on this product for the
-  /// first time (so it must pick a profile and redeem a code); one with a
-  /// document is signing in (it may browse and only playback asks for a code).
-  /// On a read failure the answer is `true`: treating an existing viewer as new
-  /// would force a code on a reinstalled app, while playback stays gated either
-  /// way.
-  Future<bool> hasExistingAccount() async {
-    if (!await init()) return true;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return true;
-    try {
-      return (await _doc(uid).get()).exists;
-    } catch (e) {
-      debugPrint('[Cloud] account probe failed: $e');
-      return true;
-    }
-  }
-
   Future<void> pushProfile({
     required String name,
     required String avatarUrl,
@@ -467,7 +447,7 @@ class CloudAccount {
     }
   }
 
-  Future<void> signOut() async {
+  Future<void> signOut({bool releaseSession = true}) async {
     if (!_enabled) return;
     _syncTimer?.cancel();
     _lastCloudSyncAt = null;
@@ -476,7 +456,11 @@ class CloudAccount {
     final user = FirebaseAuth.instance.currentUser;
     final subscription = SubscriptionAccess();
     try {
-      await subscription.endSession(user);
+      if (releaseSession) {
+        await subscription.endSession(user);
+      } else {
+        await subscription.forgetSession(user);
+      }
       await FirebaseAuth.instance.signOut();
     } catch (e) {
       debugPrint('[Cloud] sign-out failed: $e');

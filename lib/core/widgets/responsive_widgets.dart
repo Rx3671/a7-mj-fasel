@@ -263,11 +263,7 @@ class PosterCard extends StatelessWidget {
 /// ---------------------------------------------------------------------------
 /// 2. POSTER GRID SECTION WIDGET
 /// ---------------------------------------------------------------------------
-/// A responsive grid that displays PosterCards, dynamically computing column counts.
-/// - Width < 600: 3 columns, spacing = 10
-/// - Width 600 - 960 (Tablet Portrait): Max columns with card width ~138px, spacing = 18
-/// - Width 961 - 1200 (Tablet Landscape/Desktop): Max columns with card width ~194px, spacing = 18
-/// - Outer horizontal padding of 20.
+/// Responsive poster grid with compact gaps that stay bounded on wide screens.
 class PosterGridSection extends StatelessWidget {
   final List<PosterGridItem> items;
   final bool shrinkWrap;
@@ -285,53 +281,21 @@ class PosterGridSection extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        final int crossAxisCount;
-        final double spacing;
-
-        // One card width for the whole app: the grid derives its column count
-        // from the same value the home rows use, so a poster is the same size
-        // wherever it appears. Each breakpoint only decides its own padding and
-        // spacing.
-        final targetCardWidth = AppSizes.posterWidth(context);
-
-        // Breakpoints and layout calculations:
-        if (width < 600) {
-          // Mobile Portrait / Small Screen
-          crossAxisCount = 3;
-          spacing = 12.5;
-        } else if (width < 1024) {
-          // Tablet Portrait (600 to 1023 width)
-          final availableWidth = width - 40.0;
-          spacing = 18.0;
-          crossAxisCount = ((availableWidth + spacing) / (targetCardWidth + spacing))
-              .floor()
-              .clamp(1, 999);
-        } else if (width < 1440) {
-          // Tablet Landscape & Desktop (1024 to 1439 width)
-          final availableWidth = width - 40.0;
-          spacing = 18.0;
-          crossAxisCount = ((availableWidth + spacing) / (targetCardWidth + spacing))
-              .floor()
-              .clamp(1, 999);
-        } else if (width < 1920) {
-          // Wide Desktop (1440 to 1919 width)
-          final availableWidth = width - 56.0;
-          spacing = 20.0;
-          crossAxisCount = ((availableWidth + spacing) / (targetCardWidth + spacing))
-              .floor()
-              .clamp(1, 999);
-        } else {
-          // Ultra-Wide / 4K (1920px+)
-          final availableWidth = width - 80.0;
-          spacing = 22.0;
-          crossAxisCount = ((availableWidth + spacing) / (targetCardWidth + spacing))
-              .floor()
-              .clamp(1, 999);
-        }
-
-        final double hPadding = width >= 1920
-            ? 80.0
-            : (width >= 1440 ? 56.0 : (width >= 1024 ? 20.0 : 20.0));
+        final spacing = (width / 60).clamp(6.0, 12.0).toDouble();
+        final hPadding = width >= 1920
+            ? 48.0
+            : width >= 1440
+            ? 36.0
+            : width >= 600
+            ? 18.0
+            : 14.0;
+        final availableWidth = width - hPadding * 2;
+        final targetWidth = AppSizes.posterWidth(context);
+        final crossAxisCount = width < 600
+            ? 3
+            : ((availableWidth + spacing) / (targetWidth + spacing))
+                .floor()
+                .clamp(1, 999);
 
         return Padding(
           padding: EdgeInsetsDirectional.only(start: hPadding, end: hPadding),

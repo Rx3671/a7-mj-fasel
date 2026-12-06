@@ -148,7 +148,10 @@ class _MoviesPageState extends State<MoviesPage> {
     }
 
     final content = RefreshIndicator(
-      onRefresh: _loadData,
+      onRefresh: () {
+          widget.service.invalidateCataloguePage('movies');
+          return _loadData();
+        },
       color: Colors.white,
       backgroundColor: Colors.black54,
       child: NotificationListener<ScrollNotification>(
@@ -294,7 +297,7 @@ class _MoviesPageState extends State<MoviesPage> {
 
               return Padding(
                 padding: EdgeInsets.symmetric(
-                  horizontal: context.dp(context.isPhone ? 4.0 : 6.0),
+                  horizontal: context.posterRowSpacing / 2,
                 ),
                 child: SharedMovieCard(
                   movie: displayList[index],

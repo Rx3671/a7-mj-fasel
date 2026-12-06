@@ -9,7 +9,7 @@ import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/features/profile/downloads_page.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
-import 'package:cached_network_image/cached_network_image.dart';
+import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
 import 'package:fasel_plus/core/extensions/layout_extension.dart';
 
@@ -951,14 +951,16 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                     fit: StackFit.expand,
                     children: [
                       if (ep.imageUrl != null && ep.imageUrl!.isNotEmpty)
-                        CachedNetworkImage(
+                        AppCachedImage(
                           imageUrl: ep.imageUrl!,
                           fit: BoxFit.cover,
                           alignment: Alignment.topCenter,
-                          placeholder: (c, u) =>
-                              const ColoredBox(color: Color(0xFF1C1C1E)),
-                          errorWidget: (c, u, e) =>
-                              const ColoredBox(color: Color(0xFF1C1C1E)),
+                          placeholder: const ColoredBox(
+                            color: Color(0xFF1C1C1E),
+                          ),
+                          errorWidget: const ColoredBox(
+                            color: Color(0xFF1C1C1E),
+                          ),
                         )
                       else
                         const ColoredBox(color: Color(0xFF1C1C1E)),

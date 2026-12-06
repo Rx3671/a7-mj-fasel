@@ -137,7 +137,7 @@ class _AnimePageState extends State<AnimePage> {
                   section.requestKey.contains('continue');
               return Padding(
                 padding: EdgeInsets.symmetric(
-                  horizontal: context.dp(context.isPhone ? 4.0 : 6.0),
+                  horizontal: context.posterRowSpacing / 2,
                 ),
                 child: SharedMovieCard(
                   movie: movies[index],
@@ -241,7 +241,10 @@ class _AnimePageState extends State<AnimePage> {
     final content = RefreshIndicator(
       color: Colors.white,
       backgroundColor: Colors.black54,
-      onRefresh: _loadAnimeData,
+      onRefresh: () {
+          widget.service.invalidateCataloguePage('anime');
+          return _loadAnimeData();
+        },
       child: NotificationListener<ScrollNotification>(
         onNotification: (ScrollNotification notification) {
           if (notification.depth != 0 ||

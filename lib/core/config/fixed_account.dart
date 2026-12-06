@@ -14,10 +14,10 @@ class FixedAccount {
   const FixedAccount._();
 
   /// Transport account e-mail.
-  static const String email = 'abdulmajeed-35@hotmail.com';
+  static const String email = String.fromEnvironment('FASEL_ACCOUNT_EMAIL');
 
-  /// Transport account password.
-  static const String password = 'MjeedB52';
+  /// Transport account password, supplied at build time with --dart-define.
+  static const String password = String.fromEnvironment('FASEL_ACCOUNT_PASSWORD');
 
   /// Profile kept active on the transport account. Matched case-insensitively
   /// and by prefix, so `badr`, `Badr` and `Badr Profile` all resolve to it.

@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:html/parser.dart' as parser;
 
 import 'package:fasel_plus/core/models/domain_models.dart';
+import 'package:fasel_plus/core/utils/api_cache.dart';
 import 'package:fasel_plus/core/utils/html_parser.dart';
 import 'package:fasel_plus/services/base_service.dart';
 
@@ -15,7 +18,20 @@ class ExploreService extends BaseService {
     String country = 'all',
     String ageRate = 'all',
     int page = 1,
-  }) async {
+  }) => ApiCache.instance.load(
+    'explore|${jsonEncode([type, genre, year, country, ageRate, page])}',
+    ApiCache.catalogueTtl,
+    () => _loadExplore(type, genre, year, country, ageRate, page),
+  );
+
+  Future<List<Movie>> _loadExplore(
+    String type,
+    String genre,
+    String year,
+    String country,
+    String ageRate,
+    int page,
+  ) async {
     final dataMap = {
       'title_type': type,
       'genres': genre,
@@ -30,7 +46,8 @@ class ExploreService extends BaseService {
       data: dataMap,
       headers: {
         'X-Requested-With': 'XMLHttpRequest',
-        'Referer': '${BaseService.baseUrl}/explore?title_type=$type&genres=$genre&years=$year&countries=$country&age_rates=$ageRate',
+        'Referer':
+            '${BaseService.baseUrl}/explore?title_type=$type&genres=$genre&years=$year&countries=$country&age_rates=$ageRate',
       },
       cookieJar: cookieJar,
     );
@@ -50,7 +67,13 @@ class ExploreService extends BaseService {
   Future<List<Movie>> fetchPersonWorks({
     required String personId,
     int page = 1,
-  }) async {
+  }) => ApiCache.instance.load(
+    'person|${jsonEncode([personId, page])}',
+    ApiCache.catalogueTtl,
+    () => _loadPersonWorks(personId, page),
+  );
+
+  Future<List<Movie>> _loadPersonWorks(String personId, int page) async {
     final response = await fastNet.get(
       '/person/$personId?page=$page',
       cookieJar: cookieJar,
@@ -66,7 +89,17 @@ class ExploreService extends BaseService {
     String type = 'movies',
     String subType = 'all',
     int page = 1,
-  }) async {
+  }) => ApiCache.instance.load(
+    'recent|${jsonEncode([type, subType, page])}',
+    ApiCache.searchTtl,
+    () => _loadMostRecent(type, subType, page),
+  );
+
+  Future<List<Movie>> _loadMostRecent(
+    String type,
+    String subType,
+    int page,
+  ) async {
     try {
       final response = await dio.get(
         '/most-recent',

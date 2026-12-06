@@ -145,7 +145,7 @@ class _ShowsPageState extends State<ShowsPage> {
                   section.requestKey.contains('continue');
               return Padding(
                 padding: EdgeInsets.symmetric(
-                  horizontal: context.dp(context.isPhone ? 4.0 : 6.0),
+                  horizontal: context.posterRowSpacing / 2,
                 ),
                 child: SharedMovieCard(
                   movie: movies[index],
@@ -245,7 +245,10 @@ class _ShowsPageState extends State<ShowsPage> {
     final content = RefreshIndicator(
       color: Colors.white,
       backgroundColor: Colors.black54,
-      onRefresh: _loadShowsData,
+      onRefresh: () {
+          widget.service.invalidateCataloguePage('shows');
+          return _loadShowsData();
+        },
       child: NotificationListener<ScrollNotification>(
         onNotification: (ScrollNotification notification) {
           if (notification.depth != 0 ||

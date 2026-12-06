@@ -103,6 +103,68 @@ void main() {
     );
   });
 
+  test('searches for F1 without punctuation or the film subtitle', () {
+    const title = 'F1:The Movie';
+    const wrong = MirrorResult(
+      url: 'https://mirror.example/2024',
+      title: 'F1 (2024)',
+      isSeries: false,
+    );
+    const film = MirrorResult(
+      url: 'https://mirror.example/2025',
+      title: 'F1 (2025)',
+      isSeries: false,
+    );
+    final queries = MirrorStreamService.searchQueries(title);
+    expect(queries, containsAll(['F1 The Movie', 'F1']));
+    expect(
+      MirrorStreamService.bestSearchMatch(
+        [wrong, film],
+        title,
+        isSeries: false,
+      ),
+      film,
+    );
+    expect(
+      MirrorStreamService.bestSearchMatch([wrong], title, isSeries: false),
+      isNull,
+    );
+  });
+
+  test('handles punctuated titles and titles made entirely of digits', () {
+    const drama = MirrorResult(
+      url: 'https://mirror.example/series/what-if',
+      title: 'مسلسل What If',
+      isSeries: true,
+    );
+    const film = MirrorResult(
+      url: 'https://mirror.example/movies/1993',
+      title: 'فيلم 1993 (2025)',
+      isSeries: false,
+    );
+
+    for (final query in ['What-If?!', 'What If!!', 'What If？']) {
+      expect(MirrorStreamService.searchQueries(query), contains('What If'));
+      expect(
+        MirrorStreamService.bestSearchMatch([drama], query, isSeries: true),
+        drama,
+      );
+    }
+    expect(MirrorStreamService.searchQueries('1993'), ['1993']);
+    expect(
+      MirrorStreamService.bestSearchMatch([film], '1993', isSeries: false),
+      film,
+    );
+    expect(
+      MirrorStreamService.bestSearchMatch(
+        [film],
+        '1993 (2024)',
+        isSeries: false,
+      ),
+      isNull,
+    );
+  });
+
   test('preserves non-Latin letters and semantic punctuation', () {
     final cards = [
       const MirrorResult(
@@ -317,11 +379,7 @@ void main() {
         <div class="h1">مسلسل From</div></a></div>
     ''', base);
     expect(
-      MirrorStreamService.bestSearchMatch(
-        pageTwo,
-        'From',
-        isSeries: true,
-      )?.url,
+      MirrorStreamService.bestSearchMatch(pageTwo, 'From', isSeries: true)?.url,
       'https://mirror.example/seasons/from',
     );
   });

@@ -68,22 +68,6 @@
 		<string>ar</string>
 		<string>en</string>
 	</array>
-	<!-- Google Sign-In returns to the app through this reversed client id.
-	     Without it the Google sheet completes and the app never receives the
-	     credential, so sign-in silently fails on device. -->
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleTypeRole</key>
-			<string>Editor</string>
-			<key>CFBundleURLName</key>
-			<string>com.mjeed.faselplus.google</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>com.googleusercontent.apps.910223855292-ubp8d963m94dvmbeau7og9c05b597n3a</string>
-			</array>
-		</dict>
-	</array>
 	<key>LSApplicationQueriesSchemes</key>
 	<array>
 		<string>http</string>

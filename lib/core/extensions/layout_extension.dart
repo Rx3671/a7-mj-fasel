@@ -55,7 +55,9 @@ extension ResponsiveLayout on BuildContext {
   }
 
   /// Dynamic grid spacing based on screen scale
-  double get gridSpacing => dp(12.0).clamp(8.0, 24.0);
+  double get gridSpacing => dp(8.0).clamp(6.0, 12.0);
+
+  double get posterRowSpacing => isPhone ? 6.0 : 8.0;
 
   /// Maximum content width, so a tablet or desktop column does not stretch a
   /// phone layout across the whole screen.
