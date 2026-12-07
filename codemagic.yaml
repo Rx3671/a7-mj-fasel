@@ -1,24 +1,31 @@
-# Codemagic CI/CD for A7 Fasel Plus (iOS only).
+# Select YAML configuration in Codemagic, then run ios-unsigned from main.
+# Visual-editor build arguments do not configure these workflows.
+# Unsigned IPAs must be signed separately before installation on a device.
 #
-# Two workflows:
-#   ios-unsigned — builds and tests on every push; no signing material needed.
-#   ios-release  — signed App Store build; requires code signing set up in the
-#                  Codemagic UI (a distribution certificate + provisioning
-#                  profile for com.mjeed.faselplus, or an App Store Connect API
-#                  key under Integrations).
+# Optional secret environment variables (configure in Codemagic, never here):
+# FASEL_ACCOUNT_EMAIL and FASEL_ACCOUNT_PASSWORD. Supply both or neither.
+# To use them, create a secret variable group named fasel_account in Codemagic
+# and uncomment environment.groups below for the workflow that needs it.
+# Do not expose that group to untrusted pull requests.
+# Without them, compilation works but the transport account cannot sign in.
+# Values are embedded in the compiled app; dart-define is not a secret vault.
 #
-# Firebase is configured in Dart (lib/firebase_options.dart), so no
-# GoogleService-Info.plist has to be bundled for the app to initialise.
+# ios-release is manual-only. First upload an App Store distribution certificate
+# and matching profile to Codemagic Team settings > Code signing identities.
+# It creates a signed IPA but does not upload to App Store Connect automatically.
 
 workflows:
-  # ── Unsigned: runs with zero setup ────────────────────────────────────────
   ios-unsigned:
-    name: iOS — analyze, test, unsigned build
+    name: iOS unsigned IPA
     max_build_duration: 90
     environment:
-      flutter: 3.50.0
+      # groups: [fasel_account] # Optional; create this secret group first.
+      flutter: stable
       xcode: latest
       cocoapods: default
+    cache:
+      cache_paths:
+        - $HOME/.pub-cache
     triggering:
       events:
         - push
@@ -26,44 +33,112 @@ workflows:
       branch_patterns:
         - pattern: main
           include: true
-        - pattern: '*'
-          include: true
+          source: false
+      cancel_previous_builds: true
     scripts:
-      - name: Flutter version
-        script: flutter --version
-
-      - name: Get packages
-        script: flutter pub get
-
-      - name: Static analysis
-        script: flutter analyze
-
-      - name: Unit and widget tests
-        script: flutter test
-
-      - name: Build iOS (unsigned)
+      - &check_toolchain
+        name: Check build environment
         script: |
-          set -e
-          flutter build ios --release --no-codesign
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          mkdir -p build/ci-logs
+          flutter --version
+          xcodebuild -version
+          pod --version
+          test -f ios/Runner.xcworkspace/contents.xcworkspacedata
+          test -f packages/flutter_hawk/pubspec.yaml
 
-      - name: Package unsigned .app for sideloading
+      - &get_packages
+        name: Get packages
         script: |
-          set -e
-          APP_PATH=$(find build/ios/iphoneos -maxdepth 1 -name "*.app" -type d | head -1)
-          if [ -z "$APP_PATH" ]; then
-            echo "No .app produced"; exit 1
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          flutter pub get 2>&1 | tee build/ci-logs/pub-get.log
+
+      - &analyze
+        name: Static analysis
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          flutter analyze --no-pub 2>&1 | tee build/ci-logs/analyze.log
+
+      - &test
+        name: Unit and widget tests
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          flutter test --no-pub 2>&1 | tee build/ci-logs/tests.log
+
+      - &prepare_build_defines
+        name: Prepare optional account build values
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          # Keep the temporary file outside the checkout and artifact paths.
+          DEFINES_DIR=$(mktemp -d)
+          export DEFINES_DIR
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          email = os.environ.get("FASEL_ACCOUNT_EMAIL", "")
+          password = os.environ.get("FASEL_ACCOUNT_PASSWORD", "")
+          if bool(email) != bool(password):
+              raise SystemExit("Configure both account environment variables, or neither.")
+          path = Path(os.environ["DEFINES_DIR"]) / "account.json"
+          path.write_text(json.dumps({
+              "FASEL_ACCOUNT_EMAIL": email,
+              "FASEL_ACCOUNT_PASSWORD": password,
+          }), encoding="utf-8")
+          path.chmod(0o600)
+          if not email:
+              print("No transport credentials supplied; account sign-in will be unavailable.")
+          PY
+          printf 'FASEL_BUILD_DEFINES=%s/account.json\n' "$DEFINES_DIR" >> "$CM_ENV"
+
+      - name: Build iOS without signing
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          # Never invoke flutter build ipa or a signed archive in this workflow.
+          # pipefail preserves Flutter's failure status while tee retains the log.
+          flutter build ios --release --no-codesign --no-pub \
+            --dart-define-from-file="$FASEL_BUILD_DEFINES" \
+            2>&1 | tee build/ci-logs/ios-build.log
+
+      - name: Package unsigned IPA
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          APP_PATH="$CM_BUILD_DIR/build/ios/iphoneos/Runner.app"
+          if [ ! -d "$APP_PATH" ] || [ ! -f "$APP_PATH/Info.plist" ]; then
+            echo "Runner.app was not produced; inspect ios-build.log."
+            exit 1
           fi
-          mkdir -p build/unsigned/Payload
-          cp -R "$APP_PATH" build/unsigned/Payload/
-          (cd build/unsigned && zip -rq FaselPlus-unsigned.ipa Payload)
-          rm -rf build/unsigned/Payload
-          echo "Built build/unsigned/FaselPlus-unsigned.ipa"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
+          STAGING=$(mktemp -d)
+          trap 'rm -rf "$STAGING"' EXIT
+          mkdir -p "$STAGING/Payload" build/unsigned
+          ditto "$APP_PATH" "$STAGING/Payload/Runner.app"
+          # ditto preserves bundle symlinks when creating the IPA zip container.
+          ditto -c -k --keepParent "$STAGING/Payload" \
+            "$CM_BUILD_DIR/build/unsigned/FaselPlus-unsigned.ipa"
+          unzip -tq build/unsigned/FaselPlus-unsigned.ipa
+          echo "Unsigned IPA ready; sign it separately before installation."
     artifacts:
-      - build/ios/ipa/*.ipa
       - build/unsigned/*.ipa
-      - build/ios/iphoneos/*.app
+      - build/ci-logs/*.log
       - /tmp/xcodebuild_logs/*.log
     publishing:
+      scripts:
+        - &cleanup_build_defines
+          name: Remove temporary build values
+          script: |
+            set -euo pipefail
+            if [ -n "${FASEL_BUILD_DEFINES:-}" ] && [ -f "$FASEL_BUILD_DEFINES" ]; then
+              rm -f "$FASEL_BUILD_DEFINES"
+            fi
       email:
         recipients:
           - mjeed@a7pluses.com
@@ -71,53 +146,58 @@ workflows:
           success: false
           failure: true
 
-  # ── Signed: needs signing configured in the Codemagic UI ──────────────────
   ios-release:
-    name: iOS — signed App Store build
+    name: iOS signed App Store IPA
     max_build_duration: 120
     environment:
-      flutter: 3.50.0
+      # groups: [fasel_account] # Optional; create this secret group first.
+      flutter: stable
       xcode: latest
       cocoapods: default
       ios_signing:
         distribution_type: app_store
         bundle_identifier: com.mjeed.faselplus
+    cache:
+      cache_paths:
+        - $HOME/.pub-cache
     scripts:
-      - name: Get packages
-        script: flutter pub get
+      - *check_toolchain
+      - *get_packages
+      - *analyze
+      - *test
+      - *prepare_build_defines
 
-      - name: Static analysis
-        script: flutter analyze
-
-      - name: Tests
-        script: flutter test
-
-      - name: Apply provisioning profiles to the Xcode project
+      - name: Apply App Store provisioning profiles
         script: |
-          set -e
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          # ios_signing installs certificates and profiles before scripts run.
           xcode-project use-profiles
+          test -s "$HOME/export_options.plist"
 
       - name: Build signed IPA
         script: |
-          set -e
-          # Build number derived from the clock so TestFlight always accepts the
-          # upload; the marketing version comes from pubspec.yaml.
-          flutter build ipa --release \
-            --build-number=$(($(date +%s) / 60)) \
-            --export-options-plist=$HOME/export_options.plist
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          # Codemagic's workflow counter; marketing version stays in pubspec.yaml.
+          flutter build ipa --release --no-pub \
+            --build-number="$BUILD_NUMBER" \
+            --dart-define-from-file="$FASEL_BUILD_DEFINES" \
+            --export-options-plist="$HOME/export_options.plist" \
+            2>&1 | tee build/ci-logs/ios-build.log
+          test -d build/ios/ipa
+          find build/ios/ipa -maxdepth 1 -name '*.ipa' -print -quit | grep -q .
     artifacts:
       - build/ios/ipa/*.ipa
+      - build/ci-logs/*.log
       - /tmp/xcodebuild_logs/*.log
-      - $HOME/Library/Developer/Xcode/DerivedData/**/Build/**/*.dSYM
+      - build/ios/archive/Runner.xcarchive/dSYMs/*.dSYM
     publishing:
+      scripts:
+        - *cleanup_build_defines
       email:
         recipients:
           - mjeed@a7pluses.com
         notify:
           success: true
           failure: true
-      # Uncomment after adding an App Store Connect API key under
-      # Codemagic → Teams → Integrations, and naming it below.
-      # app_store_connect:
-      #   api_key: faselplus-asc
-      #   submit_to_testflight: true
