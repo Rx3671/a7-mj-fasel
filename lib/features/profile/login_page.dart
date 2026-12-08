@@ -399,6 +399,8 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
 
   Widget _buildLogo() => MjFaselLogo(
     width: AppSizes.responsiveValue(context, 174, 200, 240),
+    markRadius: 12,
+    creativeMark: true,
   );
 
   Widget _buildForm() {

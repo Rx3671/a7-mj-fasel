@@ -79,6 +79,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   VideoPlayerController? _controller;
   WatchPageData? _watchData;
   Future<WatchPageData?>? _fullWatchDataFuture;
+  final Set<String> _savedWatchHistoryActions = {};
 
   bool _isLoading = true;
   bool _hasError = false;
@@ -255,7 +256,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
     _localSaveTimer = Timer.periodic(
       const Duration(seconds: 30),
-      (_) => _saveAndSyncProgress(localOnly: true),
+      (_) => unawaited(_saveAndSyncProgress(localOnly: true)),
     );
     _checkpointTimer = Timer.periodic(
       PlaybackSyncPolicy.checkpoint,
@@ -357,7 +358,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _stopAccessWatchers();
     await _controller?.pause();
     if (!mounted || _isDisposed) return;
-    _saveAndSyncProgress(forced: true, localOnly: true);
+    unawaited(_saveAndSyncProgress(forced: true, localOnly: true));
     setState(() => _accessKind = result.kind);
   }
 
@@ -382,7 +383,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         state == AppLifecycleState.detached) {
       // The viewer is leaving the foreground: this is exactly the moment the
       // saved time should reach the cloud (the local write is already durable).
-      _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
+      unawaited(
+        _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true),
+      );
       // Background time must not count against the start-up watchdog: iOS
       // suspends the app, so a 20 s budget could expire while the user is away.
       _stallTimer?.cancel();
@@ -548,22 +551,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
               unawaited(_ensureFullWatchData());
             }
 
-            // Save watch history (fire-and-forget)
-            if (data.watchHistoryAction != null &&
-                data.watchHistoryTitle != null) {
-              widget.service
-                  .saveWatchHistory(
-                    action: data.watchHistoryAction!,
-                    title: data.watchHistoryTitle!,
-                    episode: data.watchHistoryEpisode ?? '',
-                    type: data.watchHistoryType ?? '',
-                    section: data.watchHistorySection ?? '',
-                  )
-                  .catchError((e) {
-                    VideoLogger.error('Watch history save failed', e);
-                    return false;
-                  });
-            }
+            _saveWatchHistory(data);
 
             String? fallbackStream = data.streamUrl;
             if ((fallbackStream == null || fallbackStream.isEmpty) &&
@@ -635,6 +623,37 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     return true;
   }
 
+  void _saveWatchHistory(WatchPageData data) {
+    final action = data.watchHistoryAction;
+    final title = data.watchHistoryTitle;
+    if (action == null || action.isEmpty || title == null || title.isEmpty) {
+      return;
+    }
+    final key = [
+      action,
+      title,
+      data.watchHistorySeason ?? '',
+      data.watchHistoryEpisode ?? '',
+      data.watchHistorySection ?? '',
+    ].join('|');
+    if (!_savedWatchHistoryActions.add(key)) return;
+
+    unawaited(
+      widget.service
+          .saveWatchHistory(
+            action: action,
+            title: title,
+            episode: data.watchHistoryEpisode ?? '',
+            type: data.watchHistoryType ?? '',
+            section: data.watchHistorySection ?? '',
+          )
+          .catchError((error) {
+            VideoLogger.error('Watch history save failed', error);
+            return false;
+          }),
+    );
+  }
+
   Future<WatchPageData?> _ensureFullWatchData() {
     final existing = _fullWatchDataFuture;
     if (existing != null) return existing;
@@ -656,6 +675,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           setState(() {
             _watchData = data;
           });
+          _saveWatchHistory(data);
           _refreshWatchlistState();
           return data;
         })
@@ -1620,7 +1640,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
     // Keep the resume point fresh while watching (internally throttled to
     // ~15 s / 5 %), so a very long movie never loses much progress.
-    _saveAndSyncProgress();
+    unawaited(_saveAndSyncProgress());
 
     // Skip intro visibility
     if (_watchData?.hasSkipIntro == true) {
@@ -1677,7 +1697,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (_watchData?.hasAutoplay == true && !_autoplayCancelled) {
       _playNextEpisode();
     } else {
-      _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
+      unawaited(
+        _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true),
+      );
       _endedNotifier.value = true;
       _setControlsVisible(true);
     }
@@ -1738,12 +1760,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// the episode) and the write should not wait for the normal coalescing gap.
   /// A paused tick or an ordinary progress save never touches Firestore, and a
   /// title under five minutes is never queued for upload at all.
-  void _saveAndSyncProgress({
+  Future<void> _saveAndSyncProgress({
     bool localOnly = false,
     bool forced = false,
     bool pushCloud = false,
     bool urgent = false,
-  }) {
+  }) async {
     if (_isDisposed || !_resumeApplied || widget.isLocalPage) return;
 
     final controller = _controller;
@@ -1787,12 +1809,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
     final playbackId = _watchData?.playbackId;
     final titleId = _watchData?.watchHistoryTitle;
-
+    WatchProgressSnapshot? snapshot;
     if (playbackId != null &&
         playbackId.isNotEmpty &&
         titleId != null &&
         titleId.isNotEmpty) {
-      final snapshot = WatchProgressSnapshot(
+      snapshot = WatchProgressSnapshot(
         key: playbackId,
         playbackId: playbackId,
         titleId: titleId,
@@ -1804,12 +1826,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         percent: percent,
         updatedAt: DateTime.now().millisecondsSinceEpoch,
       );
+    }
 
-      if (localOnly) {
-        WatchProgressManager().saveLocally(snapshot);
-      } else {
-        unawaited(WatchProgressManager().sendToServer(snapshot));
-      }
+    // Local continue-watching record is the durable first step. A slow or
+    // unavailable watch-history request must not prevent the outgoing episode
+    // from being saved before a route replacement.
+    if (localOnly && snapshot != null) {
+      WatchProgressManager().saveLocally(snapshot);
     }
 
     // Local continue-watching record: full title + season + episode + time.
@@ -1823,34 +1846,41 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       final finished = ResumeStore.isFinishedPosition(position, duration);
       final shouldMarkFinished = finished && !_finishedMarked;
       _finishedMarked = finished;
-      unawaited(() async {
-        if (shouldMarkFinished) {
-          await ResumeStore.markFinished(
-            title: resumeTitle,
-            season: season,
-            episode: episode,
-            posterUrl: posterUrl,
-            watchUrl: widget.watchUrl,
-            isSeries: isSeries,
-            position: position,
-            duration: duration,
-          );
-        } else if (!finished) {
-          await ResumeStore.save(
-            title: resumeTitle,
-            season: season,
-            episode: episode,
-            posterUrl: posterUrl,
-            watchUrl: widget.watchUrl,
-            isSeries: isSeries,
-            position: position,
-            duration: duration,
-          );
-        }
-        if (pushCloud) {
-          await CloudAccount.instance.requestPlaybackSync(force: urgent);
-        }
-      }());
+      if (shouldMarkFinished) {
+        await ResumeStore.markFinished(
+          title: resumeTitle,
+          season: season,
+          episode: episode,
+          posterUrl: posterUrl,
+          watchUrl: widget.watchUrl,
+          isSeries: isSeries,
+          position: position,
+          duration: duration,
+        );
+      } else if (!finished) {
+        await ResumeStore.save(
+          title: resumeTitle,
+          season: season,
+          episode: episode,
+          posterUrl: posterUrl,
+          watchUrl: widget.watchUrl,
+          isSeries: isSeries,
+          position: position,
+          duration: duration,
+        );
+      }
+    }
+
+    if (!localOnly && snapshot != null) {
+      if (forced) {
+        await WatchProgressManager().sendToServer(snapshot);
+      } else {
+        unawaited(WatchProgressManager().sendToServer(snapshot));
+      }
+    }
+
+    if (pushCloud) {
+      await CloudAccount.instance.requestPlaybackSync(force: urgent);
     }
 
     if (percent >= 90 && !_smartDownloadTriggered) {
@@ -2009,7 +2039,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       controller.play();
       _startHideControlsTimer();
     } else if (isPlaying) {
-      _saveAndSyncProgress(forced: true, pushCloud: true);
+      unawaited(_saveAndSyncProgress(forced: true, pushCloud: true));
       controller.pause();
       _setControlsVisible(true);
       _hideControlsTimer?.cancel();
@@ -2114,17 +2144,21 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       ? _watchData!.nextEpisodeUrl
       : _nextFromSeason?.watchUrl;
 
-  void _playNextEpisode() {
+  void _playNextEpisode() async {
     final url = _nextEpisodeUrl;
     if (url == null || _isTransitioningToNext) return;
     _cancelAutoplayTimer();
-    // Finish the current episode first: at the real end the position may be
-    // below the advertised duration, so the save coerces completion to 100 %
-    // and the finished row reaches both local storage and Firebase before the
-    // player is replaced.
-    _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
-    _controller?.pause();
     setState(() => _isTransitioningToNext = true);
+    try {
+      await _controller?.pause();
+      // Wait for the outgoing episode's local progress/completion and queued
+      // cloud sync before replacing its route. Otherwise dispose can race these
+      // writes and the last episode may be missing from both history surfaces.
+      await _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
+    } catch (error) {
+      VideoLogger.error('Could not flush progress before next episode', error);
+    }
+    if (!mounted) return;
     final next = [
       ...widget.seasonEpisodes,
       ...?_watchData?.episodes,
@@ -2202,7 +2236,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // Save the final position BEFORE setting _isDisposed: _saveAndSyncProgress
     // bails out on that flag, so saving after it silently lost the last
     // minutes of progress on exit.
-    _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true);
+    if (!_isTransitioningToNext) {
+      unawaited(
+        _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true),
+      );
+    }
     _isDisposed = true; // Prevent callbacks from firing from here on
     _stopAccessWatchers();
     CastService().removeListener(_onCastServiceChanged);

@@ -13,6 +13,7 @@ import 'package:fasel_plus/features/player/video_player_page.dart';
 
 import 'package:video_player/video_player.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
+import 'first_episode_selection.dart';
 import 'widgets/episodes_section.dart';
 import 'package:fasel_plus/core/widgets/related_content.dart';
 import 'widgets/cast_section.dart';
@@ -344,6 +345,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
     String? subtitle,
     int? season,
     int? episode,
+    List<Episode> seasonEpisodes = const [],
   }) {
     _stopTrailer();
     final markers = MirrorStreamService.parseEpisodeMarkers(
@@ -362,6 +364,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
           dataType: _details?.isSeries == true ? 'series' : 'movie',
           season: season ?? markers.season,
           episode: episode ?? markers.episode,
+          seasonEpisodes: seasonEpisodes,
         ),
       ),
     );
@@ -378,8 +381,18 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
         firstSeason.id,
       );
 
-      if (episodes.isNotEmpty) {
-        _openWatchLink(episodes.first.watchUrl);
+      final selection = firstEpisodeSelection(
+        seasons: _details!.seasons,
+        episodes: episodes,
+      );
+      if (selection != null) {
+        _openWatchLink(
+          selection.episode.watchUrl,
+          subtitle: selection.episode.title,
+          season: selection.seasonNumber,
+          episode: selection.episodeNumber,
+          seasonEpisodes: episodes,
+        );
       } else {
         if (mounted) {
           TopNotification.show(
