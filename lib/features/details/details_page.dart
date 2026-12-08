@@ -477,12 +477,14 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                     0.72;
                               }
                               final w = MediaQuery.of(context).size.width;
-                              if (w >= 1024)
+                              if (w >= 1024) {
                                 return MediaQuery.of(context).size.height *
                                     0.38;
-                              if (w >= 600)
+                              }
+                              if (w >= 600) {
                                 return MediaQuery.of(context).size.height *
                                     0.45;
+                              }
                               // 0.48 (was 0.56) lifts the whole block, so the
                               // title, story and tabs start higher up the page.
                               return MediaQuery.of(context).size.height * 0.48;

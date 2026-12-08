@@ -564,8 +564,9 @@ class ResumeStore {
       );
     }
     await _remove(key, syncCloud: false);
-    if (syncCloud)
+    if (syncCloud) {
       CloudAccount.instance.scheduleDataSync(watchlistChanged: false);
+    }
   });
 
   /// Every finished title, newest first.
@@ -708,8 +709,9 @@ class ResumeStore {
     final completed = (await finished())
         .where((e) => e.key == entry.key)
         .firstOrNull;
-    if (completed != null && completed.updatedAt.isAfter(entry.updatedAt))
+    if (completed != null && completed.updatedAt.isAfter(entry.updatedAt)) {
       return;
+    }
     existing[entry.key] = entry;
     // Hydration: restoring from the cloud must not write the same data back.
     await _write(existing, syncCloud: false);
@@ -767,7 +769,8 @@ class ResumeStore {
     _changes.add(null);
     // Every local change schedules one coalesced cloud write. Hydration
     // passes syncCloud=false so restoring from the cloud never writes back.
-    if (syncCloud)
+    if (syncCloud) {
       CloudAccount.instance.scheduleDataSync(watchlistChanged: false);
+    }
   }
 }

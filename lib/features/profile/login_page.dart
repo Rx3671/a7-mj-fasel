@@ -8,7 +8,6 @@ import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/features/profile/sign_up_page.dart';
 import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
-import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/subscription_access.dart';

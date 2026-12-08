@@ -8,8 +8,6 @@ import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
-import 'package:fasel_plus/services/fasel_service.dart';
-import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 

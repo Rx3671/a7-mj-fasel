@@ -34,6 +34,9 @@ import 'package:fasel_plus/services/subscription_access.dart';
 class CloudAccount {
   CloudAccount._();
 
+  /// Allows tests to substitute an in-memory cloud without Firebase channels.
+  CloudAccount.forTesting();
+
   static CloudAccount instance = CloudAccount._();
 
   bool _enabled = false;
@@ -320,8 +323,9 @@ class CloudAccount {
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return 'لا توجد جلسة دخول';
     final oldEmail = user.email;
-    if (oldEmail == null || oldEmail.isEmpty)
+    if (oldEmail == null || oldEmail.isEmpty) {
       return 'تعذّر تحديد البريد الحالي';
+    }
 
     // Google accounts carry their identity from Google; changing it here would
     // break the sign-in provider.

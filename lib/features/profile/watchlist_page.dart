@@ -1,7 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
-import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
 import 'package:fasel_plus/core/widgets/app_tab_button.dart';
 import 'package:fasel_plus/features/details/details_page.dart';

@@ -13,7 +13,6 @@ import 'package:fasel_plus/features/search/search_page.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
-import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
 import 'package:fasel_plus/services/local_backup_service.dart';

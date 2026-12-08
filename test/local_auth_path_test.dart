@@ -2,21 +2,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fasel_plus/core/config/fixed_account.dart';
+import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/local_auth_path.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  final realCloud = CloudAccount.instance;
   setUp(() async {
+    CloudAccount.instance = _FakeCloudAccount();
     SharedPreferences.setMockInitialValues({});
     await LocalAccountStore.remove();
   });
+  tearDown(() => CloudAccount.instance = realCloud);
 
   group('account file', () {
-    test('holds the transport account only', () {
-      expect(FixedAccount.email, 'abdulmajeed-35@hotmail.com');
-      expect(FixedAccount.password, isNotEmpty);
+    test('names the transport profile independently of the local account', () {
       expect(FixedAccount.profileName, 'Badr');
     });
   });
@@ -24,20 +26,36 @@ void main() {
   group('suggested profile name', () {
     test('derives a name from the e-mail local part', () {
       expect(LocalAccountStore.suggestedName('badr@x.com'), 'badr');
-      expect(LocalAccountStore.suggestedName('abdul.majeed@x.com'), 'abdul majeed');
+      expect(
+        LocalAccountStore.suggestedName('abdul.majeed@x.com'),
+        'abdul majeed',
+      );
       expect(LocalAccountStore.suggestedName('a_b-c@x.com'), 'a b c');
     });
   });
 
   group('local registration', () {
     test('rejects a bad e-mail, short password and short name', () async {
-      expect(await LocalAccSignUp(email: 'nope'), isNotNull);
-      expect(await LocalAccSignUp(email: 'a@b.com', password: '123', name: 'ok'), isNotNull);
-      expect(await LocalAccSignUp(email: 'a@b.com', password: 'secret12', name: 'x'), isNotNull);
+      expect(await localAccSignUp(email: 'nope'), isNotNull);
+      expect(
+        await localAccSignUp(email: 'a@b.com', password: '123', name: 'ok'),
+        isNotNull,
+      );
+      expect(
+        await localAccSignUp(email: 'a@b.com', password: 'secret12', name: 'x'),
+        isNotNull,
+      );
     });
 
     test('creates the account and opens the session', () async {
-      expect(await LocalAccSignUp(email: 'a@b.com', password: 'secret12', name: 'Badr'), isNull);
+      expect(
+        await localAccSignUp(
+          email: 'a@b.com',
+          password: 'secret12',
+          name: 'Badr',
+        ),
+        isNull,
+      );
       final acc = await LocalAccountStore.current();
       expect(acc?.email, 'a@b.com');
       expect(acc?.name, 'Badr');
@@ -45,7 +63,11 @@ void main() {
     });
 
     test('keeps the typed profile name separate from the e-mail', () async {
-      await LocalAccSignUp(email: 'someone@x.com', password: 'secret12', name: 'بروفايلي');
+      await localAccSignUp(
+        email: 'someone@x.com',
+        password: 'secret12',
+        name: 'بروفايلي',
+      );
       final acc = await LocalAccountStore.current();
       expect(acc?.name, 'بروفايلي');
       expect(acc?.name, isNot(acc?.email));
@@ -62,7 +84,11 @@ void main() {
     });
 
     test('accepts the right password and rejects a wrong one', () async {
-      await LocalAccSignUp(email: 'a@b.com', password: 'secret12', name: 'Badr');
+      await localAccSignUp(
+        email: 'a@b.com',
+        password: 'secret12',
+        name: 'Badr',
+      );
       await LocalAuthPath.signOut();
       expect(await LocalAuthPath.canEnter(), isFalse);
 
@@ -78,7 +104,11 @@ void main() {
     });
 
     test('e-mail matching ignores case', () async {
-      await LocalAccSignUp(email: 'A@B.com', password: 'secret12', name: 'Badr');
+      await localAccSignUp(
+        email: 'A@B.com',
+        password: 'secret12',
+        name: 'Badr',
+      );
       await LocalAuthPath.signOut();
       expect(
         await LocalAuthPath.signIn(email: 'a@b.COM', password: 'secret12'),
@@ -87,7 +117,11 @@ void main() {
     });
 
     test('sign-out keeps the account for the next sign-in', () async {
-      await LocalAccSignUp(email: 'a@b.com', password: 'secret12', name: 'Badr');
+      await localAccSignUp(
+        email: 'a@b.com',
+        password: 'secret12',
+        name: 'Badr',
+      );
       await LocalAuthPath.signOut();
       expect(await LocalAccountStore.current(), isNotNull);
       expect(await LocalAuthPath.canEnter(), isFalse);
@@ -95,7 +129,70 @@ void main() {
   });
 }
 
-Future<String?> LocalAccSignUp({
+/// In-memory cloud boundary: tests exercise the configured subscription path
+/// without contacting Firebase or relying on live account credentials.
+class _FakeCloudAccount extends CloudAccount {
+  _FakeCloudAccount() : super.forTesting();
+
+  final Map<String, ({String password, String name, String avatar})> _accounts =
+      {};
+  String? _signedInEmail;
+
+  @override
+  Future<bool> register({
+    required String email,
+    required String password,
+    required String name,
+    required String avatarUrl,
+    required DateTime createdAt,
+    bool requireNew = false,
+  }) async {
+    if (requireNew && _accounts.containsKey(email)) return false;
+    _accounts[email] = (password: password, name: name, avatar: avatarUrl);
+    _signedInEmail = email;
+    return true;
+  }
+
+  @override
+  Future<bool> signIn(
+    String email,
+    String password, {
+    bool allowCreate = true,
+  }) async {
+    final normalized = email.toLowerCase();
+    final account = _accounts[normalized];
+    if (account == null || account.password != password) return false;
+    _signedInEmail = normalized;
+    return true;
+  }
+
+  @override
+  Future<({String name, String avatar})?> fetchProfile() async {
+    final account = _accounts[_signedInEmail];
+    return account == null
+        ? null
+        : (name: account.name, avatar: account.avatar);
+  }
+
+  @override
+  Future<void> signOut({bool releaseSession = true}) async {
+    _signedInEmail = null;
+  }
+
+  @override
+  Future<void> remove() async {
+    _accounts.clear();
+    _signedInEmail = null;
+  }
+
+  @override
+  Future<bool> hydrateLocal() async => true;
+
+  @override
+  void scheduleDataSync({bool watchlistChanged = true}) {}
+}
+
+Future<String?> localAccSignUp({
   required String email,
   String password = 'secret12',
   String name = 'Badr',

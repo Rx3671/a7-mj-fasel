@@ -1183,8 +1183,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                               selected: season.id == selectedSeasonId,
                               onTap: () {
                                 if (season.id == selectedSeasonId ||
-                                    titleId.isEmpty)
+                                    titleId.isEmpty) {
                                   return;
+                                }
                                 updatePanel(() {
                                   selectedSeasonId = season.id;
                                   selectedSeasonNumber =
@@ -1515,8 +1516,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                     selected: active == entry.key,
                     onTap: () {
                       Navigator.pop(sheetContext);
-                      if (active != entry.key)
+                      if (active != entry.key) {
                         _changeQuality(entry.value, entry.key);
+                      }
                     },
                   ),
             ]);

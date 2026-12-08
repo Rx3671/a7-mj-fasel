@@ -15,7 +15,7 @@ void main() {
     'name': 'MJ',
     'createdAt': DateTime(2026, 1, 2).toIso8601String(),
     'avatar': '',
-    if (activated != null) 'activated': activated,
+    'activated': ?activated,
   };
 
   setUp(() => SharedPreferences.setMockInitialValues({}));

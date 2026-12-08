@@ -119,8 +119,9 @@ class LocalAccountStore {
         createdAt: account.createdAt,
         requireNew: true,
       );
-      if (!created)
+      if (!created) {
         return 'تعذّر إنشاء الحساب السحابي. تحقق من الاتصال أو جرّب تسجيل الدخول.';
+      }
       if (hasAccount) await _clearLocalIdentity();
     }
     await prefs.setString(_kAccount, jsonEncode(account.toJson()));
@@ -265,8 +266,9 @@ class LocalAccountStore {
         newPassword,
         currentPassword: currentPassword,
       );
-      if (!updated)
+      if (!updated) {
         return 'تعذّر تغيير كلمة المرور. تحقق من كلمة المرور الحالية.';
+      }
       await prefs.remove(_kPassword);
       return null;
     }

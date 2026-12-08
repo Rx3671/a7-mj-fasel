@@ -211,7 +211,7 @@ class SubscriptionAccess {
         final deviceId = await _deviceId();
         final body = <String, Object?>{
           'email': email,
-          if (legacyCode != null) 'code': legacyCode,
+          'code': ?legacyCode,
           'deviceId': deviceId,
           'platform': _platform(),
           'deviceName': _platform() == 'ios' ? 'iPhone' : '',

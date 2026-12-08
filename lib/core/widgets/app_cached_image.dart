@@ -51,7 +51,7 @@ class AppCachedImage extends StatelessWidget {
               width: width,
               height: height,
               gaplessPlayback: true,
-              errorBuilder: (_, __, ___) => _buildErrorWidget(),
+              errorBuilder: (_, _, _) => _buildErrorWidget(),
             )
           : _buildErrorWidget();
       if (borderRadius != null) {

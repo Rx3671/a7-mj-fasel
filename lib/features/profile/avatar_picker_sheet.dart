@@ -117,7 +117,7 @@ class _AvatarSheetState extends State<_AvatarSheet> {
                 const Spacer(),
                 CupertinoButton(
                   padding: EdgeInsets.zero,
-                  minSize: 0,
+                  minimumSize: Size.zero,
                   onPressed: () => Navigator.pop(context),
                   child: const Icon(
                     CupertinoIcons.xmark_circle_fill,

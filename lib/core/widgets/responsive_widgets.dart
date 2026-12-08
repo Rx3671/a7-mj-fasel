@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
-import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/extensions/layout_extension.dart';
 

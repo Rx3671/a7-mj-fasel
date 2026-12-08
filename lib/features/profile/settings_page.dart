@@ -1,6 +1,5 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/widgets/content_column.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
 import 'package:cached_network_image/cached_network_image.dart';

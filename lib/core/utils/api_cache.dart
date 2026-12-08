@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 
 import 'package:fasel_plus/core/models/domain_models.dart';
 
@@ -12,7 +11,7 @@ class ApiCache {
   static const catalogueTtl = Duration(minutes: 3);
   static const searchTtl = Duration(minutes: 2);
 
-  final _entries = LinkedHashMap<String, _ApiCacheEntry>();
+  final _entries = <String, _ApiCacheEntry>{};
   final _pending = <String, Future<Object?>>{};
 
   T? get<T>(String key) {

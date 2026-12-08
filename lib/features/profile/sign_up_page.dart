@@ -8,8 +8,6 @@ import 'package:fasel_plus/core/widgets/tv_text_field.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/features/profile/avatar_picker_page.dart';
-import 'package:fasel_plus/services/local_account_store.dart';
-import 'package:fasel_plus/services/local_auth_path.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
 import 'package:fasel_plus/services/services.dart';
