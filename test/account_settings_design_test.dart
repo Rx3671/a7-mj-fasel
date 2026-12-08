@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Platform;
 
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/features/profile/account_settings_page.dart';
@@ -88,6 +89,30 @@ void main() {
     },
   );
 
+  Future<void> pumpAccount(WidgetTester tester, Size size, double scale) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          brightness: Brightness.dark,
+          fontFamily: 'ThmanyahSans',
+          scaffoldBackgroundColor: AppColors.background,
+        ),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
+        home: AccountSettingsPage(subscriptionService: _Status()),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
   for (final fixture in [
     (name: 'compact', size: const Size(390, 844), scale: 1.0),
     (name: 'wide_large_text', size: const Size(1100, 1000), scale: 1.3),
@@ -95,40 +120,35 @@ void main() {
     testWidgets(
       'account controls ${fixture.name} preserve readable hierarchy',
       (tester) async {
-        tester.view.physicalSize = fixture.size;
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: ThemeData(
-              brightness: Brightness.dark,
-              fontFamily: 'ThmanyahSans',
-              scaffoldBackgroundColor: AppColors.background,
-            ),
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(
-                context,
-              ).copyWith(textScaler: TextScaler.linear(fixture.scale)),
-              child: child!,
-            ),
-            home: AccountSettingsPage(subscriptionService: _Status()),
-          ),
-        );
-        await tester.pumpAndSettle();
+        await pumpAccount(tester, fixture.size, fixture.scale);
         expect(tester.takeException(), isNull);
         expect(find.text('الملف الشخصي للمشاهد'), findsOneWidget);
         expect(find.text('تأكيد الهوية'), findsOneWidget);
         expect(find.text('حفظ البريد الإلكتروني'), findsOneWidget);
+        await tester.ensureVisible(find.text('حفظ كلمة المرور'));
+        await tester.pumpAndSettle();
+        expect(find.text('حفظ كلمة المرور').hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    // These committed baselines were authored on Windows with bundled fonts.
+    // Keep exact pixel comparison in that environment: macOS/Linux render text
+    // differently. The layout/interaction checks above still run on every host.
+    // Do not loosen the comparator or automatically update goldens in CI.
+    testWidgets(
+      'account controls ${fixture.name} match Windows golden',
+      (tester) async {
+        await pumpAccount(tester, fixture.size, fixture.scale);
+        expect(tester.takeException(), isNull);
         await expectLater(
           find.byType(AccountSettingsPage),
           matchesGoldenFile('goldens/account_settings_${fixture.name}.png'),
         );
-        await tester.ensureVisible(find.text('حفظ كلمة المرور'));
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
       },
+      skip: !Platform.isWindows,
     );
   }
 }
