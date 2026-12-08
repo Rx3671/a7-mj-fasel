@@ -2,7 +2,6 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
 import 'package:fasel_plus/core/theme/design_system.dart';
-import 'package:fasel_plus/features/profile/widgets/renew_subscription_sheet.dart';
 import 'package:fasel_plus/services/streaming_access.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
@@ -273,7 +272,7 @@ class _StreamingCodeCardState extends State<_StreamingCodeCard> {
       return;
     }
     final code = _code.text.trim().toUpperCase();
-    if (!RenewSubscriptionSheet.codePattern.hasMatch(code)) {
+    if (!SubscriptionAccess.validCodeFormat(code)) {
       setState(() => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.');
       return;
     }

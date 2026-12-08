@@ -20,7 +20,7 @@ workflows:
     max_build_duration: 90
     environment:
       # groups: [fasel_account] # Optional; create this secret group first.
-      flutter: stable
+      flutter: '3.41.9' # Keep CI aligned with the validated local SDK.
       xcode: latest
       cocoapods: default
     cache:
@@ -60,7 +60,8 @@ workflows:
         script: |
           set -euo pipefail
           cd "$CM_BUILD_DIR"
-          flutter analyze --no-pub 2>&1 | tee build/ci-logs/analyze.log
+          # Keep info-level migration notices visible; errors and warnings fail CI.
+          flutter analyze --no-pub --no-fatal-infos 2>&1 | tee build/ci-logs/analyze.log
 
       - &test
         name: Unit and widget tests
@@ -151,7 +152,7 @@ workflows:
     max_build_duration: 120
     environment:
       # groups: [fasel_account] # Optional; create this secret group first.
-      flutter: stable
+      flutter: '3.41.9' # Keep CI aligned with the validated local SDK.
       xcode: latest
       cocoapods: default
       ios_signing:

@@ -148,28 +148,61 @@ void main() {
       expect(find.text('تجديد الاشتراك'), findsNothing);
     });
 
-    testWidgets('a redeemed code asks the player to retry', (tester) async {
+    for (final code in ['MJ-AAAAA-BBBBB', 'MJ-TRAIL-AAAAA']) {
+      testWidgets('a redeemed $code asks the player to retry', (tester) async {
+        var retried = false;
+        final access = _FakeAccess(
+          const SubscriptionSnapshot(status: SubscriptionStatus.active),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: StreamingBlockedView(
+              kind: StreamingAccessKind.expired,
+              onRetry: () => retried = true,
+              onBack: () {},
+              access: access,
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('تجديد الاشتراك'));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField), code.toLowerCase());
+        await tester.tap(find.text('تجديد'));
+        await tester.pumpAndSettle();
+
+        expect(access.submittedCodes, [code]);
+        expect(retried, isTrue);
+      });
+    }
+
+    testWidgets('malformed code is rejected before redemption', (tester) async {
       var retried = false;
+      final access = _FakeAccess(
+        const SubscriptionSnapshot(status: SubscriptionStatus.active),
+      );
       await tester.pumpWidget(
         MaterialApp(
           home: StreamingBlockedView(
             kind: StreamingAccessKind.expired,
             onRetry: () => retried = true,
             onBack: () {},
-            access: _FakeAccess(
-              const SubscriptionSnapshot(status: SubscriptionStatus.active),
-            ),
+            access: access,
           ),
         ),
       );
-
       await tester.tap(find.text('تجديد الاشتراك'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), 'MJ-AAAAA-BBBBB');
+      await tester.enterText(find.byType(TextField), 'invalid');
       await tester.tap(find.text('تجديد'));
       await tester.pumpAndSettle();
 
-      expect(retried, isTrue);
+      expect(access.submittedCodes, isEmpty);
+      expect(retried, isFalse);
+      expect(
+        find.text('صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.'),
+        findsOneWidget,
+      );
     });
   });
 }
@@ -192,7 +225,11 @@ class _FakeAccess extends StreamingAccess {
   _FakeAccess(this.snapshot);
 
   final SubscriptionSnapshot snapshot;
+  final List<String> submittedCodes = [];
 
   @override
-  Future<SubscriptionSnapshot> redeemSnapshot(String code) async => snapshot;
+  Future<SubscriptionSnapshot> redeemSnapshot(String code) async {
+    submittedCodes.add(code);
+    return snapshot;
+  }
 }

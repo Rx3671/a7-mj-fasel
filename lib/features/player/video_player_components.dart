@@ -1429,7 +1429,11 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           // Keep the identity: without these the next episode lost its season
           // and the mirror resolved episode 1 again.
           season: selectedSeasonNumber,
-          episode: _episodeNumberFrom(ep),
+          episode:
+              MirrorStreamService.parseEpisodeMarkers(ep.title).episode ??
+              MirrorStreamService.parseEpisodeMarkers(
+                Uri.decodeFull(ep.watchUrl).replaceAll(RegExp(r'[-–_]'), ' '),
+              ).episode,
         ),
         transitionsBuilder: (context, anim, secondaryAnim, child) {
           return FadeTransition(opacity: anim, child: child);
