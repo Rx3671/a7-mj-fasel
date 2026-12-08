@@ -163,7 +163,7 @@ jobs:
           PROJECT_TYPE: "${{ steps.detect.outputs.type }}"
           USE_SIGNING: "${{ inputs.use_signing }}"
           CONFIGURATION: "Release"
-          IOS_BUNDLE_ID: "com.mjeed.faselplus"
+          IOS_BUNDLE_ID: "com.mjeed.mjtv"
         run: |
           set -e
 

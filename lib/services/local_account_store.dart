@@ -4,7 +4,11 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:fasel_plus/services/account_data_scope.dart';
+import 'package:fasel_plus/services/download_manager.dart';
+import 'package:fasel_plus/services/local_backup_service.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/playback_sync_queue.dart';
 import 'package:fasel_plus/services/resume_store.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/services/watchlist_store.dart';
@@ -95,12 +99,19 @@ class LocalAccountStore {
     if (password.length > _maxPassword) {
       return 'كلمة المرور طويلة جداً';
     }
-    if (display.length < 2) return 'اسم البروفايل يجب ألا يقل عن حرفين';
-    if (display.length > 20) return 'اسم البروفايل يجب ألا يزيد عن 20 حرفاً';
+    if (display.length < 2) return 'اسم الملف الشخصي يجب ألا يقل عن حرفين';
+    if (display.length > 20) return 'اسم الملف الشخصي يجب ألا يزيد عن 20 حرفاً';
 
-    // A new account may replace the current local identity. The subscription
-    // session service enforces one active device per account across devices.
-    final hasAccount = await current() != null;
+    // A new account may replace the current local identity. Preserve the old
+    // account's local namespace before Firebase changes its authenticated user.
+    await AccountDataScope.initialize();
+    final existingAccount = await current();
+    final hasAccount = existingAccount != null;
+    final switchesIdentity =
+        hasAccount && existingAccount.email.trim().toLowerCase() != mail;
+    if (switchesIdentity) {
+      await CloudAccount.instance.prepareForIdentityChange();
+    }
 
     final prefs = await SharedPreferences.getInstance();
     final account = LocalAccount(
@@ -120,6 +131,9 @@ class LocalAccountStore {
         requireNew: true,
       );
       if (!created) {
+        if (switchesIdentity) {
+          CloudAccount.instance.resumeAfterFailedIdentityChange();
+        }
         return 'تعذّر إنشاء الحساب السحابي. تحقق من الاتصال أو جرّب تسجيل الدخول.';
       }
       if (hasAccount) await _clearLocalIdentity();
@@ -155,8 +169,8 @@ class LocalAccountStore {
     final account = await current();
     if (account == null) return 'لا يوجد حساب';
     final display = name.trim();
-    if (display.length < 2) return 'اسم البروفايل يجب ألا يقل عن حرفين';
-    if (display.length > 20) return 'اسم البروفايل يجب ألا يزيد عن 20 حرفاً';
+    if (display.length < 2) return 'اسم الملف الشخصي يجب ألا يقل عن حرفين';
+    if (display.length > 20) return 'اسم الملف الشخصي يجب ألا يزيد عن 20 حرفاً';
 
     final prefs = await SharedPreferences.getInstance();
     final updated = LocalAccount(
@@ -182,7 +196,12 @@ class LocalAccountStore {
   }) async {
     final normalizedEmail = email.trim().toLowerCase();
     if (SubscriptionAccess.configured) {
+      await AccountDataScope.initialize();
       final stored = await current();
+      final switchesIdentity = AccountDataScope.owner != normalizedEmail;
+      if (switchesIdentity) {
+        await CloudAccount.instance.prepareForIdentityChange();
+      }
       // Signing into a different address is a different identity: the previous
       // profile must not follow it. Only the same account keeps its local name
       // and avatar.
@@ -196,6 +215,9 @@ class LocalAccountStore {
         allowCreate: false,
       );
       if (!authenticated) {
+        if (switchesIdentity) {
+          CloudAccount.instance.resumeAfterFailedIdentityChange();
+        }
         return 'البريد الإلكتروني أو كلمة المرور غير صحيحة، أو تعذّر الاتصال بالخادم.';
       }
       final prefs = await SharedPreferences.getInstance();
@@ -222,7 +244,7 @@ class LocalAccountStore {
       await prefs.remove(_kPassword);
       await prefs.setBool(_kSignedIn, true);
       await _adoptIdentity(normalizedEmail);
-      unawaited(CloudAccount.instance.hydrateLocal());
+      await CloudAccount.instance.hydrateLocal();
       return null;
     }
     final account = await current();
@@ -302,16 +324,22 @@ class LocalAccountStore {
     if (!_emailOk(mail)) return 'البريد الإلكتروني غير صحيح';
     if (account.email.toLowerCase() == mail) return 'هذا هو بريدك الحالي';
 
-    final stored = await _password();
-    if (stored == null || stored != password) {
-      return 'كلمة المرور الحالية غير صحيحة';
+    if (!SubscriptionAccess.configured) {
+      final stored = await _password();
+      if (stored == null || stored != password) {
+        return 'كلمة المرور الحالية غير صحيحة';
+      }
     }
 
+    await CloudAccount.instance.prepareForIdentityChange();
     final error = await CloudAccount.instance.changeEmail(
       newEmail: mail,
       password: password,
     );
-    if (error != null) return error;
+    if (error != null) {
+      CloudAccount.instance.resumeAfterFailedIdentityChange();
+      return error;
+    }
 
     final prefs = await SharedPreferences.getInstance();
     final updated = LocalAccount(
@@ -322,7 +350,11 @@ class LocalAccountStore {
       activated: account.activated,
     );
     await prefs.setString(_kAccount, jsonEncode(updated.toJson()));
-    await prefs.setString(_kDataOwner, mail);
+    await DownloadManager.prepareForAccountChange();
+    await AccountDataScope.moveOwner(account.email, mail);
+    DownloadManager.resumeCurrentAccount();
+    PlaybackSyncQueue.resetForAccountChange();
+    CloudAccount.instance.onIdentityChanged();
     // Keep the admin device row showing the new address.
     unawaited(
       CloudAccount.instance.publishDevice(email: mail, name: account.name),
@@ -331,8 +363,12 @@ class LocalAccountStore {
     return null;
   }
 
-  /// Checks the stored password without any cloud traffic.
+  /// Verifies through Firebase for cloud accounts; no local password is kept
+  /// for those accounts. Legacy local-only accounts use their local verifier.
   static Future<bool> verifyPassword(String password) async {
+    if (SubscriptionAccess.configured) {
+      return CloudAccount.instance.verifyPassword(password);
+    }
     final stored = await _password();
     return stored != null && stored == password;
   }
@@ -364,69 +400,63 @@ class LocalAccountStore {
 
   /// Ends the session but keeps the account.
   static Future<void> signOut({bool releaseSession = true}) async {
+    await DownloadManager.prepareForAccountChange();
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kSignedIn, false);
     await CloudAccount.instance.signOut(releaseSession: releaseSession);
   }
 
-  /// Pref holding the e-mail that owns the local lists.
+  /// Selects the account namespace for local lists and the pending upload queue.
   ///
-  /// The lists are per-account, not per-device: without this, signing out and
-  /// creating a new account showed the previous account's watchlist, resume points
-  /// and finished titles.
-  static const String _kDataOwner = 'local_data_owner';
-
-  /// Clears the per-account data when a different account takes the device.
-  ///
-  /// Same e-mail keeps its data; any other identity starts empty, and the
-  /// cloud service forgets the previous account's sync state so nothing from it
-  /// is written into (or suppresses) the next account's document.
+  /// Previous accounts keep their own preferences; only unscoped data from the
+  /// pre-isolation format is migrated, and only to the first adopted account.
   static Future<void> _adoptIdentity(String email) async {
-    final prefs = await SharedPreferences.getInstance();
-    final previous = prefs.getString(_kDataOwner);
+    await AccountDataScope.initialize();
     final normalized = email.trim().toLowerCase();
+    final previous = AccountDataScope.owner;
     if (previous != normalized) {
-      if (previous != null) {
-        await ResumeStore.clear();
-        await ResumeStore.clearFinished();
-        await WatchlistStore.clear();
-      }
+      // Drain in-flight local mutations before changing the key namespace.
+      await DownloadManager.prepareForAccountChange();
+      await ResumeStore.flushPendingWrites();
+      await WatchlistStore.flushPendingWrites();
+      await PlaybackSyncQueue.instance.flush();
+      await AccountDataScope.activate(normalized);
+      DownloadManager.resumeCurrentAccount();
+      PlaybackSyncQueue.resetForAccountChange();
       CloudAccount.instance.onIdentityChanged();
       debugPrint(
-        '[LocalAccount] identity changed to $normalized; '
-        'local lists cleared and cloud sync state reset',
+        '[LocalAccount] account data scope changed; cloud state reset',
       );
+      return;
     }
-    await prefs.setString(_kDataOwner, normalized);
+    await AccountDataScope.activate(normalized);
+    DownloadManager.resumeCurrentAccount();
   }
 
-  /// Clears the previous local identity and account-owned lists.
+  /// Replaces the single locally cached login record without deleting the
+  /// previous account's namespaced watch and playback data.
   static Future<void> _clearLocalIdentity() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_kAccount);
     await prefs.remove(_kPassword);
     await prefs.remove(_kSignedIn);
-    await prefs.remove(_kDataOwner);
-    await ResumeStore.clear();
-    await ResumeStore.clearFinished();
-    await WatchlistStore.clear();
-    CloudAccount.instance.onIdentityChanged();
-    debugPrint('[LocalAccount] previous identity cleared');
   }
 
   /// Deletes the account and the session.
   static Future<void> remove() async {
-    unawaited(CloudAccount.instance.remove());
+    await CloudAccount.instance.prepareForIdentityChange();
+    await CloudAccount.instance.remove();
+    await DownloadManager.clearCurrentAccountIndex();
+    await LocalBackupService.instance.clearCurrentAccountBackup();
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kAccount);
-    await prefs.remove(_kPassword);
-    await prefs.remove(_kSignedIn);
-    // The device is no longer owned by any identity, and the lists belonged to
-    // the account that just disappeared.
-    await prefs.remove(_kDataOwner);
     await ResumeStore.clear();
     await ResumeStore.clearFinished();
     await WatchlistStore.clear();
+    await AccountDataScope.activate(null);
+    PlaybackSyncQueue.resetForAccountChange();
+    await prefs.remove(_kAccount);
+    await prefs.remove(_kPassword);
+    await prefs.remove(_kSignedIn);
     CloudAccount.instance.onIdentityChanged();
   }
 
@@ -437,9 +467,14 @@ class LocalAccountStore {
     if (raw == null || raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
-      return decoded is Map
-          ? LocalAccount.fromJson(Map<String, dynamic>.from(decoded))
-          : null;
+      if (decoded is! Map) return null;
+      final account = LocalAccount.fromJson(Map<String, dynamic>.from(decoded));
+      if (account == null) return null;
+      await AccountDataScope.initialize();
+      if (AccountDataScope.owner == null) {
+        await _adoptIdentity(account.email);
+      }
+      return account;
     } catch (_) {
       return null;
     }

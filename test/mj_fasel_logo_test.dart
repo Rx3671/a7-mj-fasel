@@ -26,7 +26,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(Image), findsNothing);
-    expect(find.text('FASEL'), findsOneWidget);
+    expect(find.text('TV'), findsOneWidget);
   });
 
   testWidgets('default logo keeps the existing image mark', (tester) async {
@@ -37,6 +37,6 @@ void main() {
     );
 
     expect(find.byType(Image), findsOneWidget);
-    expect(find.text('FASEL'), findsOneWidget);
+    expect(find.text('TV'), findsOneWidget);
   });
 }

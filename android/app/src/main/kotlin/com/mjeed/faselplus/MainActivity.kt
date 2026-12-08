@@ -1,4 +1,4 @@
-package com.mjeed.faselplus
+package com.mjeed.mjtv
 
 import io.flutter.embedding.android.FlutterActivity
 

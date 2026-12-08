@@ -3078,7 +3078,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 32.0),
                             child: Text(
-                              'جاري البحث عن الشاشات القريبة...',
+                              'جارٍ البحث عن الشاشات القريبة…',
                               style: TextStyle(
                                 color: Colors.white54,
                                 fontSize: 14,
@@ -3149,7 +3149,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
             Icon(Icons.cast_connected, color: Colors.white, size: 80),
             const SizedBox(height: 20),
             Text(
-              'جاري البث اللاسلكي',
+              'جارٍ البث اللاسلكي',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: AppSizes.responsiveValue(context, 18, 22),

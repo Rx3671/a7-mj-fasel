@@ -134,7 +134,7 @@ class _AvatarPickerPageState extends State<AvatarPickerPage> {
   void _confirm() {
     final name = _nameController.text.trim();
     if (name.length < 2) {
-      setState(() => _error = 'اكتب اسماً من حرفين على الأقل');
+      setState(() => _error = 'أدخل اسمًا يتكوّن من حرفين على الأقل');
       return;
     }
     if (name.length > 20) {
@@ -158,7 +158,7 @@ class _AvatarPickerPageState extends State<AvatarPickerPage> {
           elevation: 0,
           centerTitle: true,
           title: const Text(
-            'بروفايلك',
+            'ملفك الشخصي',
             style: TextStyle(fontFamily: 'ThmanyahSans', fontSize: 18),
           ),
         ),
@@ -167,7 +167,7 @@ class _AvatarPickerPageState extends State<AvatarPickerPage> {
             padding: const EdgeInsets.all(24),
             children: [
               const Text(
-                'اختر افتار واسماً لبروفايلك',
+                'اختر صورة واسمًا لملفك الشخصي',
                 style: TextStyle(color: AppColors.textSecondary, fontSize: 15),
               ),
               const SizedBox(height: 20),
@@ -181,7 +181,7 @@ class _AvatarPickerPageState extends State<AvatarPickerPage> {
               const SizedBox(height: 20),
               TVTextField(
                 controller: _nameController,
-                placeholder: 'اسم البروفايل',
+                placeholder: 'اسم الملف الشخصي',
                 icon: CupertinoIcons.person,
               ),
               const SizedBox(height: 20),

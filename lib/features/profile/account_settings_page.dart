@@ -5,18 +5,14 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
-import 'package:fasel_plus/core/widgets/tv_text_field.dart';
 import 'package:fasel_plus/features/profile/widgets/renew_subscription_sheet.dart';
 import 'package:fasel_plus/features/profile/widgets/subscription_status_card.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
 
-/// Account settings, entirely local.
-///
-/// Nothing here talks to faselplus.ac: the e-mail, the profile name, the avatar
-/// and the password all live on the device. The transport account is invisible
-/// and is never shown. The subscription card reports the server-enforced
-/// subscription and is the only network-backed part of this screen.
+/// Viewer account controls, separate from the invisible content transport.
+/// Profile data is local-first; credential changes and subscription status use
+/// their existing account services.
 class AccountSettingsPage extends StatefulWidget {
   const AccountSettingsPage({super.key, this.subscriptionService});
 
@@ -93,7 +89,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
   }
 
   Future<bool> _verify(String password) async {
-    // Local-only check: the cloud is not asked just to confirm a local action.
+    // Cloud accounts reauthenticate with Firebase; no password is cached locally.
     return LocalAccountStore.verifyPassword(password);
   }
 
@@ -148,11 +144,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     );
   }
 
-  /// Deletes the account so a different one can be created.
-  ///
-  /// Registration is limited to one account per device, so without this a user
-  /// who signed out could never create another. Requires the password, since it
-  /// destroys the profile and the local lists.
+  /// Confirms the destructive action before removing this viewer's account.
   Future<void> _deleteAccount() async {
     if (_busy) return;
     final confirmed = await showCupertinoDialog<bool>(
@@ -212,114 +204,222 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
             style: TextStyle(fontFamily: 'ThmanyahSans', fontSize: 18),
           ),
         ),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 36),
-          children: [
-            if (account != null) ...[
-              _profileHeader(account),
-              const SizedBox(height: 18),
-            ],
-            _sectionTitle('حالة الاشتراك'),
-            SubscriptionStatusCard(
-              snapshot: _subscription,
-              loading: _loadingSubscription,
-              onRenew: _openRenewDialog,
+        body: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            MediaQuery.sizeOf(context).width < 600 ? 20 : 32,
+            16,
+            MediaQuery.sizeOf(context).width < 600 ? 20 : 32,
+            40,
+          ),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 960),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final overview = Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (account != null) _profileHeader(account),
+                      const SizedBox(height: 24),
+                      SubscriptionStatusCard(
+                        snapshot: _subscription,
+                        loading: _loadingSubscription,
+                        onRenew: _openRenewDialog,
+                      ),
+                    ],
+                  );
+                  final controls = account == null
+                      ? const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text(
+                            'لا يوجد حساب مسجّل الدخول',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: AppColors.textSecondary),
+                          ),
+                        )
+                      : _accountControls();
+                  if (constraints.maxWidth >= 760) {
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(flex: 2, child: overview),
+                        const SizedBox(width: 32),
+                        Expanded(flex: 3, child: controls),
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [overview, const SizedBox(height: 32), controls],
+                  );
+                },
+              ),
             ),
-            const SizedBox(height: 26),
-            if (account == null)
-              const Padding(
-                padding: EdgeInsets.only(top: 24),
-                child: Text(
-                  'لا يوجد حساب',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white54),
-                ),
-              )
-            else ...[
-              _sectionTitle('بيانات الحساب'),
-              _label('البريد الإلكتروني'),
-              TVTextField(
-                controller: _email,
-                placeholder: 'البريد الإلكتروني',
-                icon: CupertinoIcons.mail,
-                keyboardType: TextInputType.emailAddress,
-              ),
-              const SizedBox(height: 12),
-              _label(
-                'كلمة المرور الحالية — مطلوبة لتغيير البريد أو كلمة المرور '
-                'أو حذف الحساب',
-              ),
-              TVTextField(
-                controller: _oldPassword,
-                placeholder: 'كلمة المرور الحالية',
-                icon: CupertinoIcons.lock,
-                obscureText: true,
-              ),
-              const SizedBox(height: 20),
-              _primary('تغيير البريد الإلكتروني', _changeEmail),
-              const SizedBox(height: 32),
-              _sectionTitle('الأمان'),
-              _label('تغيير كلمة المرور'),
-              TVTextField(
-                controller: _newPassword,
-                placeholder: 'كلمة المرور الجديدة (8+)',
-                icon: CupertinoIcons.lock_rotation,
-                obscureText: true,
-              ),
-              const SizedBox(height: 20),
-              _primary('تغيير كلمة المرور', _changePassword),
-              const SizedBox(height: 36),
-              _sectionTitle('إدارة الحساب'),
-              _label(
-                'حذف الحساب يسمح بإنشاء حساب آخر على هذا الجهاز. '
-                'يتطلب كلمة المرور الحالية.',
-              ),
-              SizedBox(
-                height: 50,
-                child: OutlinedButton.icon(
-                  onPressed: _busy ? null : _deleteAccount,
-                  icon: const Icon(
-                    CupertinoIcons.trash,
-                    size: 17,
-                    color: Color(0xFFFF6B6B),
-                  ),
-                  label: const Text(
-                    'حذف الحساب',
-                    style: TextStyle(
-                      color: Color(0xFFFF6B6B),
-                      fontWeight: FontWeight.w600,
-                      fontSize: 15,
-                      fontFamily: 'ThmanyahSans',
-                    ),
-                  ),
-                  style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: Color(0x55FF6B6B)),
-                    shape: const StadiumBorder(),
-                  ),
-                ),
-              ),
-            ],
-          ],
+          ),
         ),
       ),
     );
   }
 
-  /// Compact identity header: the page starts with who the account is before
-  /// any editable field or subscription status.
+  Widget _accountControls() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _sectionTitle('تأكيد الهوية'),
+      _label('أدخل كلمة المرور الحالية لتأكيد أي تغيير في بيانات الحساب'),
+      const SizedBox(height: 4),
+      _field(
+        controller: _oldPassword,
+        label: 'كلمة المرور الحالية',
+        icon: CupertinoIcons.lock,
+        obscure: true,
+      ),
+      const SizedBox(height: 32),
+      _formSection(
+        icon: CupertinoIcons.mail,
+        title: 'البريد الإلكتروني',
+        description: 'عنوان البريد المستخدم لتسجيل الدخول إلى حسابك',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _field(
+              controller: _email,
+              label: 'البريد الإلكتروني الجديد',
+              icon: CupertinoIcons.mail,
+              keyboardType: TextInputType.emailAddress,
+            ),
+            const SizedBox(height: 16),
+            _primary('حفظ البريد الإلكتروني', _changeEmail),
+          ],
+        ),
+      ),
+      const SizedBox(height: 24),
+      _formSection(
+        icon: CupertinoIcons.lock_shield,
+        title: 'كلمة المرور',
+        description: 'استخدم كلمة مرور لا تقل عن 8 أحرف',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _field(
+              controller: _newPassword,
+              label: 'كلمة المرور الجديدة',
+              icon: CupertinoIcons.lock_rotation,
+              obscure: true,
+            ),
+            const SizedBox(height: 16),
+            _primary('حفظ كلمة المرور', _changePassword),
+          ],
+        ),
+      ),
+      const SizedBox(height: 32),
+      const Divider(color: AppColors.border, height: 1),
+      const SizedBox(height: 24),
+      _sectionTitle('حذف الحساب'),
+      _label(
+        'يؤدي حذف الحساب إلى إزالة بياناته. يتطلب هذا الإجراء كلمة المرور الحالية.',
+      ),
+      const SizedBox(height: 8),
+      Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: TextButton.icon(
+          onPressed: _busy ? null : _deleteAccount,
+          style: TextButton.styleFrom(
+            foregroundColor: const Color(0xFFFF8A8A),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+          ),
+          icon: const Icon(CupertinoIcons.trash, size: 18),
+          label: const Text(
+            'حذف الحساب',
+            style: TextStyle(fontWeight: FontWeight.w500),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _formSection({
+    required IconData icon,
+    required String title,
+    required String description,
+    required Widget child,
+  }) => Container(
+    padding: const EdgeInsets.all(20),
+    decoration: BoxDecoration(
+      color: AppColors.surface,
+      borderRadius: BorderRadius.circular(AppRadius.lg),
+      border: Border.all(color: AppColors.border),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 18, color: AppColors.textSecondary),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                title,
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _label(description),
+        const SizedBox(height: 12),
+        child,
+      ],
+    ),
+  );
+
+  Widget _field({
+    required TextEditingController controller,
+    required String label,
+    required IconData icon,
+    bool obscure = false,
+    TextInputType? keyboardType,
+  }) => TextField(
+    controller: controller,
+    obscureText: obscure,
+    enabled: !_busy,
+    keyboardType: keyboardType,
+    textDirection: TextDirection.ltr,
+    style: const TextStyle(color: AppColors.textPrimary, fontSize: 14),
+    decoration: InputDecoration(
+      labelText: label,
+      labelStyle: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
+      prefixIcon: Icon(icon, size: 18, color: AppColors.textSecondary),
+      filled: true,
+      fillColor: AppColors.background,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderSide: const BorderSide(color: AppColors.border),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderSide: const BorderSide(color: AppColors.border),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        borderSide: const BorderSide(color: AppColors.primary),
+      ),
+    ),
+  );
+
+  /// Identity is the page's visual anchor, separate from credential controls.
   Widget _profileHeader(LocalAccount account) {
     final avatar = account.avatarUrl;
     return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppRadius.lg),
-        border: Border.all(color: AppColors.border),
-      ),
+      padding: const EdgeInsets.symmetric(vertical: 16),
       child: Row(
         children: [
           CircleAvatar(
-            radius: 28,
+            radius: 36,
             backgroundColor: AppColors.surfaceElevated,
             backgroundImage: avatar.isNotEmpty
                 ? CachedNetworkImageProvider(avatar)
@@ -331,7 +431,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                   )
                 : null,
           ),
-          const SizedBox(width: 14),
+          const SizedBox(width: 16),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -343,18 +443,18 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                   style: const TextStyle(
                     color: AppColors.textPrimary,
                     fontSize: 16,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w500,
                     fontFamily: 'ThmanyahSans',
                   ),
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 4),
                 Text(
                   account.email,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textDirection: TextDirection.ltr,
                   style: const TextStyle(
-                    color: AppColors.textMuted,
+                    color: AppColors.textSecondary,
                     fontSize: 12,
                   ),
                 ),
@@ -367,13 +467,13 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
   }
 
   Widget _sectionTitle(String text) => Padding(
-    padding: const EdgeInsets.only(bottom: 10, top: 4),
+    padding: const EdgeInsets.only(bottom: 12, top: 4),
     child: Text(
       text,
       style: const TextStyle(
         color: AppColors.textPrimary,
         fontSize: 15,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w500,
         fontFamily: 'ThmanyahSans',
       ),
     ),
@@ -388,18 +488,21 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
   );
 
   Widget _primary(String text, VoidCallback onTap) => SizedBox(
-    height: 50,
+    height: 48,
     child: ElevatedButton(
       onPressed: _busy ? null : onTap,
       style: ElevatedButton.styleFrom(
-        backgroundColor: AppColors.primary,
-        foregroundColor: Colors.black,
-        disabledBackgroundColor: AppColors.surface,
-        shape: const StadiumBorder(),
+        backgroundColor: AppColors.textPrimary,
+        foregroundColor: AppColors.background,
+        disabledBackgroundColor: AppColors.surfaceElevated,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+        ),
       ),
       child: Text(
         text,
-        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+        style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
       ),
     ),
   );

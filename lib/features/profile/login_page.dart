@@ -157,18 +157,26 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     if (mounted && currentLoadId == _loginLoadId) {
       if (error == null) {
         final sessionError = await _startSubscriptionSession();
-        if (mounted && currentLoadId == _loginLoadId) {
-          setState(() => _isLoading = false);
-        }
         if (!mounted || currentLoadId != _loginLoadId) return;
         if (sessionError != null) {
+          setState(() => _isLoading = false);
           _showErrorDialog(title: 'تعذّر بدء الجلسة', message: sessionError);
           return;
         }
-        // The transport bridge is independent; make sure it is running so the
-        // content requests have a session underneath.
-        unawaited(SilentSessionService.instance.run());
-        if (mounted) _openHome();
+        // Content APIs share the transport cookie/profile context; do not open
+        // the home route until the fixed transport profile is selected.
+        final bridgeReady = await SilentSessionService.instance.run();
+        if (!mounted || currentLoadId != _loginLoadId) return;
+        setState(() => _isLoading = false);
+        if (!bridgeReady) {
+          _showErrorDialog(
+            title: 'تعذّر الاتصال بخدمة المحتوى',
+            message:
+                'يرجى التحقق من اتصال الإنترنت ثم إعادة تسجيل الدخول للمحاولة مجددًا.',
+          );
+          return;
+        }
+        _openHome();
       } else {
         setState(() => _isLoading = false);
         _showErrorDialog(title: 'فشل تسجيل الدخول', message: error);
@@ -384,7 +392,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             const AppLoader(),
             const SizedBox(height: 20),
             const Text(
-              'جاري التحميل...',
+              'جارٍ التحميل...',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: 15,

@@ -306,7 +306,7 @@ class _ManageProfilesPageState extends State<ManageProfilesPage> {
           automaticallyImplyLeading: false,
           leading: const AppBackButton(),
           title: const Text(
-            'إدارة البروفايلات',
+            'إدارة الملفات الشخصية',
             style: TextStyle(
               fontWeight: FontWeight.bold,
               fontSize: 20,

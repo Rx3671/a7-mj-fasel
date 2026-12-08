@@ -48,7 +48,6 @@ class _SettingsPageState extends State<SettingsPage> {
 
   bool _resumeEnabled = true;
 
-
   Future<void> _loadResumeFlag() async {
     final on = await ResumeStore.isEnabled();
     if (mounted) setState(() => _resumeEnabled = on);
@@ -140,7 +139,8 @@ class _SettingsPageState extends State<SettingsPage> {
   );
 
   /// Switch for the local continue-watching feature. On by default.
-  Widget _buildResumeSwitch() {    return Column(
+  Widget _buildResumeSwitch() {
+    return Column(
       children: [
         ListTile(
           contentPadding: const EdgeInsets.symmetric(
@@ -236,7 +236,6 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-
   @override
   Widget build(BuildContext context) {
     final topPad = widget.embedded
@@ -274,294 +273,287 @@ class _SettingsPageState extends State<SettingsPage> {
         // Profile Header
         if (_currentProfile != null) ...[
           Container(
-                margin: const EdgeInsets.all(AppSizes.paddingMedium),
-                padding: const EdgeInsets.all(AppSizes.paddingMedium),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1C1C1E),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    Container(
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: AppColors.primary, width: 2),
-                      ),
-                      child: CircleAvatar(
-                        backgroundImage: CachedNetworkImageProvider(
-                          _currentProfile!.avatarUrl,
-                        ),
-                        radius: 35,
-                      ),
+            margin: const EdgeInsets.all(AppSizes.paddingMedium),
+            padding: const EdgeInsets.all(AppSizes.paddingMedium),
+            decoration: BoxDecoration(
+              color: const Color(0xFF1C1C1E),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppColors.primary, width: 2),
+                  ),
+                  child: CircleAvatar(
+                    backgroundImage: CachedNetworkImageProvider(
+                      _currentProfile!.avatarUrl,
                     ),
-                    const SizedBox(width: AppSizes.paddingMedium),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            _currentProfile!.name,
-                            style: TextStyle(
-                              fontSize: AppSizes.h3,
-                              fontWeight: FontWeight.bold,
-                              color: AppColors.onSurface,
+                    radius: 35,
+                  ),
+                ),
+                const SizedBox(width: AppSizes.paddingMedium),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _currentProfile!.name,
+                        style: TextStyle(
+                          fontSize: AppSizes.h3,
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                  ),
+                  child: IconButton(
+                    icon: const Icon(
+                      CupertinoIcons.pencil,
+                      color: Colors.white,
+                    ),
+                    onPressed: _openManageProfiles,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+
+        _sectionLabel('المشاهدة'),
+        // Watch Section
+        _buildSettingsGroup([
+          _buildSettingsTile(
+            icon: CupertinoIcons.play_circle,
+            iconColor: Colors.grey,
+            title: 'متابعة المشاهدة',
+            onTap: () => _openLocalList(LocalListMode.continueWatching),
+          ),
+          _buildSettingsTile(
+            icon: CupertinoIcons.checkmark_circle,
+            iconColor: Colors.grey,
+            title: 'تمت مشاهدتها',
+            onTap: () => _openLocalList(LocalListMode.finished),
+          ),
+          _buildSettingsTile(
+            icon: CupertinoIcons.clock,
+            iconColor: Colors.grey,
+            title: 'سجل المشاهدة',
+            // Local history only: the server history belongs to the
+            // transport account and must not be shown.
+            onTap: () => _openLocalList(LocalListMode.history),
+          ),
+          _buildSettingsTile(
+            icon: CupertinoIcons.cloud_download,
+            iconColor: Colors.grey,
+            title: 'التنزيلات',
+            onTap: () {
+              Navigator.push(
+                context,
+                CupertinoPageRoute(builder: (_) => const DownloadsPage()),
+              );
+            },
+          ),
+          _buildResumeSwitch(),
+        ]),
+
+        _sectionLabel('الحساب'),
+        // Profile Section
+        _buildSettingsGroup([
+          _buildSettingsTile(
+            icon: CupertinoIcons.person_crop_circle_badge_plus,
+            iconColor: Colors.grey,
+            title: 'الملف الشخصي',
+            onTap: _openManageProfiles,
+          ),
+          _buildSettingsTile(
+            icon: CupertinoIcons.gear,
+            iconColor: Colors.grey,
+            title: 'إعدادات الحساب',
+            onTap: () {
+              Navigator.push(
+                context,
+                CupertinoPageRoute(builder: (_) => const AccountSettingsPage()),
+              );
+            },
+            showDivider: false,
+          ),
+        ]),
+
+        _sectionLabel('البيانات'),
+        // Backup Section
+        _buildSettingsGroup([
+          _buildSettingsTile(
+            icon: CupertinoIcons.archivebox,
+            iconColor: Colors.grey,
+            title: 'النسخة الاحتياطية',
+            onTap: () {
+              Navigator.push(
+                context,
+                CupertinoPageRoute(builder: (_) => const LocalBackupPage()),
+              );
+            },
+            showDivider: false,
+          ),
+        ]),
+
+        _sectionLabel('الدعم'),
+        // Support Section
+        _buildSettingsGroup([
+          _buildSettingsTile(
+            icon: CupertinoIcons.chat_bubble_2,
+            iconColor: Colors.grey,
+            title: 'تواصل معنا',
+            onTap: () {
+              Navigator.push(
+                context,
+                CupertinoPageRoute(builder: (_) => const ContactPage()),
+              );
+            },
+          ),
+          _buildSettingsTile(
+            icon: CupertinoIcons.plus_app,
+            iconColor: Colors.grey,
+            title: 'طلب مسلسل أو فيلم',
+            showDivider: false,
+            onTap: () {
+              Navigator.push(
+                context,
+                CupertinoPageRoute(builder: (_) => const RequestContentPage()),
+              );
+            },
+          ),
+        ]),
+
+        // Sign Out Section
+        _buildSettingsGroup([
+          _buildSettingsTile(
+            icon: CupertinoIcons.square_arrow_right,
+            iconColor: Colors.grey,
+            title: 'تسجيل الخروج',
+            textColor: Colors.red,
+            onTap: () async {
+              final confirm = await showDialog<bool>(
+                context: context,
+                builder: (BuildContext context) {
+                  return Directionality(
+                    textDirection: TextDirection.rtl,
+                    child: Dialog(
+                      backgroundColor: const Color(0xFF1C1C1E),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(28),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(28.0),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Text(
+                              'تسجيل الخروج',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 22,
+                                fontWeight: FontWeight.bold,
+                                fontFamily: 'ThmanyahSans',
+                              ),
+                              textAlign: TextAlign.center,
                             ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(
-                          AppSizes.radiusSmall,
-                        ),
-                      ),
-                      child: IconButton(
-                        icon: const Icon(
-                          CupertinoIcons.pencil,
-                          color: Colors.white,
-                        ),
-                        onPressed: _openManageProfiles,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-
-            _sectionLabel('المشاهدة'),
-            // Watch Section
-            _buildSettingsGroup([
-              _buildSettingsTile(
-                icon: CupertinoIcons.play_circle,
-                iconColor: Colors.grey,
-                title: 'متابعة المشاهدة',
-                onTap: () => _openLocalList(LocalListMode.continueWatching),
-              ),
-              _buildSettingsTile(
-                icon: CupertinoIcons.checkmark_circle,
-                iconColor: Colors.grey,
-                title: 'تمت مشاهدتها',
-                onTap: () => _openLocalList(LocalListMode.finished),
-              ),
-              _buildSettingsTile(
-                icon: CupertinoIcons.clock,
-                iconColor: Colors.grey,
-                title: 'سجل المشاهدة',
-                // Local history only: the server history belongs to the
-                // transport account and must not be shown.
-                onTap: () => _openLocalList(LocalListMode.history),
-              ),
-              _buildSettingsTile(
-                icon: CupertinoIcons.cloud_download,
-                iconColor: Colors.grey,
-                title: 'التحميلات',
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    CupertinoPageRoute(builder: (_) => const DownloadsPage()),
-                  );
-                },
-              ),
-              _buildResumeSwitch(),
-            ]),
-
-            _sectionLabel('الحساب'),
-            // Profile Section
-            _buildSettingsGroup([
-              _buildSettingsTile(
-                icon: CupertinoIcons.person_crop_circle_badge_plus,
-                iconColor: Colors.grey,
-                title: 'البروفايل',
-                onTap: _openManageProfiles,
-              ),
-              _buildSettingsTile(
-                icon: CupertinoIcons.gear,
-                iconColor: Colors.grey,
-                title: 'إعدادات الحساب',
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    CupertinoPageRoute(
-                      builder: (_) => const AccountSettingsPage(),
-                    ),
-                  );
-                },
-                showDivider: false,
-              ),
-            ]),
-
-            _sectionLabel('البيانات'),
-            // Backup Section
-            _buildSettingsGroup([
-              _buildSettingsTile(
-                icon: CupertinoIcons.archivebox,
-                iconColor: Colors.grey,
-                title: 'النسخة الاحتياطية',
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    CupertinoPageRoute(
-                      builder: (_) => const LocalBackupPage(),
-                    ),
-                  );
-                },
-                showDivider: false,
-              ),
-            ]),
-
-            _sectionLabel('الدعم'),
-            // Support Section
-            _buildSettingsGroup([
-              _buildSettingsTile(
-                icon: CupertinoIcons.chat_bubble_2,
-                iconColor: Colors.grey,
-                title: 'تواصل معنا',
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    CupertinoPageRoute(builder: (_) => const ContactPage()),
-                  );
-                },
-              ),
-              _buildSettingsTile(
-                icon: CupertinoIcons.plus_app,
-                iconColor: Colors.grey,
-                title: 'طلب مسلسل أو فيلم',
-                showDivider: false,
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    CupertinoPageRoute(
-                      builder: (_) => const RequestContentPage(),
-                    ),
-                  );
-                },
-              ),
-            ]),
-
-
-            // Sign Out Section
-            _buildSettingsGroup([
-              _buildSettingsTile(
-                icon: CupertinoIcons.square_arrow_right,
-                iconColor: Colors.grey,
-                title: 'تسجيل الخروج',
-                textColor: Colors.red,
-                onTap: () async {
-                  final confirm = await showDialog<bool>(
-                    context: context,
-                    builder: (BuildContext context) {
-                      return Directionality(
-                        textDirection: TextDirection.rtl,
-                        child: Dialog(
-                          backgroundColor: const Color(0xFF1C1C1E),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(28),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(28.0),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                            const SizedBox(height: 16),
+                            const Text(
+                              'هل ترغب في تسجيل الخروج من حسابك؟ ستبقى بياناتك المحفوظة على هذا الجهاز.',
+                              style: TextStyle(
+                                color: Colors.white70,
+                                fontSize: 15,
+                                fontFamily: 'ThmanyahSans',
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 28),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                               children: [
-                                const Text(
-                                  'تسجيل الخروج',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.bold,
-                                    fontFamily: 'ThmanyahSans',
-                                  ),
-                                  textAlign: TextAlign.center,
-                                ),
-                                const SizedBox(height: 16),
-                                const Text(
-                                  'هل أنت متأكد من أنك تريد تسجيل الخروج؟',
-                                  style: TextStyle(
-                                    color: Colors.white70,
-                                    fontSize: 15,
-                                    fontFamily: 'ThmanyahSans',
-                                  ),
-                                  textAlign: TextAlign.center,
-                                ),
-                                const SizedBox(height: 28),
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                                  children: [
-                                    Expanded(
-                                      child: TextButton(
-                                        style: TextButton.styleFrom(
-                                          foregroundColor: Colors.red,
-                                        ),
-                                        onPressed: () => Navigator.of(context).pop(true),
-                                        child: const Text(
-                                          'تسجيل الخروج',
-                                          style: TextStyle(
-                                            fontSize: 16,
-                                            fontWeight: FontWeight.bold,
-                                            fontFamily: 'ThmanyahSans',
-                                          ),
-                                        ),
+                                Expanded(
+                                  child: TextButton(
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: Colors.red,
+                                    ),
+                                    onPressed: () =>
+                                        Navigator.of(context).pop(true),
+                                    child: const Text(
+                                      'تسجيل الخروج',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                        fontFamily: 'ThmanyahSans',
                                       ),
                                     ),
-                                    const SizedBox(width: 16),
-                                    Expanded(
-                                      child: TextButton(
-                                        style: TextButton.styleFrom(
-                                          foregroundColor: Colors.white60,
-                                        ),
-                                        onPressed: () => Navigator.of(context).pop(false),
-                                        child: const Text(
-                                          'إلغاء',
-                                          style: TextStyle(
-                                            fontSize: 16,
-                                            fontFamily: 'ThmanyahSans',
-                                          ),
-                                        ),
+                                  ),
+                                ),
+                                const SizedBox(width: 16),
+                                Expanded(
+                                  child: TextButton(
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: Colors.white60,
+                                    ),
+                                    onPressed: () =>
+                                        Navigator.of(context).pop(false),
+                                    child: const Text(
+                                      'إلغاء',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontFamily: 'ThmanyahSans',
                                       ),
                                     ),
-                                  ],
+                                  ),
                                 ),
                               ],
                             ),
-                          ),
+                          ],
                         ),
-                      );
-                    },
+                      ),
+                    ),
                   );
-
-                  if (confirm != true) return;
-
-                  if (!context.mounted) return;
-                  final navigator = Navigator.of(context);
-
-                  // Show loading
-                  showDialog(
-                    context: context,
-                    barrierDismissible: false,
-                    builder: (ctx) => const Center(child: AppLoader()),
-                  );
-
-                  // Local sign-out only: the transport bridge keeps its own
-                  // session, so no server logout is needed here.
-                  await LocalAuthPath.signOut();
-
-                  if (mounted) {
-                    navigator.pop(); // Close loading
-                    navigator.pushAndRemoveUntil(
-                      MaterialPageRoute(builder: (_) => const LoginPage()),
-                      (route) => false,
-                    );
-                  }
                 },
-                showDivider: false,
-              ),
-            ]),
+              );
 
-            const SizedBox(height: 32),
-          ],
+              if (confirm != true) return;
+
+              if (!context.mounted) return;
+              final navigator = Navigator.of(context);
+
+              // Show loading
+              showDialog(
+                context: context,
+                barrierDismissible: false,
+                builder: (ctx) => const Center(child: AppLoader()),
+              );
+
+              // Local sign-out only: the transport bridge keeps its own
+              // session, so no server logout is needed here.
+              await LocalAuthPath.signOut();
+
+              if (mounted) {
+                navigator.pop(); // Close loading
+                navigator.pushAndRemoveUntil(
+                  MaterialPageRoute(builder: (_) => const LoginPage()),
+                  (route) => false,
+                );
+              }
+            },
+            showDivider: false,
+          ),
+        ]),
+
+        const SizedBox(height: 32),
+      ],
     );
 
     if (widget.embedded) {
@@ -592,7 +584,3 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 }
-
-
-
-

@@ -54,8 +54,8 @@ class WelcomePage extends StatelessWidget {
     ),
     (
       icon: CupertinoIcons.cloud_download,
-      title: 'التحميلات',
-      body: 'نزّل الحلقة أو الفيلم وشاهده بدون إنترنت.',
+      title: 'التنزيلات',
+      body: 'نزّل الحلقات والأفلام لمشاهدتها دون اتصال بالإنترنت.',
     ),
   ];
 
@@ -90,7 +90,7 @@ class WelcomePage extends StatelessWidget {
                             ),
                             const SizedBox(width: 11),
                             const Text(
-                              'MJ FASEL',
+                              'MJ TV',
                               style: TextStyle(
                                 color: Color(0xFFC7C7CC),
                                 fontSize: 11.5,
@@ -105,9 +105,9 @@ class WelcomePage extends StatelessWidget {
 
                         // Lead
                         const Text(
-                          'تُحفظ بياناتك على جهازك، ولك نسخة منها في حسابك. '
-                          'أعد تثبيت التطبيق أو غيّر الجوال، وتجدها كما '
-                          'تركتها.',
+                          'احتفظ بقائمتك وتقدّم المشاهدة على جهازك. '
+                          'ويمكنك مزامنة بياناتك مع حسابك لاستعادتها '
+                          'عند تسجيل الدخول من جهاز آخر.',
                           style: TextStyle(
                             color: Color(0xFF9A9AA3),
                             fontSize: 14.5,
@@ -145,13 +145,13 @@ class WelcomePage extends StatelessWidget {
                               const _DataRow(
                                 title: 'في حسابك',
                                 body:
-                                    'وتُحفظ نسخة في حسابك، فتعود إليها بعد إعادة '
-                                    'التثبيت أو من جهاز آخر.',
+                                    'عند المزامنة، تُحفظ نسخة من بياناتك في حسابك '
+                                    'لتتمكّن من استعادتها لاحقًا.',
                               ),
                               const SizedBox(height: 12),
                               Text(
-                                'إن انقطع الاتصال يبقى كل شيء على جهازك، ويتحدّث '
-                                'الحساب لاحقًا.',
+                                'تظل بياناتك محفوظة محليًا عند انقطاع الاتصال. '
+                                'تتطلب المزامنة اتصالًا بالخدمة وتفعيلها.',
                                 style: TextStyle(
                                   color: AppColors.textMuted,
                                   fontSize: 11,
@@ -214,7 +214,7 @@ class WelcomePage extends StatelessWidget {
                     children: [
                       const Text(
                         'بعد هذه الشاشة: تسجيل الدخول أو إنشاء حساب. '
-                        'المشاهدة المباشرة تحتاج اشتراكًا ساريًا.',
+                        'تتطلب المشاهدة اشتراكًا ساريًا.',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: Color(0xFF7C7C84),

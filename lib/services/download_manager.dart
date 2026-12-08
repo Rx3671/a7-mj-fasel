@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fasel_plus/core/utils/app_paths.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fasel_plus/services/account_data_scope.dart';
 import 'package:fasel_plus/services/base_service.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
 
@@ -75,9 +76,57 @@ class DownloadTask {
 }
 
 class DownloadManager extends ChangeNotifier {
-  static final DownloadManager _instance = DownloadManager._internal();
-  factory DownloadManager() => _instance;
-  DownloadManager._internal();
+  static final Map<String, DownloadManager> _instances = {};
+  factory DownloadManager() {
+    final key = AccountDataScope.key(_prefsKey);
+    return _instances.putIfAbsent(key, () => DownloadManager._internal(key));
+  }
+  DownloadManager._internal(this._storageKey);
+
+  // Background callbacks retain their owner's manager and preference key even
+  // when another viewer signs in while a download is finishing.
+  final String _storageKey;
+  final Set<Future<void>> _runningDownloads = {};
+  bool _quiescing = false;
+
+  /// Pause the outgoing viewer's jobs before moving/changing account scopes.
+  static Future<void> prepareForAccountChange() async {
+    final key = AccountDataScope.key(_prefsKey);
+    final manager = _instances[key];
+    if (manager == null) return;
+    // Keep this blocked instance registered across awaits so concurrent callers
+    // cannot create a second downloader for the outgoing account.
+    manager._quiescing = true;
+    await manager.init();
+    for (final id in manager._cancelTokens.keys.toList()) {
+      manager.pauseDownload(id);
+    }
+    await Future.wait(manager._runningDownloads.toList());
+    await manager._saveToPrefs();
+  }
+
+  /// Called only after an authenticated account namespace has been selected.
+  static void resumeCurrentAccount() {
+    final key = AccountDataScope.key(_prefsKey);
+    if (_instances[key]?._quiescing == true) _instances.remove(key);
+  }
+
+  /// Removes the deleted viewer's app index. Exported media files are left in
+  /// the user's downloads folder rather than deleting arbitrary persisted paths.
+  static Future<void> clearCurrentAccountIndex() async {
+    await prepareForAccountChange();
+    final key = AccountDataScope.key(_prefsKey);
+    _instances[key]?._tasks.clear();
+    _instances[key]?._mintPages.clear();
+    await (await SharedPreferences.getInstance()).remove(key);
+  }
+
+  void _launchDownload(DownloadTask task, String fileName) {
+    if (_quiescing) return;
+    final pending = _executeDownload(task, fileName);
+    _runningDownloads.add(pending);
+    unawaited(pending.whenComplete(() => _runningDownloads.remove(pending)));
+  }
 
   final Map<String, DownloadTask> _tasks = {};
   final Map<String, CancelToken> _cancelTokens = {};
@@ -96,6 +145,7 @@ class DownloadManager extends ChangeNotifier {
 
   static const String _prefsKey = 'fasel_downloads_v1';
   bool _initialized = false;
+  Future<void>? _initializing;
 
   Map<String, DownloadTask> get tasks => Map.unmodifiable(_tasks);
   List<DownloadTask> get tasksList {
@@ -104,11 +154,15 @@ class DownloadManager extends ChangeNotifier {
     return list;
   }
 
-  Future<void> init() async {
-    if (_initialized) return;
+  Future<void> init() {
+    if (_initialized) return Future<void>.value();
+    return _initializing ??= _load();
+  }
+
+  Future<void> _load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final String? data = prefs.getString(_prefsKey);
+      final String? data = prefs.getString(_storageKey);
       if (data != null) {
         final List<dynamic> decoded = jsonDecode(data);
         for (var item in decoded) {
@@ -136,7 +190,7 @@ class DownloadManager extends ChangeNotifier {
       final List<Map<String, dynamic>> data = _tasks.values
           .map((t) => t.toMap())
           .toList();
-      await prefs.setString(_prefsKey, jsonEncode(data));
+      await prefs.setString(_storageKey, jsonEncode(data));
     } catch (e) {
       debugPrint('DownloadManager save error: $e');
     }
@@ -155,7 +209,9 @@ class DownloadManager extends ChangeNotifier {
     String posterUrl = '',
     String fileName = '',
   }) async {
+    if (_quiescing) return;
     if (!_initialized) await init();
+    if (_quiescing) return;
 
     if (_tasks.containsKey(id)) {
       final existingState = _tasks[id]!.state;
@@ -181,7 +237,7 @@ class DownloadManager extends ChangeNotifier {
     notifyListeners();
     _saveToPrefs();
 
-    _executeDownload(task, fileName);
+    _launchDownload(task, fileName);
   }
 
   Future<void> _executeDownload(DownloadTask task, String fileName) async {
@@ -213,7 +269,9 @@ class DownloadManager extends ChangeNotifier {
         final safeName = sanitizedFileName.isNotEmpty
             ? sanitizedFileName
             : "video_${DateTime.now().millisecondsSinceEpoch}.mp4";
-        task.savePath = '${dir.path}/$safeName';
+        final ownerDirectory = Directory('${dir.path}/$_storageKey');
+        await ownerDirectory.create(recursive: true);
+        task.savePath = '${ownerDirectory.path}/$safeName';
       }
 
       final isResuming = downloadedBytes > 0;
@@ -352,7 +410,7 @@ class DownloadManager extends ChangeNotifier {
       final task = _tasks[id]!;
       if (task.state == DownloadState.paused ||
           task.state == DownloadState.failed) {
-        _executeDownload(task, '');
+        _launchDownload(task, '');
       }
     }
   }
@@ -384,4 +442,3 @@ class DownloadManager extends ChangeNotifier {
     return;
   }
 }
-

@@ -1,8 +1,9 @@
 import 'dart:math';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/fasel_service.dart';
+import 'package:fasel_plus/services/resume_store.dart';
+import 'package:fasel_plus/services/watchlist_store.dart';
 import 'package:fasel_plus/core/utils/app_logger.dart';
-
 
 class RecommendationResult {
   final List<Movie> recommendedMovies;
@@ -50,9 +51,11 @@ class RecommendationEngine {
     'تاريخي',
   ];
 
-
   /// توليد متجه التصنيف لعمل معين
-  static Map<String, double> _getItemGenreVector(List<String> genres, String title) {
+  static Map<String, double> _getItemGenreVector(
+    List<String> genres,
+    String title,
+  ) {
     final vector = <String, double>{};
     for (final genre in _genreDictionary) {
       vector[genre] = 0.0;
@@ -89,19 +92,29 @@ class RecommendationEngine {
       vector['دراما'] = 1.0;
     }
     // كوميدي / Comedy
-    if (titleLower.contains('كوميد') || titleLower.contains('comedy') || titleLower.contains('funny')) {
+    if (titleLower.contains('كوميد') ||
+        titleLower.contains('comedy') ||
+        titleLower.contains('funny')) {
       vector['كوميدي'] = 1.0;
     }
     // رعب / Horror
-    if (titleLower.contains('رعب') || titleLower.contains('horror') || titleLower.contains('scary')) {
+    if (titleLower.contains('رعب') ||
+        titleLower.contains('horror') ||
+        titleLower.contains('scary')) {
       vector['رعب'] = 1.0;
     }
     // خيال علمي / Sci-Fi
-    if (titleLower.contains('خيال علمي') || titleLower.contains('sci-fi') || titleLower.contains('science fiction')) {
+    if (titleLower.contains('خيال علمي') ||
+        titleLower.contains('sci-fi') ||
+        titleLower.contains('science fiction')) {
       vector['خيال علمي'] = 1.0;
     }
     // رومانس / Romance
-    if (titleLower.contains('رومانس') || titleLower.contains('رومانسي') || titleLower.contains('romance') || titleLower.contains('romantic') || titleLower.contains('love')) {
+    if (titleLower.contains('رومانس') ||
+        titleLower.contains('رومانسي') ||
+        titleLower.contains('romance') ||
+        titleLower.contains('romantic') ||
+        titleLower.contains('love')) {
       vector['رومانس'] = 1.0;
     }
     // وثائقي / Documentary
@@ -109,35 +122,52 @@ class RecommendationEngine {
       vector['وثائقي'] = 1.0;
     }
     // انمي / Anime
-    if (titleLower.contains('انمي') || titleLower.contains('أنمي') || titleLower.contains('anime')) {
+    if (titleLower.contains('انمي') ||
+        titleLower.contains('أنمي') ||
+        titleLower.contains('anime')) {
       vector['انمي'] = 1.0;
     }
     // كوري / Korean
-    if (titleLower.contains('كوري') || titleLower.contains('korean') || titleLower.contains('k-drama')) {
+    if (titleLower.contains('كوري') ||
+        titleLower.contains('korean') ||
+        titleLower.contains('k-drama')) {
       vector['كوري'] = 1.0;
     }
     // جريمة / Crime
-    if (titleLower.contains('جريم') || titleLower.contains('crime') || titleLower.contains('criminal')) {
+    if (titleLower.contains('جريم') ||
+        titleLower.contains('crime') ||
+        titleLower.contains('criminal')) {
       vector['جريمة'] = 1.0;
     }
     // غموض / Mystery
-    if (titleLower.contains('غموض') || titleLower.contains('mystery') || titleLower.contains('mysterious')) {
+    if (titleLower.contains('غموض') ||
+        titleLower.contains('mystery') ||
+        titleLower.contains('mysterious')) {
       vector['غموض'] = 1.0;
     }
     // إثارة / Thriller
-    if (titleLower.contains('إثارة') || titleLower.contains('thriller') || titleLower.contains('suspense')) {
+    if (titleLower.contains('إثارة') ||
+        titleLower.contains('thriller') ||
+        titleLower.contains('suspense')) {
       vector['إثارة'] = 1.0;
     }
     // حرب / War
-    if (titleLower.contains('حرب') || titleLower.contains('war') || titleLower.contains('battle') || titleLower.contains('military')) {
+    if (titleLower.contains('حرب') ||
+        titleLower.contains('war') ||
+        titleLower.contains('battle') ||
+        titleLower.contains('military')) {
       vector['حرب'] = 1.0;
     }
     // عائلي / Family
-    if (titleLower.contains('عائلي') || titleLower.contains('family') || titleLower.contains('kids')) {
+    if (titleLower.contains('عائلي') ||
+        titleLower.contains('family') ||
+        titleLower.contains('kids')) {
       vector['عائلي'] = 1.0;
     }
     // خيالي / Fantasy
-    if (titleLower.contains('خيالي') || titleLower.contains('fantasy') || titleLower.contains('magic')) {
+    if (titleLower.contains('خيالي') ||
+        titleLower.contains('fantasy') ||
+        titleLower.contains('magic')) {
       vector['خيالي'] = 1.0;
     }
     // تاريخي / Historical
@@ -145,7 +175,10 @@ class RecommendationEngine {
       vector['تاريخي'] = 1.0;
     }
     // رياضة / Sport
-    if (titleLower.contains('رياض') || titleLower.contains('sport') || titleLower.contains('football') || titleLower.contains('boxing')) {
+    if (titleLower.contains('رياض') ||
+        titleLower.contains('sport') ||
+        titleLower.contains('football') ||
+        titleLower.contains('boxing')) {
       vector['رياضة'] = 1.0;
     }
 
@@ -153,7 +186,10 @@ class RecommendationEngine {
   }
 
   /// حساب جيب التمام بين متحهين (Cosine Similarity)
-  static double _calculateCosineSimilarity(Map<String, double> v1, Map<String, double> v2) {
+  static double _calculateCosineSimilarity(
+    Map<String, double> v1,
+    Map<String, double> v2,
+  ) {
     double dotProduct = 0.0;
     double normA = 0.0;
     double normB = 0.0;
@@ -173,9 +209,25 @@ class RecommendationEngine {
   /// تصنيف العمل كمسلسل أو فيلم
   static bool _isSeries(Movie candidate) {
     return candidate.dataType == 'series' ||
-           candidate.dataType == 'anime' ||
-           candidate.contentUrl.contains('/series/') ||
-           candidate.contentUrl.contains('/anime/');
+        candidate.dataType == 'anime' ||
+        candidate.contentUrl.contains('/series/') ||
+        candidate.contentUrl.contains('/anime/');
+  }
+
+  static Movie _movieFromResume(ResumeEntry entry) {
+    final percentage = entry.durationMs > 0
+        ? (entry.positionMs / entry.durationMs * 100)
+              .clamp(0.0, 100.0)
+              .toDouble()
+        : null;
+    return Movie(
+      title: entry.title,
+      imageUrl: entry.posterUrl ?? '',
+      contentUrl: entry.watchUrl ?? '',
+      resumePercentage: percentage,
+      dataType: entry.isSeries ? 'series' : 'movie',
+      dataEpisode: entry.episode?.toString(),
+    );
   }
 
   /// بناء التوصيات الذكية محلياً
@@ -183,32 +235,33 @@ class RecommendationEngine {
     required FaselService service,
     required List<Movie> poolCandidates,
   }) async {
-    // 1. جلب البيانات التاريخية والمفضلة بالتوازي لتسريع العملية
-    final results = await Future.wait([
-      service.fetchWatchlist('movies').catchError((_) => <Movie>[]),
-      service.fetchWatchlist('tv').catchError((_) => <Movie>[]),
-      service.fetchWatchHistory('movies').catchError((_) => <Movie>[]),
-      service.fetchWatchHistory('tv').catchError((_) => <Movie>[]),
+    // Personalization seeds are local-account data only. Never fetch watchlist
+    // or history from the shared FixedAccount transport profile.
+    final localData = await Future.wait([
+      WatchlistStore.all(),
+      ResumeStore.all(),
+      ResumeStore.finished(),
     ]);
 
-    final favMovies = results[0];
-    final favSeries = results[1];
-    final histMovies = results[2];
-    final histSeries = results[3];
+    final watchlist = localData[0] as List<Movie>;
+    final resumeHistory = localData[1] as List<ResumeEntry>;
+    final finishedHistory = localData[2] as List<ResumeEntry>;
+    final history = [...resumeHistory, ...finishedHistory]
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final historyMovies = history.map(_movieFromResume).toList();
 
-    // دمج القوائم
-    final watchlist = [...favMovies, ...favSeries];
-    final history = [...histMovies, ...histSeries];
-
-    AppLogger.info('RecommendationService', 'Watchlist: ${watchlist.length} items, History: ${history.length} items');
+    AppLogger.info(
+      'RecommendationService',
+      'Watchlist: ${watchlist.length} items, History: ${history.length} items',
+    );
 
     // جلب تصنيفات الأعمال الأبرز بالتوازي لضمان دقة النظام
     // تخطي روابط /watch/ لأنها صفحات مشغل بدون معلومات تصنيف
     final topDetailsFutures = <Future<ContentDetails?>>[];
     final detailItems = <Movie>[];
-    
+
     // أولوية: عناصر المفضلة (لديها روابط /title/ صحيحة)
-    for (final item in [...watchlist.take(8), ...history.take(5)]) {
+    for (final item in [...watchlist.take(8), ...historyMovies.take(5)]) {
       // تخطي روابط المشغل — لا تحتوي على بيانات التصنيف
       if (item.contentUrl.contains('/watch/')) continue;
       if (detailItems.length >= 8) break;
@@ -216,7 +269,9 @@ class RecommendationEngine {
     }
 
     for (final item in detailItems) {
-      topDetailsFutures.add(service.fetchDetails(item.contentUrl).catchError((_) => null));
+      topDetailsFutures.add(
+        service.fetchDetails(item.contentUrl).catchError((_) => null),
+      );
     }
     final topDetails = await Future.wait(topDetailsFutures);
     final Map<String, List<String>> itemGenresMap = {};
@@ -225,7 +280,10 @@ class RecommendationEngine {
       final details = topDetails[idx];
       if (details != null && details.genres.isNotEmpty) {
         itemGenresMap[item.contentUrl] = details.genres;
-        AppLogger.debug('RecommendationService', 'Genres for "${item.title}": ${details.genres}');
+        AppLogger.debug(
+          'RecommendationService',
+          'Genres for "${item.title}": ${details.genres}',
+        );
       }
     }
 
@@ -241,23 +299,26 @@ class RecommendationEngine {
       final itemVector = _getItemGenreVector(genres, item.title);
       itemVector.forEach((genre, val) {
         if (val > 0) {
-          userVector[genre] = (userVector[genre] ?? 0.0) + (val * _weightFavorite);
+          userVector[genre] =
+              (userVector[genre] ?? 0.0) + (val * _weightFavorite);
         }
       });
     }
 
     // ب) معالجة التاريخ مع معامل اضمحلال الأثر الزمني ونسبة الاكتمال
-    for (int i = 0; i < history.length; i++) {
-      final item = history[i];
+    for (int i = 0; i < historyMovies.length; i++) {
+      final item = historyMovies[i];
       final rank = i; // الترتيب التاريخي (0 هو الأحدث)
       final timeDecay = exp(-_decayLambda * rank);
-      final completionRatio = (item.resumePercentage ?? 80.0) / 100.0; // افتراض 80% إذا لم يحدد
+      final completionRatio =
+          (item.resumePercentage ?? 80.0) / 100.0; // افتراض 80% إذا لم يحدد
 
       final genres = itemGenresMap[item.contentUrl] ?? item.genres;
       final itemVector = _getItemGenreVector(genres, item.title);
       itemVector.forEach((genre, val) {
         if (val > 0) {
-          userVector[genre] = (userVector[genre] ?? 0.0) + 
+          userVector[genre] =
+              (userVector[genre] ?? 0.0) +
               (val * _weightHistory * timeDecay * completionRatio);
         }
       });
@@ -276,7 +337,10 @@ class RecommendationEngine {
       });
     }
 
-    AppLogger.debug('RecommendationService', 'User taste profile: $tasteProfile');
+    AppLogger.debug(
+      'RecommendationService',
+      'User taste profile: $tasteProfile',
+    );
 
     // 3. تجميع المرشحين وتصنيفهم (Candidate Generation and Scoring)
     final uniqueCandidates = <String, Movie>{};
@@ -287,12 +351,15 @@ class RecommendationEngine {
       }
     }
 
-    AppLogger.debug('RecommendationService', 'Pool candidates: ${uniqueCandidates.length} unique items');
+    AppLogger.debug(
+      'RecommendationService',
+      'Pool candidates: ${uniqueCandidates.length} unique items',
+    );
 
     // استثناء الأعمال المشاهدة بالكامل
     final watchedUrls = <String>{};
-    for (final m in history) {
-      watchedUrls.add(m.contentUrl);
+    for (final movie in historyMovies) {
+      watchedUrls.add(movie.contentUrl);
     }
     for (final m in watchlist) {
       watchedUrls.add(m.contentUrl);
@@ -309,10 +376,7 @@ class RecommendationEngine {
       final similarity = _calculateCosineSimilarity(userVector, candVector);
 
       if (similarity > 0.0) {
-        final scored = _ScoredMovie(
-          movie: candidate,
-          score: similarity,
-        );
+        final scored = _ScoredMovie(movie: candidate, score: similarity);
 
         if (_isSeries(candidate)) {
           scoredSeries.add(scored);
@@ -326,12 +390,20 @@ class RecommendationEngine {
     scoredMovies.sort((a, b) => b.score.compareTo(a.score));
     scoredSeries.sort((a, b) => b.score.compareTo(a.score));
 
-    AppLogger.info('RecommendationService', 'Cosine scored: ${scoredMovies.length} movies, ${scoredSeries.length} series');
+    AppLogger.info(
+      'RecommendationService',
+      'Cosine scored: ${scoredMovies.length} movies, ${scoredSeries.length} series',
+    );
 
     // 4. خطة احتياطية: إذا لم ينتج جيب التمام أي نتائج، نعرض محتوى متنوع من المسبح
-    if (scoredMovies.isEmpty && scoredSeries.isEmpty && uniqueCandidates.isNotEmpty) {
-      AppLogger.warning('RecommendationService', 'Cosine produced no results — falling back to diverse pool sampling');
-      
+    if (scoredMovies.isEmpty &&
+        scoredSeries.isEmpty &&
+        uniqueCandidates.isNotEmpty) {
+      AppLogger.warning(
+        'RecommendationService',
+        'Cosine produced no results — falling back to diverse pool sampling',
+      );
+
       final fallbackCandidates = uniqueCandidates.values
           .where((c) => !watchedUrls.contains(c.contentUrl))
           .toList();

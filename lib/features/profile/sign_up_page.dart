@@ -76,7 +76,9 @@ class _SignUpPageState extends State<SignUpPage> {
       return;
     }
     if (_name.text.trim().length < 2) {
-      setState(() => _error = 'اكتب اسم بروفايل من حرفين على الأقل');
+      setState(
+        () => _error = 'أدخل اسم الملف الشخصي المكوّن من حرفين على الأقل',
+      );
       return;
     }
 
@@ -121,9 +123,7 @@ class _SignUpPageState extends State<SignUpPage> {
       // the home screen. The account is already created; this only activates it.
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(
-          builder: (_) => const SubscriptionActivationPage(),
-        ),
+        MaterialPageRoute(builder: (_) => const SubscriptionActivationPage()),
       );
     } else {
       _goTo(4);
@@ -273,7 +273,7 @@ class _SignUpPageState extends State<SignUpPage> {
       _field(
         TVTextField(
           controller: _name,
-          placeholder: 'اسم البروفايل',
+          placeholder: 'اسم الملف الشخصي',
           icon: CupertinoIcons.person,
         ),
       ),
@@ -325,7 +325,7 @@ class _SignUpPageState extends State<SignUpPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              'تم حفظ الحساب على هذا الجهاز',
+              'اكتمل إعداد حسابك بنجاح.',
               textAlign: TextAlign.center,
               style: const TextStyle(
                 color: AppColors.textSecondary,
@@ -333,7 +333,7 @@ class _SignUpPageState extends State<SignUpPage> {
               ),
             ),
             const SizedBox(height: 28),
-            _buildPrimaryButton('ابدأ', _openHome),
+            _buildPrimaryButton('بدء المشاهدة', _openHome),
           ],
         ),
       ),
@@ -341,9 +341,26 @@ class _SignUpPageState extends State<SignUpPage> {
   }
 
   Future<void> _openHome() async {
+    if (_busy) return;
+    setState(() => _busy = true);
     final account = await LocalAccountStore.current();
-    if (!mounted || account == null) return;
-    unawaited(SilentSessionService.instance.run());
+    if (!mounted) return;
+    if (account == null) {
+      setState(() => _busy = false);
+      return;
+    }
+    // Content requests must not race the transport login/profile selection.
+    final bridgeReady = await SilentSessionService.instance.run();
+    if (!mounted) return;
+    if (!bridgeReady) {
+      setState(() {
+        _busy = false;
+        _error =
+            'تعذّر الاتصال بخدمة المحتوى. يُرجى التحقق من اتصال الإنترنت ثم إعادة المحاولة.';
+      });
+      return;
+    }
+    setState(() => _busy = false);
     final service = FaselService();
     final profile = UserProfile(
       uuid: 'local',
@@ -392,4 +409,3 @@ class _SignUpPageState extends State<SignUpPage> {
 
 /// Embedded reCAPTCHA solver: loads the website's signup page, lets the user
 /// tick the checkbox, and returns the resulting `g-recaptcha-response` token.
-

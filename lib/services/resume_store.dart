@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fasel_plus/services/account_data_scope.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/playback_sync_policy.dart';
 import 'package:fasel_plus/services/playback_sync_queue.dart';
@@ -116,6 +117,9 @@ class ResumeStore {
     );
     return next;
   }
+
+  /// Waits until all local mutations for the current account have finished.
+  static Future<void> flushPendingWrites() => _pendingWrite;
 
   /// Below this the stored position is meaningless.
   /// How far into a title the viewer must be before it counts as progress.
@@ -236,13 +240,15 @@ class ResumeStore {
 
   /// Whether the feature is on. On by default.
   static Future<bool> isEnabled() async {
+    final key = AccountDataScope.key(_kEnabled);
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_kEnabled) ?? true;
+    return prefs.getBool(key) ?? true;
   }
 
   static Future<void> setEnabled(bool on) async {
+    final key = AccountDataScope.key(_kEnabled);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_kEnabled, on);
+    await prefs.setBool(key, on);
   }
 
   /// Saves a position, replacing the previous one for the same key.
@@ -429,8 +435,9 @@ class ResumeStore {
     });
     if (keptEntries.length != entries.length) await _write(keptEntries);
 
+    final finishedKey = AccountDataScope.key(_kFinished);
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_kFinished);
+    final raw = prefs.getString(finishedKey);
     if (raw != null && raw.isNotEmpty) {
       try {
         final decoded = jsonDecode(raw);
@@ -447,7 +454,7 @@ class ResumeStore {
             }
           });
           if (kept.length != decoded.length) {
-            await prefs.setString(_kFinished, jsonEncode(kept));
+            await prefs.setString(finishedKey, jsonEncode(kept));
           }
         }
       } catch (_) {
@@ -488,8 +495,9 @@ class ResumeStore {
   }
 
   static Future<void> clear() => _mutate(() async {
+    final entriesKey = AccountDataScope.key(_kEntries);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kEntries);
+    await prefs.remove(entriesKey);
     // The cloud queue belongs to the same account: leaving it behind would
     // upload the previous account's titles after a switch.
     await PlaybackSyncQueue.instance.clearEntries();
@@ -499,8 +507,9 @@ class ResumeStore {
   /// Drops the finished list as well — used when a different account takes over
   /// the device, so the previous account's titles cannot leak into the new one.
   static Future<void> clearFinished() => _mutate(() async {
+    final finishedKey = AccountDataScope.key(_kFinished);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kFinished);
+    await prefs.remove(finishedKey);
   });
 
   // ── Finished ("تمت مشاهدتها") ────────────────────────────────────────────
@@ -649,8 +658,9 @@ class ResumeStore {
   }
 
   static Future<Map<String, ResumeEntry>> _readFinished() async {
+    final finishedKey = AccountDataScope.key(_kFinished);
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_kFinished);
+    final raw = prefs.getString(finishedKey);
     if (raw == null || raw.isEmpty) return {};
     try {
       final decoded = jsonDecode(raw);
@@ -669,9 +679,10 @@ class ResumeStore {
   }
 
   static Future<void> _writeFinished(Map<String, ResumeEntry> entries) async {
+    final finishedKey = AccountDataScope.key(_kFinished);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
-      _kFinished,
+      finishedKey,
       jsonEncode(entries.map((key, entry) => MapEntry(key, entry.toJson()))),
     );
   }
@@ -738,8 +749,9 @@ class ResumeStore {
         }
       });
   static Future<Map<String, ResumeEntry>> _read() async {
+    final entriesKey = AccountDataScope.key(_kEntries);
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_kEntries);
+    final raw = prefs.getString(entriesKey);
     if (raw == null || raw.isEmpty) return {};
     try {
       final decoded = jsonDecode(raw);
@@ -761,9 +773,10 @@ class ResumeStore {
     Map<String, ResumeEntry> entries, {
     bool syncCloud = true,
   }) async {
+    final entriesKey = AccountDataScope.key(_kEntries);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
-      _kEntries,
+      entriesKey,
       jsonEncode(entries.map((k, v) => MapEntry(k, v.toJson()))),
     );
     _changes.add(null);

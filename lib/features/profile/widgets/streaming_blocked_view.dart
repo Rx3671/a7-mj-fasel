@@ -51,9 +51,9 @@ class _StreamingBlockedViewState extends State<StreamingBlockedView> {
       .kind) {
     StreamingAccessKind.expired => (
       icon: CupertinoIcons.time,
-      title: 'اشتراكك منتهي',
+      title: 'انتهى الاشتراك',
       body:
-          'تشغيل هذا المحتوى يحتاج اشتراكًا ساريًا. جدّد بكود، أو شاهد ما نزّلته على جهازك.',
+          'يتطلب تشغيل هذا المحتوى اشتراكًا ساريًا. أدخل رمز التجديد أو شاهد المحتوى المنزّل على جهازك.',
     ),
     StreamingAccessKind.trialExpired => (
       icon: CupertinoIcons.time,

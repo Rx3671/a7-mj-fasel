@@ -231,7 +231,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
               ),
               const SizedBox(width: 10),
               Text(
-                'بصمتك الفنية الذكية',
+                'تفضيلات المشاهدة',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: isSmallScreen ? 16 : 19,
@@ -356,7 +356,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
             ),
             const SizedBox(height: 12),
             const Text(
-              'ابدأ بمشاهدة الأفلام والمسلسلات أو أضفها إلى قائمتك لتنشيط الذكاء الاصطناعي وتحليل ذوقك الفني.',
+              'شاهد بعض الأفلام والمسلسلات أو أضف أعمالًا إلى قائمتك للحصول على اقتراحات تستند إلى اهتماماتك.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: Colors.white60,
@@ -463,7 +463,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
                 ),
                 const SizedBox(height: 16),
                 const Text(
-                  'التوصيات الذكية بالذكاء الاصطناعي',
+                  'اقتراحات للمشاهدة',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 19,
@@ -474,7 +474,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'اختر اهتماماتك ودع خوارزميات الـ AI ترشح لك أفضل الأعمال المتطابقة مع ذوقك الفني',
+                  'حدّد نوع المحتوى والتصنيف لعرض اقتراحات تستند إلى تفضيلاتك وسجل مشاهدتك',
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.55),
                     fontSize: 12,
@@ -602,7 +602,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
                     Icon(CupertinoIcons.sparkles, color: Colors.white, size: 18),
                     SizedBox(width: 8),
                     Text(
-                      'اكتشف ترشيحات الـ AI الآن',
+                      'عرض الاقتراحات',
                       style: TextStyle(
                         color: Colors.white,
                         fontSize: 14.5,
@@ -713,7 +713,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
             AppLoader(),
             SizedBox(height: 20),
             Text(
-              'جاري تحليل ذوقك الفني بالذكاء الاصطناعي...',
+              'جارٍ إعداد الاقتراحات…',
               style: TextStyle(
                 color: Colors.white70,
                 fontSize: 14.5,

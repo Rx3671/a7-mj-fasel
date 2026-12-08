@@ -135,7 +135,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
 
   String _getGroupStatus(List<DownloadTask> tasks) {
     if (tasks.any((t) => t.state == DownloadState.downloading)) {
-      return "جاري التحميل...";
+      return "جارٍ التنزيل…";
     }
     if (tasks.any((t) => t.state == DownloadState.queued)) {
       return "في الانتظار...";
@@ -459,7 +459,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                               ? 'في الانتظار'
                               : isPaused
                               ? 'متوقف'
-                              : 'جاري التحميل',
+                              : 'جارٍ التنزيل',
                           style: TextStyle(
                             color: isPaused
                                 ? Colors.white38

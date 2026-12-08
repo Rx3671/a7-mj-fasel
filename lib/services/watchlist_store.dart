@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fasel_plus/services/account_data_scope.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 
 import 'package:fasel_plus/core/models/domain_models.dart';
@@ -16,6 +17,19 @@ class WatchlistStore {
   const WatchlistStore._();
 
   static const String _kList = 'local_watchlist';
+  static Future<void> _pendingWrite = Future<void>.value();
+
+  static Future<T> _mutate<T>(Future<T> Function() update) {
+    final next = _pendingWrite.then((_) => update());
+    _pendingWrite = next.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    return next;
+  }
+
+  /// Waits until writes for the current account have reached preferences.
+  static Future<void> flushPendingWrites() => _pendingWrite;
 
   /// Adds or replaces an entry.
   static Future<void> add({
@@ -25,7 +39,7 @@ class WatchlistStore {
     String? posterPath,
     String? type,
     String? section,
-  }) async {
+  }) => _mutate(() async {
     if (contentUrl.trim().isEmpty) return;
     final items = await _read();
 
@@ -39,12 +53,12 @@ class WatchlistStore {
       'at': DateTime.now().toIso8601String(),
     };
     await _write(items);
-  }
+  });
 
-  static Future<void> remove(String contentUrl) async {
+  static Future<void> remove(String contentUrl) => _mutate(() async {
     final items = await _read();
     if (items.remove(contentUrl) != null) await _write(items);
-  }
+  });
 
   /// Toggles and returns the new state (`true` = now saved).
   static Future<bool> toggle({
@@ -54,21 +68,25 @@ class WatchlistStore {
     String? posterPath,
     String? type,
     String? section,
-  }) async {
-    if (await contains(contentUrl)) {
-      await remove(contentUrl);
+  }) => _mutate(() async {
+    final items = await _read();
+    if (items.remove(contentUrl) != null) {
+      await _write(items);
       return false;
     }
-    await add(
-      contentUrl: contentUrl,
-      title: title,
-      imageUrl: imageUrl,
-      posterPath: posterPath,
-      type: type,
-      section: section,
-    );
+    if (contentUrl.trim().isEmpty) return false;
+    items[contentUrl] = {
+      'url': contentUrl,
+      'title': title,
+      'image': imageUrl,
+      'poster': posterPath,
+      'type': type,
+      'section': section,
+      'at': DateTime.now().toIso8601String(),
+    };
+    await _write(items);
     return true;
-  }
+  });
 
   static Future<bool> contains(String contentUrl) async {
     return (await _read()).containsKey(contentUrl);
@@ -103,18 +121,20 @@ class WatchlistStore {
   }
 
   /// Stores the cached poster path for an existing entry.
-  static Future<void> setPoster(String contentUrl, String path) async {
-    final items = await _read();
-    final entry = items[contentUrl];
-    if (entry == null) return;
-    entry['poster'] = path;
-    await _write(items);
-  }
+  static Future<void> setPoster(String contentUrl, String path) =>
+      _mutate(() async {
+        final items = await _read();
+        final entry = items[contentUrl];
+        if (entry == null) return;
+        entry['poster'] = path;
+        await _write(items);
+      });
 
-  static Future<void> clear() async {
+  static Future<void> clear() => _mutate(() async {
+    final key = AccountDataScope.key(_kList);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kList);
-  }
+    await prefs.remove(key);
+  });
 
   /// Raw items for the cloud snapshot.
   static Future<List<Map<String, dynamic>>> rawItems() async {
@@ -127,7 +147,7 @@ class WatchlistStore {
   /// Newest wins on the entry's own `at` timestamp, so pulling the cloud can
   /// never roll back an entry this device saved after the snapshot was taken.
   /// The cached poster path stays when the incoming copy has none.
-  static Future<void> restore(Map<String, dynamic> json) async {
+  static Future<void> restore(Map<String, dynamic> json) => _mutate(() async {
     final url = json['url']?.toString();
     if (url == null || url.isEmpty) return;
     final items = await _read();
@@ -152,11 +172,12 @@ class WatchlistStore {
     }
     // Hydration: restoring from the cloud must not write the same data back.
     await _write(items, syncCloud: false);
-  }
+  });
 
   static Future<Map<String, Map<String, dynamic>>> _read() async {
+    final key = AccountDataScope.key(_kList);
     final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(_kList);
+    final raw = prefs.getString(key);
     if (raw == null || raw.isEmpty) return {};
     try {
       final decoded = jsonDecode(raw);
@@ -177,8 +198,9 @@ class WatchlistStore {
     Map<String, Map<String, dynamic>> items, {
     bool syncCloud = true,
   }) async {
+    final key = AccountDataScope.key(_kList);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_kList, jsonEncode(items));
+    await prefs.setString(key, jsonEncode(items));
     if (syncCloud) CloudAccount.instance.scheduleDataSync();
   }
 }

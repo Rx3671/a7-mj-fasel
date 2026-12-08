@@ -18,6 +18,7 @@ import 'package:fasel_plus/core/utils/writable_preferences_store.dart';
 import 'package:fasel_plus/core/utils/connectivity_wrapper.dart';
 import 'package:fasel_plus/services/hidden_webview/hidden_webview_bridge.dart';
 import 'package:fasel_plus/services/services.dart';
+import 'package:fasel_plus/services/account_data_scope.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 
 import 'package:fasel_plus/core/config/dev_flags.dart';
@@ -77,6 +78,7 @@ void main() async {
   // ends. A stored value still wins, so a build can opt out without a code
   // change.
   final prefs = await SharedPreferences.getInstance();
+  await AccountDataScope.initialize();
   useDevicePreviewNotifier.value =
       prefs.getBool('use_device_preview') ?? true;
 
@@ -172,7 +174,7 @@ class FaselplusApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
 
-      title: 'MJ FASEL',
+      title: 'MJ TV',
       debugShowCheckedModeBanner: false,
 
       // iOS-style scroll behavior

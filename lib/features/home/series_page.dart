@@ -213,7 +213,7 @@ class _SeriesPageState extends State<SeriesPage> {
             AppLoader(),
             SizedBox(height: 16),
             Text(
-              'جاري تحميل المسلسلات...',
+              'جارٍ تحميل المسلسلات…',
               style: TextStyle(color: CupertinoColors.systemGrey, fontSize: 15),
             ),
           ],

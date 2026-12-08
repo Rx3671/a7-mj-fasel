@@ -157,7 +157,7 @@ workflows:
       cocoapods: default
       ios_signing:
         distribution_type: app_store
-        bundle_identifier: com.mjeed.faselplus
+        bundle_identifier: com.mjeed.mjtv
     cache:
       cache_paths:
         - $HOME/.pub-cache

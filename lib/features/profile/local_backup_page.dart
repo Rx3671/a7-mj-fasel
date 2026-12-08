@@ -28,6 +28,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
   bool _syncAllowed = true;
   bool _hasChanges = true;
   bool _checkingChanges = true;
+  DateTime? _lastSuccessfulSync;
 
   @override
   void initState() {
@@ -35,6 +36,12 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     AdminSyncMode.instance.accountSync.addListener(_onSyncPermissionChanged);
     AdminSyncMode.instance.enabled.addListener(_onSyncPermissionChanged);
     _probeServer();
+    _loadLastSuccessfulSync();
+  }
+
+  Future<void> _loadLastSuccessfulSync() async {
+    final value = await CloudAccount.instance.lastSuccessfulSyncAt();
+    if (mounted) setState(() => _lastSuccessfulSync = value);
   }
 
   void _onSyncPermissionChanged() {
@@ -100,7 +107,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
       _notify(
         AdminSyncMode.instance.enabled.value
             ? 'المزامنة موقوفة: التطبيق في وضع الحفظ المحلي'
-            : 'المزامنة موقوفة من لوحة الإدارة',
+            : 'المزامنة موقوفة من لوحة المطور',
         NotificationType.warning,
       );
       return;
@@ -119,6 +126,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
       // `syncNow` swallows a failed write (it retries in the background), so the
       // result is read from the fingerprint instead of assumed.
       final pending = await CloudAccount.instance.hasUnsyncedLocalChanges();
+      await _loadLastSuccessfulSync();
       if (!mounted) return;
       setState(() => _hasChanges = pending);
       _notify(
@@ -251,7 +259,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
             _actionTile(
               icon: CupertinoIcons.folder,
               title: 'استعادة من ملف',
-              subtitle: 'اختر ملف MJ FASEL المشفّر ثم استعده',
+              subtitle: 'اختر ملف MJ TV المشفّر ثم استعده',
               onTap: _busy ? null : _pickAndRestore,
             ),
             _actionTile(
@@ -266,7 +274,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
                   : !_syncAllowed
                   ? (AdminSyncMode.instance.enabled.value
                         ? 'موقوفة: التطبيق في وضع الحفظ المحلي'
-                        : 'موقوفة من لوحة الإدارة')
+                        : 'موقوفة من لوحة المطور')
                   : _checkingChanges
                   ? 'جارٍ التحقق من التغييرات…'
                   : !_hasChanges
@@ -281,6 +289,8 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
                   ? null
                   : _syncCloud,
             ),
+            const SizedBox(height: 8),
+            _lastSyncSummary(),
             const SizedBox(height: 24),
             Text(
               'الملف مشفّر بمفتاح AES-256 محفوظ في خزنة الجهاز؛ لا يمكن فتحه '
@@ -295,6 +305,31 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _lastSyncSummary() {
+    final time = _lastSuccessfulSync?.toLocal();
+    String two(int value) => value.toString().padLeft(2, '0');
+    final label = time == null
+        ? 'لم تُسجّل مزامنة ناجحة لهذا الحساب بعد'
+        : '${time.year}/${two(time.month)}/${two(time.day)} '
+              '${two(time.hour)}:${two(time.minute)}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'آخر مزامنة ناجحة',
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          label,
+          key: const ValueKey('last-successful-sync'),
+          textDirection: time == null ? TextDirection.rtl : TextDirection.ltr,
+          style: const TextStyle(color: AppColors.textSecondary, fontSize: 12),
+        ),
+      ],
     );
   }
 

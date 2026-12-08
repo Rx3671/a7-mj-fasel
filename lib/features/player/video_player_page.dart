@@ -2737,7 +2737,7 @@ class QualityChangeHUD extends StatelessWidget {
                           ? 'تعذر تغيير الجودة'
                           : done
                           ? 'تم التبديل إلى $qualityLabel'
-                          : 'جاري التبديل إلى $qualityLabel',
+                          : 'جارٍ التبديل إلى $qualityLabel',
                       style: const TextStyle(
                         color: AppColors.textPrimary,
                         fontSize: 13.5,

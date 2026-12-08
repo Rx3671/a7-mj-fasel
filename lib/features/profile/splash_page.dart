@@ -94,10 +94,13 @@ class _SplashPageState extends State<SplashPage>
       return;
     }
 
-    // The bridge is not needed to open the app; its profile only fills the
-    // header after it settles.
-    await Future.any([bridge, Future.delayed(const Duration(seconds: 4))]);
+    // The content APIs share the bridge transport session. Wait for bounded
+    // initialization rather than opening Home while metadata requests race it.
+    await bridge;
     if (!mounted) return;
+    // An unavailable content provider is not a failed local login. Existing
+    // viewers still need their saved lists and downloads while offline; Home's
+    // content service retries the bridge before issuing metadata requests.
 
     // Keep the admin page's device list current on every launch.
     unawaited(

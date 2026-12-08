@@ -122,7 +122,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       builder: (context) => Directionality(
         textDirection: TextDirection.rtl,
         child: CupertinoAlertDialog(
-          title: Text(trial ? 'انتهت فترة التجربة' : 'اشتراكك منتهي'),
+          title: Text(trial ? 'انتهت فترة التجربة' : 'انتهى الاشتراك'),
           content: const Padding(
             padding: EdgeInsets.only(top: 6),
             child: Text(
@@ -1173,7 +1173,7 @@ class _HomeContentState extends State<_HomeContent>
                                   textBaseline: TextBaseline.alphabetic,
                                   children: [
                                     const Text(
-                                      'أهلاً ',
+                                      'مرحبًا، ',
                                       style: TextStyle(
                                         color: Colors.white70,
                                         fontSize: 16,

@@ -5,6 +5,10 @@ import 'package:fasel_plus/core/config/fixed_account.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/local_auth_path.dart';
+import 'package:fasel_plus/services/account_data_scope.dart';
+import 'package:fasel_plus/services/playback_sync_queue.dart';
+import 'package:fasel_plus/services/resume_store.dart';
+import 'package:fasel_plus/services/watchlist_store.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -13,6 +17,8 @@ void main() {
   setUp(() async {
     CloudAccount.instance = _FakeCloudAccount();
     SharedPreferences.setMockInitialValues({});
+    AccountDataScope.resetForTest();
+    PlaybackSyncQueue.resetForTest();
     await LocalAccountStore.remove();
   });
   tearDown(() => CloudAccount.instance = realCloud);
@@ -73,6 +79,110 @@ void main() {
       expect(acc?.name, isNot(acc?.email));
     });
   });
+
+  group('account data isolation', () {
+    test(
+      'registration and returning sign-in preserve only that owner data',
+      () async {
+        await localAccSignUp(email: 'a@b.com', name: 'Viewer A');
+        await WatchlistStore.add(contentUrl: '/a', title: 'A film');
+        await ResumeStore.save(
+          title: 'A film',
+          watchUrl: '/watch/a',
+          isSeries: false,
+          position: const Duration(minutes: 6),
+          duration: const Duration(minutes: 90),
+        );
+        await ResumeStore.markFinished(title: 'A finished', isSeries: false);
+        await LocalAuthPath.signOut();
+        await localAccSignUp(email: 'b@b.com', name: 'Viewer B');
+        expect(await WatchlistStore.all(), isEmpty);
+        expect(await ResumeStore.forSync(), isEmpty);
+        expect(await ResumeStore.finished(), isEmpty);
+        expect(await PlaybackSyncQueue.instance.pending, isEmpty);
+        await WatchlistStore.add(contentUrl: '/b', title: 'B film');
+        await LocalAuthPath.signOut();
+        expect(
+          await LocalAuthPath.signIn(email: 'a@b.com', password: 'secret12'),
+          isNull,
+        );
+        expect((await WatchlistStore.all()).single.title, 'A film');
+        expect((await ResumeStore.forSync()).single.title, 'A film');
+        expect((await ResumeStore.finished()).single.title, 'A finished');
+        expect(await PlaybackSyncQueue.instance.hasPending, isTrue);
+        expect(
+          await LocalAuthPath.signIn(email: 'b@b.com', password: 'wrong'),
+          isNotNull,
+        );
+        expect(AccountDataScope.owner, 'a@b.com');
+        expect((await WatchlistStore.all()).single.title, 'A film');
+        expect(
+          await LocalAuthPath.signIn(email: 'b@b.com', password: 'secret12'),
+          isNull,
+        );
+        expect((await WatchlistStore.all()).single.title, 'B film');
+        expect(await ResumeStore.forSync(), isEmpty);
+        expect(await PlaybackSyncQueue.instance.pending, isEmpty);
+      },
+    );
+  });
+
+  test(
+    'email change rebinds pending playback writes and keeps history',
+    () async {
+      await localAccSignUp(email: 'old@example.com');
+      await ResumeStore.save(
+        title: 'Film',
+        isSeries: false,
+        position: const Duration(minutes: 6),
+        duration: const Duration(minutes: 90),
+      );
+      final oldKey = AccountDataScope.key(PlaybackSyncQueue.prefsKey);
+      expect(
+        await LocalAccountStore.changeEmail(
+          newEmail: 'new@example.com',
+          password: 'secret12',
+        ),
+        isNull,
+      );
+      await ResumeStore.save(
+        title: 'Film',
+        isSeries: false,
+        position: const Duration(minutes: 8),
+        duration: const Duration(minutes: 90),
+      );
+      expect(AccountDataScope.owner, 'new@example.com');
+      PlaybackSyncQueue.resetForAccountChange();
+      final rows = await PlaybackSyncQueue.instance.pending;
+      expect(
+        rows.single.entry['pos'],
+        const Duration(minutes: 8).inMilliseconds,
+      );
+      expect(
+        (await SharedPreferences.getInstance()).containsKey(oldKey),
+        isFalse,
+      );
+      expect(
+        (await ResumeStore.forSync()).single.positionMs,
+        const Duration(minutes: 8).inMilliseconds,
+      );
+    },
+  );
+
+  test(
+    'cloud password confirmation does not depend on a cached password',
+    () async {
+      await localAccSignUp(email: 'viewer@example.com');
+      expect(
+        (await SharedPreferences.getInstance()).containsKey(
+          'local_account_password',
+        ),
+        isFalse,
+      );
+      expect(await LocalAccountStore.verifyPassword('wrong'), isFalse);
+      expect(await LocalAccountStore.verifyPassword('secret12'), isTrue);
+    },
+  );
 
   group('local sign in', () {
     test('gates the app before any account exists', () async {
@@ -173,6 +283,24 @@ class _FakeCloudAccount extends CloudAccount {
         ? null
         : (name: account.name, avatar: account.avatar);
   }
+
+  @override
+  Future<String?> changeEmail({
+    required String newEmail,
+    required String password,
+  }) async {
+    final previous = _accounts[_signedInEmail];
+    if (previous == null || previous.password != password)
+      return 'Wrong password';
+    _accounts.remove(_signedInEmail);
+    _accounts[newEmail] = previous;
+    _signedInEmail = newEmail;
+    return null;
+  }
+
+  @override
+  Future<bool> verifyPassword(String password) async =>
+      _accounts[_signedInEmail]?.password == password;
 
   @override
   Future<void> signOut({bool releaseSession = true}) async {

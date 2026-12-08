@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart' show debugPrint, defaultTargetPlatform;
 
 import 'package:fasel_plus/firebase_options.dart';
+import 'package:fasel_plus/services/account_data_scope.dart';
 import 'package:fasel_plus/services/playback_sync_policy.dart';
 import 'package:fasel_plus/services/playback_sync_queue.dart';
 import 'package:fasel_plus/services/resume_store.dart';
@@ -29,8 +30,8 @@ import 'package:fasel_plus/services/subscription_access.dart';
 /// unreachable or misconfigured, the service stays `disabled` and the app keeps
 /// working locally.
 ///
-/// Security: the password is stored only as a SHA-256 hash. Firebase Auth keeps
-/// the actual credential; the document never contains a recoverable password.
+/// Firebase Auth manages the cloud credential. Profile/data documents never
+/// contain a password or password hash.
 class CloudAccount {
   CloudAccount._();
 
@@ -49,6 +50,9 @@ class CloudAccount {
   /// One transaction at a time; a second pass is remembered, not stacked.
   bool _syncInFlight = false;
   bool _syncAgain = false;
+  bool _identitySwitching = false;
+  int _identityRevision = 0;
+  Completer<void>? _syncCompletion;
 
   /// Consecutive failed cloud writes, used to back off instead of retrying every
   /// minute while the device is offline.
@@ -67,11 +71,12 @@ class CloudAccount {
 
   /// Called when the local account changes.
   ///
-  /// Every piece of per-account sync state is dropped: a cached hydration would
-  /// otherwise answer for the previous account, and a pending watchlist revision
-  /// could push (or overwrite with) the new account's list. The upload queue is
-  /// cleared by [ResumeStore.clear] on the same switch.
+  /// Volatile sync state is dropped: a cached hydration would otherwise answer
+  /// for the previous account, and a pending revision could suppress the next
+  /// account's upload. Durable local queues stay in their account namespace.
   void onIdentityChanged() {
+    _identityRevision++;
+    _identitySwitching = false;
     _playbackHydration = null;
     _watchlistRevision = 0;
     _syncedWatchlistRevision = 0;
@@ -81,6 +86,32 @@ class CloudAccount {
     _syncTimer?.cancel();
     _syncTimer = null;
     debugPrint('[Cloud] identity changed: per-account sync state reset');
+  }
+
+  /// Pauses cloud data work before Firebase changes its current user.
+  Future<void> prepareForIdentityChange() async {
+    _identitySwitching = true;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    _syncAgain = false;
+    await _syncCompletion?.future;
+    final hydration = _playbackHydration;
+    if (hydration != null) await hydration;
+    await ResumeStore.flushPendingWrites();
+    await WatchlistStore.flushPendingWrites();
+    await PlaybackSyncQueue.instance.flush();
+  }
+
+  /// Re-enables work when authentication failed before the identity changed.
+  void resumeAfterFailedIdentityChange() {
+    _identitySwitching = false;
+    scheduleDataSync(watchlistChanged: false);
+  }
+
+  bool _matchesLocalOwner(String? email) {
+    final owner = AccountDataScope.owner?.trim().toLowerCase();
+    final normalizedEmail = email?.trim().toLowerCase();
+    return owner != null && normalizedEmail != null && owner == normalizedEmail;
   }
 
   DateTime? _lastCloudSyncAt;
@@ -255,7 +286,7 @@ class CloudAccount {
     if (uid == null) return null;
     try {
       final data = (await _doc(uid).get()).data();
-      if (data == null) return null;
+      if (data == null || auth.currentUser?.uid != uid) return null;
       return (
         name: data['name']?.toString() ?? '',
         avatar: data['avatar']?.toString() ?? '',
@@ -270,9 +301,17 @@ class CloudAccount {
     required String name,
     required String avatarUrl,
   }) async {
-    if (!await init()) return;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return;
+    final owner = AccountDataScope.owner;
+    final revision = _identityRevision;
+    if (_identitySwitching || !await init()) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (owner != AccountDataScope.owner ||
+        revision != _identityRevision ||
+        user == null ||
+        !_matchesLocalOwner(user.email)) {
+      return;
+    }
+    final uid = user.uid;
     try {
       await _doc(uid).set({
         'name': name,
@@ -281,6 +320,27 @@ class CloudAccount {
       }, SetOptions(merge: true));
     } catch (e) {
       debugPrint('[Cloud] profile mirror failed: $e');
+    }
+  }
+
+  /// Confirms the active viewer's password without creating/switching users.
+  Future<bool> verifyPassword(String password) async {
+    if (_identitySwitching || !await init()) return false;
+    final user = auth.currentUser;
+    final revision = _identityRevision;
+    final email = user?.email;
+    if (user == null || email == null || !_matchesLocalOwner(email))
+      return false;
+    try {
+      await user.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: email, password: password),
+      );
+      return !_identitySwitching &&
+          revision == _identityRevision &&
+          auth.currentUser?.uid == user.uid &&
+          _matchesLocalOwner(auth.currentUser?.email);
+    } catch (_) {
+      return false;
     }
   }
 
@@ -452,7 +512,11 @@ class CloudAccount {
   }
 
   Future<void> signOut({bool releaseSession = true}) async {
-    if (!_enabled) return;
+    await prepareForIdentityChange();
+    if (!_enabled) {
+      onIdentityChanged();
+      return;
+    }
     _syncTimer?.cancel();
     _lastCloudSyncAt = null;
     _syncFailures = 0;
@@ -470,6 +534,7 @@ class CloudAccount {
       debugPrint('[Cloud] sign-out failed: $e');
     } finally {
       subscription.close();
+      onIdentityChanged();
     }
   }
 
@@ -496,6 +561,7 @@ class CloudAccount {
   /// Schedules a cloud write that folds the three local stores into the one
   /// user document. Rapid changes collapse into one write.
   void scheduleDataSync({bool watchlistChanged = true}) {
+    if (_identitySwitching) return;
     if (watchlistChanged) _watchlistRevision++;
     if (!_enabled && _initialization == null) {
       unawaited(
@@ -505,7 +571,9 @@ class CloudAccount {
       );
       return;
     }
-    if (!_enabled || auth.currentUser == null) return;
+    if (!_enabled) return;
+    final user = auth.currentUser;
+    if (user == null || !_matchesLocalOwner(user.email)) return;
     // Hidden local-only mode: the stores keep saving; Firebase stays untouched.
     if (_localMode) return;
     _syncTimer?.cancel();
@@ -532,8 +600,9 @@ class CloudAccount {
   /// [force] is for events where playback really ended; a plain pause uses the
   /// normal coalescing gap.
   Future<void> requestPlaybackSync({bool force = false}) async {
-    if (!await init()) return;
-    if (auth.currentUser == null) return;
+    if (_identitySwitching || !await init()) return;
+    final user = auth.currentUser;
+    if (user == null || !_matchesLocalOwner(user.email)) return;
     if (!await PlaybackSyncQueue.instance.hasPending) return;
     if (force) return flushNow();
     scheduleDataSync(watchlistChanged: false);
@@ -546,9 +615,13 @@ class CloudAccount {
   /// data written while offline/local-only reaches Firebase without rolling back
   /// anything fresher in the cloud.
   Future<void> reconcileLocalToCloud() async {
-    if (!await init()) return;
+    if (_identitySwitching || !await init()) return;
+    final user = auth.currentUser;
+    if (user == null || !_matchesLocalOwner(user.email)) return;
+    final revision = _identityRevision;
+    final owner = AccountDataScope.owner;
+    final queue = PlaybackSyncQueue.instance;
     setLocalMode(false);
-    if (auth.currentUser == null) return;
     // Pull the remote copy first so the upload is a union, not a replacement:
     // items added on another device are merged into the local store before the
     // write, and playback records still resolve newest-wins by `updatedAt`.
@@ -573,7 +646,14 @@ class CloudAccount {
         entry: entry.toJson(),
       ));
     }
-    await PlaybackSyncQueue.instance.putAll(items);
+    if (_identitySwitching ||
+        _identityRevision != revision ||
+        AccountDataScope.owner != owner ||
+        auth.currentUser?.uid != user.uid) {
+      return;
+    }
+    await queue.putAll(items);
+    if (_identityRevision != revision || _identitySwitching) return;
     _watchlistRevision++;
     await syncNow(force: true);
     debugPrint('[Cloud] reconciled local data after local-only mode');
@@ -587,6 +667,14 @@ class CloudAccount {
     final resume = await ResumeStore.forSync();
     final finished = await ResumeStore.finishedForSync();
     final watchlist = await WatchlistStore.rawItems();
+    return _fingerprint(resume, finished, watchlist);
+  }
+
+  String _fingerprint(
+    List<ResumeEntry> resume,
+    List<ResumeEntry> finished,
+    List<Map<String, dynamic>> watchlist,
+  ) {
     final payload = jsonEncode({
       'resume': [for (final entry in resume) entry.toJson()],
       'finished': [for (final entry in finished) entry.toJson()],
@@ -600,8 +688,9 @@ class CloudAccount {
   /// data does not upload the same document again.
   Future<bool> hasUnsyncedLocalChanges() async {
     if (!await init()) return true;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return true;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || !_matchesLocalOwner(user.email)) return true;
+    final uid = user.uid;
     final prefs = await SharedPreferences.getInstance();
     final last = prefs.getString('$_kSyncFingerprintPrefix$uid');
     if (last == null) return true;
@@ -613,13 +702,24 @@ class CloudAccount {
     }
   }
 
-  Future<void> _rememberSyncedFingerprint(String uid) async {
+  static const _kLastSuccessfulSync = 'cloud_last_successful_sync_v1';
+
+  /// Last completed data sync for the selected viewer, not the shared transport.
+  Future<DateTime?> lastSuccessfulSyncAt() async {
+    final key = AccountDataScope.key(_kLastSuccessfulSync);
+    final prefs = await SharedPreferences.getInstance();
+    return DateTime.tryParse(prefs.getString(key) ?? '');
+  }
+
+  Future<void> _rememberSyncedFingerprint(
+    String uid,
+    String fingerprint,
+  ) async {
     try {
+      final key = AccountDataScope.key(_kLastSuccessfulSync);
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        '$_kSyncFingerprintPrefix$uid',
-        await _localFingerprint(),
-      );
+      await prefs.setString('$_kSyncFingerprintPrefix$uid', fingerprint);
+      await prefs.setString(key, DateTime.now().toUtc().toIso8601String());
     } catch (e) {
       debugPrint('[Cloud] fingerprint write failed: $e');
     }
@@ -643,11 +743,14 @@ class CloudAccount {
   /// entry is waiting or the watchlist was edited. A foreground, a re-render or
   /// a hydration that restored the same data costs nothing.
   Future<void> syncNow({bool force = false}) async {
-    if (!await init()) return;
+    if (_identitySwitching || !await init()) return;
     // Local-only mode never spends a Firebase read or write.
     if (_localMode) return;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || !_matchesLocalOwner(user.email)) return;
+    final uid = user.uid;
+    final dataOwner = AccountDataScope.owner;
+    final identityRevision = _identityRevision;
 
     // One transaction at a time: stacking them only spends reads and loses the
     // last-writer race.
@@ -672,6 +775,12 @@ class CloudAccount {
     final watchlistRevision = _watchlistRevision;
     final watchlistChanged = watchlistRevision != _syncedWatchlistRevision;
     final hasQueued = await PlaybackSyncQueue.instance.hasPending;
+    if (_identitySwitching ||
+        _identityRevision != identityRevision ||
+        AccountDataScope.owner != dataOwner ||
+        !_matchesLocalOwner(auth.currentUser?.email)) {
+      return;
+    }
     if (!watchlistChanged && !hasQueued) {
       _syncTimer?.cancel();
       return;
@@ -682,25 +791,55 @@ class CloudAccount {
     // may be cleared afterwards. A save that lands later keeps a higher
     // sequence and stays queued for the next write.
     final pendingSeq = await PlaybackSyncQueue.instance.seq;
+    if (_identitySwitching ||
+        _identityRevision != identityRevision ||
+        AccountDataScope.owner != dataOwner ||
+        !_matchesLocalOwner(auth.currentUser?.email)) {
+      return;
+    }
 
+    // Queue reads above can yield; another caller may have acquired the sync
+    // slot while they were pending.
+    if (_syncInFlight) {
+      _syncAgain = true;
+      return;
+    }
     _syncInFlight = true;
     _syncAgain = false;
+    final syncCompletion = Completer<void>();
+    _syncCompletion = syncCompletion;
     // Records the attempt, not only the success: the gaps above must also space
     // out retries when the device is offline.
     _lastCloudSyncAt = DateTime.now();
     try {
       final resume = await ResumeStore.forSync();
       final finished = await ResumeStore.finishedForSync();
-      final watchlist = watchlistChanged
-          ? await WatchlistStore.rawItems()
-          : null;
-      if (auth.currentUser?.uid != uid) return;
+      final localWatchlist = await WatchlistStore.rawItems();
+      final watchlist = watchlistChanged ? localWatchlist : null;
+      final uploadedFingerprint = _fingerprint(
+        resume,
+        finished,
+        localWatchlist,
+      );
+      if (_identitySwitching ||
+          _identityRevision != identityRevision ||
+          AccountDataScope.owner != dataOwner ||
+          auth.currentUser?.uid != uid ||
+          !_matchesLocalOwner(auth.currentUser?.email)) {
+        return;
+      }
       final doc = _doc(uid);
       var wrote = false;
       var playbackInSync = false;
       await firestore.runTransaction((transaction) async {
         final data = (await transaction.get(doc)).data();
-        if (auth.currentUser?.uid != uid) return;
+        if (_identitySwitching ||
+            _identityRevision != identityRevision ||
+            AccountDataScope.owner != dataOwner ||
+            auth.currentUser?.uid != uid ||
+            !_matchesLocalOwner(auth.currentUser?.email)) {
+          return;
+        }
         final remoteResume = _playbackRows(data?['resume']).toList();
         final remoteFinished = _playbackRows(data?['finished']).toList();
         final mergedResume = _mergePlayback(
@@ -742,7 +881,13 @@ class CloudAccount {
         }, SetOptions(merge: true));
         wrote = true;
       });
-      if (auth.currentUser?.uid != uid) return;
+      if (_identitySwitching ||
+          _identityRevision != identityRevision ||
+          AccountDataScope.owner != dataOwner ||
+          auth.currentUser?.uid != uid ||
+          !_matchesLocalOwner(auth.currentUser?.email)) {
+        return;
+      }
       if (wrote || playbackInSync) {
         // Clear exactly what the cloud accepted (or already had). An entry
         // queued while the transaction ran stays pending for the next write.
@@ -751,7 +896,7 @@ class CloudAccount {
       if (watchlistRevision == _watchlistRevision) {
         _syncedWatchlistRevision = watchlistRevision;
       }
-      await _rememberSyncedFingerprint(uid);
+      await _rememberSyncedFingerprint(uid, uploadedFingerprint);
       _syncFailures = 0;
       debugPrint(
         '[Cloud] synced watchlist=${watchlist?.length ?? 0} '
@@ -760,14 +905,23 @@ class CloudAccount {
     } catch (e) {
       _syncFailures++;
       debugPrint('[Cloud] data mirror failed ($_syncFailures): $e');
-      if (auth.currentUser?.uid == uid && !(_syncTimer?.isActive ?? false)) {
+      if (!_identitySwitching &&
+          _identityRevision == identityRevision &&
+          AccountDataScope.owner == dataOwner &&
+          auth.currentUser?.uid == uid &&
+          _matchesLocalOwner(auth.currentUser?.email) &&
+          !(_syncTimer?.isActive ?? false)) {
         _syncTimer = Timer(_retryDelay(_syncFailures), () {
           unawaited(syncNow(force: true));
         });
       }
     } finally {
       _syncInFlight = false;
-      if (_syncAgain) {
+      if (identical(_syncCompletion, syncCompletion)) {
+        _syncCompletion = null;
+      }
+      if (!syncCompletion.isCompleted) syncCompletion.complete();
+      if (_syncAgain && !_identitySwitching) {
         _syncAgain = false;
         unawaited(syncNow(force: true));
       }
@@ -865,9 +1019,16 @@ class CloudAccount {
   static const String _kQueueSeeded = 'playback_queue_seeded_v1';
 
   Future<void> _seedPlaybackQueueOnce() async {
-    if (!_enabled || auth.currentUser == null) return;
+    final user = auth.currentUser;
+    if (_identitySwitching ||
+        !_enabled ||
+        user == null ||
+        !_matchesLocalOwner(user.email)) {
+      return;
+    }
+    final seededKey = AccountDataScope.key(_kQueueSeeded);
     final prefs = await SharedPreferences.getInstance();
-    if (prefs.getBool(_kQueueSeeded) == true) return;
+    if (prefs.getBool(seededKey) == true) return;
 
     final floor = PlaybackSyncPolicy.watchedFloor.inMilliseconds;
     final items =
@@ -890,7 +1051,7 @@ class CloudAccount {
       ));
     }
     await PlaybackSyncQueue.instance.putAll(items);
-    await prefs.setBool(_kQueueSeeded, true);
+    await prefs.setBool(seededKey, true);
     debugPrint('[Cloud] seeded playback queue with ${items.length} entries');
   }
 
@@ -921,28 +1082,53 @@ class CloudAccount {
   }
 
   Future<bool> _hydrate({required bool includeWatchlist}) async {
-    if (!await init()) return false;
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return false;
+    if (_identitySwitching || !await init()) return false;
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null || !_matchesLocalOwner(user.email)) return false;
+    final uid = user.uid;
+    final dataOwner = AccountDataScope.owner;
+    final identityRevision = _identityRevision;
     try {
       final snap = await _doc(uid).get();
       final data = snap.data();
-      if (data == null || auth.currentUser?.uid != uid) return false;
+      if (data == null ||
+          _identitySwitching ||
+          _identityRevision != identityRevision ||
+          AccountDataScope.owner != dataOwner ||
+          auth.currentUser?.uid != uid ||
+          !_matchesLocalOwner(auth.currentUser?.email)) {
+        return false;
+      }
 
       if (includeWatchlist) {
         for (final json in _playbackRows(data['watchlist'])) {
-          if (auth.currentUser?.uid != uid) return false;
+          if (_identitySwitching ||
+              _identityRevision != identityRevision ||
+              AccountDataScope.owner != dataOwner ||
+              auth.currentUser?.uid != uid) {
+            return false;
+          }
           await WatchlistStore.restore(json);
         }
       }
 
       for (final raw in _playbackRows(data['finished'])) {
-        if (auth.currentUser?.uid != uid) return false;
+        if (_identitySwitching ||
+            _identityRevision != identityRevision ||
+            AccountDataScope.owner != dataOwner ||
+            auth.currentUser?.uid != uid) {
+          return false;
+        }
         await ResumeStore.restoreFinished(raw);
       }
 
       for (final raw in _playbackRows(data['resume'])) {
-        if (auth.currentUser?.uid != uid) return false;
+        if (_identitySwitching ||
+            _identityRevision != identityRevision ||
+            AccountDataScope.owner != dataOwner ||
+            auth.currentUser?.uid != uid) {
+          return false;
+        }
         await ResumeStore.restore(raw);
       }
       debugPrint('[Cloud] hydrated local stores');

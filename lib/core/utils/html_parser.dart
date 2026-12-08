@@ -23,7 +23,7 @@ class HtmlParser {
   /// Parses standard movie/series cards from an HTML document or element
   static List<Movie> parseMovies(dynamic documentOrElement) {
     final posts = documentOrElement.querySelectorAll(
-      'div.post-div, div.block-post, div.Card-item, div.item, div.Fullwidth-slider-item',
+      'div.post-div, div.block-post, div.Card-item, .Card-item.movie-poster, div.item, div.Fullwidth-slider-item',
     );
 
     List<Movie> movies = [];
@@ -52,7 +52,7 @@ class HtmlParser {
       }
 
       // 3. Links and Titles
-      var aTag = post.querySelector('a');
+      final aTag = post.localName == 'a' ? post : post.querySelector('a');
       if (post.classes.contains('Fullwidth-slider-item')) {
         var titleLink = post.querySelector('.details-title a');
         link = titleLink?.attributes['href'];

@@ -121,7 +121,7 @@ void main() {
       tester,
     ) async {
       await pump(tester, StreamingAccessKind.expired);
-      expect(find.text('اشتراكك منتهي'), findsOneWidget);
+      expect(find.text('انتهى الاشتراك'), findsOneWidget);
       expect(find.text('تجديد الاشتراك'), findsOneWidget);
       expect(
         find.text('التصفح ومشاهدة الملفات المنزَّلة تعمل بدون اشتراك.'),

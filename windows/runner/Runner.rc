@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.example" "\0"
-            VALUE "FileDescription", "فاصل A7" "\0"
+            VALUE "CompanyName", "MJ TV" "\0"
+            VALUE "FileDescription", "MJ TV" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "myfasel" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2025 com.example. All rights reserved." "\0"
-            VALUE "OriginalFilename", "myfasel.exe" "\0"
-            VALUE "ProductName", "فاصل A7" "\0"
+            VALUE "InternalName", "mjtv" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2025 MJ TV. All rights reserved." "\0"
+            VALUE "OriginalFilename", "mjtv.exe" "\0"
+            VALUE "ProductName", "MJ TV" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

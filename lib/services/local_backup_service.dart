@@ -9,6 +9,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import 'package:fasel_plus/services/account_data_scope.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/resume_store.dart';
 import 'package:fasel_plus/services/watchlist_store.dart';
@@ -38,15 +39,33 @@ class LocalBackupService {
     iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
   );
 
+  /// Removes protected snapshots owned by the account being deleted.
+  Future<void> clearCurrentAccountBackup() async {
+    final owner = AccountDataScope.owner;
+    if (owner == null) return;
+    try {
+      await _storage.delete(key: AccountDataScope.key(_key));
+      final legacy = await _readVerified();
+      final account = legacy?['account'];
+      if (account is Map &&
+          account['email']?.toString().trim().toLowerCase() == owner) {
+        await _storage.delete(key: _key);
+      }
+    } catch (_) {
+      debugPrint('[Backup] unable to clear protected backup');
+    }
+  }
+
   Future<void> backupNow() async {
     try {
+      final key = AccountDataScope.key(_key);
       final payload = await _buildPayload();
       final body = jsonEncode(payload);
       final envelope = jsonEncode({
         'sha256': sha.sha256.convert(utf8.encode(body)).toString(),
         'body': body,
       });
-      await _storage.write(key: _key, value: envelope);
+      await _storage.write(key: key, value: envelope);
       debugPrint('[Backup] local backup written');
     } catch (e) {
       debugPrint('[Backup] write failed: $e');
@@ -55,16 +74,18 @@ class LocalBackupService {
 
   Future<Map<String, dynamic>> _buildPayload() async {
     final account = await LocalAccountStore.current();
-    return {
+    final owner = AccountDataScope.owner;
+    if (account == null || owner != account.email.trim().toLowerCase()) {
+      throw StateError('No matching account for backup');
+    }
+    final payload = <String, dynamic>{
       'v': _version,
       'at': DateTime.now().toUtc().toIso8601String(),
-      'account': account == null
-          ? null
-          : {
-              'email': account.email,
-              'name': account.name,
-              'avatar': account.avatarUrl,
-            },
+      'account': {
+        'email': account.email,
+        'name': account.name,
+        'avatar': account.avatarUrl,
+      },
       'resume': [
         for (final entry in await ResumeStore.forSync()) entry.toJson(),
       ],
@@ -73,6 +94,10 @@ class LocalBackupService {
       ],
       'watchlist': await WatchlistStore.rawItems(),
     };
+    if (AccountDataScope.owner != owner) {
+      throw StateError('Account changed during backup');
+    }
+    return payload;
   }
 
   /// Creates an **encrypted** backup file and returns its path.
@@ -99,7 +124,7 @@ class LocalBackupService {
   }
 
   Future<void> shareFile(String path) => SharePlus.instance.share(
-    ShareParams(files: [XFile(path)], subject: 'نسخة احتياطية — MJ FASEL'),
+    ShareParams(files: [XFile(path)], subject: 'نسخة احتياطية — MJ TV'),
   );
 
   /// Restores an encrypted backup file the user picked from Files.
@@ -125,19 +150,23 @@ class LocalBackupService {
     final backupEmail = backupAccount is Map
         ? (backupAccount['email']?.toString() ?? '').trim().toLowerCase()
         : '';
-    if (backupEmail.isNotEmpty &&
-        current != null &&
-        backupEmail != current.email.trim().toLowerCase()) {
+    if (current == null ||
+        backupEmail.isEmpty ||
+        backupEmail != current.email.trim().toLowerCase() ||
+        AccountDataScope.owner != backupEmail) {
       debugPrint('[Backup] ignoring a backup that belongs to another account');
       return false;
     }
     for (final raw in _rows(decoded['finished'])) {
+      if (AccountDataScope.owner != backupEmail) return false;
       await ResumeStore.restoreFinished(raw);
     }
     for (final raw in _rows(decoded['resume'])) {
+      if (AccountDataScope.owner != backupEmail) return false;
       await ResumeStore.restore(raw);
     }
     for (final raw in _rows(decoded['watchlist'])) {
+      if (AccountDataScope.owner != backupEmail) return false;
       await WatchlistStore.restore(raw);
     }
     return true;
@@ -208,7 +237,9 @@ class LocalBackupService {
   }
 
   Future<Map<String, dynamic>?> _readVerified() async {
-    final raw = await _storage.read(key: _key);
+    final key = AccountDataScope.key(_key);
+    // Keep legacy protected backups readable; _restorePayload validates owner.
+    final raw = await _storage.read(key: key) ?? await _storage.read(key: _key);
     if (raw == null || raw.isEmpty) return null;
     final envelope = jsonDecode(raw);
     if (envelope is! Map) return null;

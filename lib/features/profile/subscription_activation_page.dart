@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
@@ -24,10 +25,23 @@ class SubscriptionActivationPage extends StatefulWidget {
       _SubscriptionActivationPageState();
 }
 
+@visibleForTesting
+bool isValidSubscriptionPurchaseUrl(String value) {
+  final uri = Uri.tryParse(value.trim());
+  return uri != null &&
+      uri.scheme.toLowerCase() == 'https' &&
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty;
+}
+
 class _SubscriptionActivationPageState
     extends State<SubscriptionActivationPage> {
+  static const String _purchaseUrl = String.fromEnvironment(
+    'MJ_TV_SUBSCRIPTION_PURCHASE_URL',
+  );
   final _code = TextEditingController();
   bool _busy = false;
+  bool _bridgeRetryRequired = false;
   String? _error;
 
   @override
@@ -97,11 +111,29 @@ class _SubscriptionActivationPageState
   }
 
   Future<void> _openHome() async {
+    if (_busy) return;
+    setState(() => _busy = true);
     // The account becomes usable only after the server accepted the code.
     await LocalAccountStore.markActivated();
     final account = await LocalAccountStore.current();
-    if (!mounted || account == null) return;
-    unawaited(SilentSessionService.instance.run());
+    if (!mounted) return;
+    if (account == null) {
+      setState(() => _busy = false);
+      return;
+    }
+    // Complete the transport/profile bootstrap before content requests begin.
+    final bridgeReady = await SilentSessionService.instance.run();
+    if (!mounted) return;
+    if (!bridgeReady) {
+      setState(() {
+        _busy = false;
+        _bridgeRetryRequired = true;
+        _error =
+            'تعذّر الاتصال بخدمة المحتوى. يُرجى التحقق من اتصال الإنترنت ثم إعادة المحاولة.';
+      });
+      return;
+    }
+    setState(() => _busy = false);
     final service = FaselService();
     final profile = UserProfile(
       uuid: 'local',
@@ -115,6 +147,50 @@ class _SubscriptionActivationPageState
         builder: (_) => HomePage(service: service, profile: profile),
       ),
       (_) => false,
+    );
+  }
+
+  Future<void> _purchaseSubscription() async {
+    final rawUrl = _purchaseUrl.trim();
+    if (!isValidSubscriptionPurchaseUrl(rawUrl)) {
+      await _showPurchaseFailure(
+        'رابط الشراء غير متاح حاليًا. يرجى التواصل مع المطور.',
+      );
+      return;
+    }
+
+    final uri = Uri.parse(rawUrl);
+    try {
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!opened) {
+        await _showPurchaseFailure(
+          'تعذّر فتح رابط الشراء. يرجى المحاولة مجددًا لاحقًا.',
+        );
+      }
+    } catch (_) {
+      await _showPurchaseFailure(
+        'تعذّر فتح رابط الشراء. يرجى المحاولة مجددًا لاحقًا.',
+      );
+    }
+  }
+
+  Future<void> _showPurchaseFailure(String message) async {
+    if (!mounted) return;
+    await showCupertinoDialog<void>(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        title: const Text('تعذّر فتح صفحة الشراء'),
+        content: Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(message),
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('حسنًا'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -191,6 +267,7 @@ class _SubscriptionActivationPageState
               autocorrect: false,
               enableSuggestions: false,
               textCapitalization: TextCapitalization.characters,
+              maxLength: 15,
               onSubmitted: (_) => _activate(),
               decoration: InputDecoration(
                 hintText: 'أدخل كود الاشتراك',
@@ -229,7 +306,11 @@ class _SubscriptionActivationPageState
               height: 52,
               width: double.infinity,
               child: ElevatedButton(
-                onPressed: _busy ? null : _activate,
+                onPressed: _busy
+                    ? null
+                    : _bridgeRetryRequired
+                    ? _openHome
+                    : _activate,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.primary,
                   foregroundColor: Colors.black,
@@ -242,8 +323,10 @@ class _SubscriptionActivationPageState
                         height: 22,
                         child: CircularProgressIndicator(strokeWidth: 2.4),
                       )
-                    : const Text(
-                        'تفعيل الاشتراك',
+                    : Text(
+                        _bridgeRetryRequired
+                            ? 'إعادة المحاولة'
+                            : 'تفعيل الاشتراك',
                         style: TextStyle(
                           fontWeight: FontWeight.w800,
                           fontSize: 15,
@@ -252,7 +335,12 @@ class _SubscriptionActivationPageState
                       ),
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: _busy ? null : _purchaseSubscription,
+              child: const Text('ليس لديك رمز اشتراك؟ شراء اشتراك'),
+            ),
+            const SizedBox(height: 4),
             TextButton(
               onPressed: _busy ? null : _signOut,
               child: const Text(
@@ -275,7 +363,7 @@ class _SubscriptionActivationPageState
       children: [
         _stepDot('البيانات', done: true),
         _stepLine(),
-        _stepDot('البروفايل', done: true),
+        _stepDot('الملف الشخصي', done: true),
         _stepLine(),
         _stepDot('الاشتراك', active: true),
       ],

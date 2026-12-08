@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fasel_plus/services/playback_sync_queue.dart';
+import 'package:fasel_plus/services/account_data_scope.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -16,7 +17,7 @@ void main() {
   };
 
   Future<String?> storedRaw() async => (await SharedPreferences.getInstance())
-      .getString(PlaybackSyncQueue.prefsKey);
+      .getString(AccountDataScope.key(PlaybackSyncQueue.prefsKey));
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -123,7 +124,7 @@ void main() {
 
   test('a corrupt record is ignored and rebuilt on the next save', () async {
     SharedPreferences.setMockInitialValues({
-      PlaybackSyncQueue.prefsKey: '{not json',
+      AccountDataScope.key(PlaybackSyncQueue.prefsKey): '{not json',
     });
     PlaybackSyncQueue.resetForTest();
 

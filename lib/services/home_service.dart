@@ -10,9 +10,14 @@ import 'package:fasel_plus/core/utils/api_cache.dart';
 import 'package:fasel_plus/core/utils/title_search.dart';
 import 'package:fasel_plus/core/utils/html_parser.dart';
 import 'package:fasel_plus/services/base_service.dart';
+import 'package:fasel_plus/services/silent_session_service.dart';
 
 /// Home page data operations.
 class HomeService extends BaseService {
+  HomeService({Future<bool> Function()? ensureSession})
+    : _ensureSession = ensureSession ?? SilentSessionService.instance.run;
+
+  final Future<bool> Function() _ensureSession;
   Future<String?>? _homeHtmlInFlight;
 
   Future<String?> _getHomeHtml() async {
@@ -29,6 +34,7 @@ class HomeService extends BaseService {
   }
 
   Future<String?> _fetchHomeHtml() async {
+    if (!await _ensureSession()) return null;
     final response = await fastNet.get('/', cookieJar: cookieJar);
     return response.isSuccess ? response.data : null;
   }

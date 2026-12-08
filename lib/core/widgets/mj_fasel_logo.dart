@@ -23,7 +23,7 @@ class MjFaselLogo extends StatelessWidget {
           );
 
     return Semantics(
-      label: 'MJ Fasel',
+      label: 'MJ TV',
       image: true,
       excludeSemantics: true,
       child: SizedBox(
@@ -36,7 +36,7 @@ class MjFaselLogo extends StatelessWidget {
               SizedBox.square(dimension: 60, child: mark),
               const SizedBox(width: 12),
               const Text(
-                'FASEL',
+                'TV',
                 textDirection: TextDirection.ltr,
                 style: TextStyle(
                   color: AppColors.textPrimary,

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:fasel_plus/services/account_data_scope.dart';
 
 /// One local record still waiting to reach the cloud.
 class QueuedPlayback {
@@ -99,6 +100,8 @@ class PlaybackSyncQueue {
   bool _loaded = false;
   Future<void>? _loading;
   Future<void> _writeChain = Future<void>.value();
+  String? _accountKey;
+  String get _storageKey => _accountKey ??= AccountDataScope.key(prefsKey);
 
   /// Sequence of the newest queued entry. Callers capture it before building a
   /// cloud write and pass it to [clearUpTo] afterwards.
@@ -113,10 +116,21 @@ class PlaybackSyncQueue {
     return _items.isNotEmpty;
   }
 
+  /// Starts a fresh in-memory queue after the selected account changes.
+  static void resetForAccountChange() {
+    instance = PlaybackSyncQueue._();
+  }
+
   /// Resets the singleton. Test-only.
   @visibleForTesting
   static void resetForTest() {
     instance = PlaybackSyncQueue._();
+  }
+
+  /// Waits for a load or queued preference write already in progress.
+  Future<void> flush() async {
+    await _loading;
+    await _writeChain;
   }
 
   Future<void> _ensureLoaded() {
@@ -125,9 +139,10 @@ class PlaybackSyncQueue {
   }
 
   Future<void> _load() async {
+    final key = _storageKey;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(prefsKey);
+      final raw = prefs.getString(key);
       if (raw == null || raw.isEmpty) return;
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return;
@@ -237,11 +252,12 @@ class PlaybackSyncQueue {
   }
 
   Future<void> _writeNow() async {
+    final key = _storageKey;
     final prefs = await SharedPreferences.getInstance();
     if (_items.isEmpty) {
       // The queue is empty: nothing is left to upload, so the local record is
       // removed instead of staying behind as an empty shell.
-      await prefs.remove(prefsKey);
+      await prefs.remove(key);
       return;
     }
     final payload = jsonEncode({
@@ -251,6 +267,6 @@ class PlaybackSyncQueue {
         for (final item in _items.entries) item.key: item.value.toJson(),
       },
     });
-    await prefs.setString(prefsKey, payload);
+    await prefs.setString(key, payload);
   }
 }

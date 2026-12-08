@@ -107,7 +107,7 @@ class _AvatarSheetState extends State<_AvatarSheet> {
             Row(
               children: [
                 const Text(
-                  'اختر الافتار',
+                  'اختر الصورة الشخصية',
                   style: TextStyle(
                     color: AppColors.textPrimary,
                     fontSize: 16,

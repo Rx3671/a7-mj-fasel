@@ -77,7 +77,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     TopNotification.show(
       context,
       title: error == null ? 'تم' : 'تنبيه',
-      message: error ?? 'تم حفظ البروفايل',
+      message: error ?? 'تم حفظ الملف الشخصي',
       type: error == null ? NotificationType.success : NotificationType.error,
     );
     if (error == null) await _load();
@@ -95,7 +95,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
           elevation: 0,
           centerTitle: true,
           title: const Text(
-            'البروفايل',
+            'الملف الشخصي',
             style: TextStyle(fontFamily: 'ThmanyahSans', fontSize: 18),
           ),
         ),
@@ -136,7 +136,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                     child: TextButton(
                       onPressed: _pickAvatar,
                       child: const Text(
-                        'تغيير الافتار',
+                        'تغيير الصورة الشخصية',
                         style: TextStyle(color: AppColors.primary),
                       ),
                     ),
@@ -145,7 +145,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                   const Padding(
                     padding: EdgeInsets.only(bottom: 8),
                     child: Text(
-                      'اسم البروفايل',
+                      'اسم الملف الشخصي',
                       style: TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 13,
@@ -154,7 +154,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                   ),
                   TVTextField(
                     controller: _name,
-                    placeholder: 'اسم البروفايل',
+                    placeholder: 'اسم الملف الشخصي',
                     icon: CupertinoIcons.person,
                   ),
                   const SizedBox(height: 20),
@@ -190,7 +190,7 @@ Route<void> profileSettingsRoute() =>
 
 /// Small helper used by the settings list to keep a typed profile object.
 UserProfile localProfileOf(LocalAccount account) => UserProfile(
-      uuid: 'local',
-      name: account.name,
-      avatarUrl: account.avatarUrl,
-    );
+  uuid: 'local',
+  name: account.name,
+  avatarUrl: account.avatarUrl,
+);

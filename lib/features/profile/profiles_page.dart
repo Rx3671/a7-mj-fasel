@@ -120,7 +120,7 @@ class _ProfilesPageState extends State<ProfilesPage>
           ),
           const SizedBox(height: 24),
           const Text(
-            'لم يتم العثور على بروفايلات',
+            'لم يُعثر على ملفات شخصية',
             style: TextStyle(color: Colors.white, fontSize: 18),
           ),
           const SizedBox(height: 12),
@@ -186,7 +186,7 @@ class _ProfilesPageState extends State<ProfilesPage>
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'اختر بروفايلك',
+                  'اختر ملفك الشخصي',
                   style: TextStyle(
                     fontSize: AppSizes.responsiveValue(context, 13, 15, 17),
                     color: Colors.white.withValues(alpha: 0.5),

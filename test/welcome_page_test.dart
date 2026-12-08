@@ -62,11 +62,11 @@ void main() {
     await tester.tap(find.text('intro'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('تُحفظ بياناتك على جهازك'), findsOneWidget);
+    expect(find.textContaining('احتفظ بقائمتك وتقدّم المشاهدة على جهازك'), findsOneWidget);
     expect(find.text('قائمتي'), findsOneWidget);
     expect(find.text('متابعة المشاهدة'), findsOneWidget);
     expect(find.text('سجل المشاهدة'), findsOneWidget);
-    expect(find.text('التحميلات'), findsOneWidget);
+    expect(find.text('التنزيلات'), findsOneWidget);
     expect(find.text('المحتوى من فاصل'), findsOneWidget);
 
     await tester.tap(find.text('متابعة'));
