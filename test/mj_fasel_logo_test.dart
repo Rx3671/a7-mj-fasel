@@ -26,17 +26,18 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(Image), findsNothing);
-    expect(find.text('TV'), findsOneWidget);
+    expect(find.text('MJ TV'), findsOneWidget);
   });
 
-  testWidgets('default logo keeps the existing image mark', (tester) async {
+  testWidgets('default logo uses the vector MJ mark', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(body: Center(child: MjFaselLogo())),
       ),
     );
 
-    expect(find.byType(Image), findsOneWidget);
-    expect(find.text('TV'), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+    expect(find.byType(CustomPaint), findsOneWidget);
+    expect(find.text('MJ TV'), findsOneWidget);
   });
 }

@@ -344,13 +344,17 @@ class _AppPreviewBanner extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 6),
-                              const Text(
-                                'متابعة المشاهدة',
-                                style: TextStyle(
-                                  color: AppColors.textPrimary,
-                                  fontFamily: 'ThmanyahSans',
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w500,
+                              const Flexible(
+                                child: Text(
+                                  'متابعة المشاهدة',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: AppColors.textPrimary,
+                                    fontFamily: 'ThmanyahSans',
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                  ),
                                 ),
                               ),
                             ],
