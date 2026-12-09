@@ -62,9 +62,13 @@ void main() {
     await tester.tap(find.text('intro'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('احتفظ بقائمتك وتقدّم المشاهدة على جهازك'), findsOneWidget);
-    expect(find.text('قائمتي'), findsNWidgets(2));
-    expect(find.text('متابعة المشاهدة'), findsNWidgets(2));
+    expect(find.text('مميزات MJ TV'), findsOneWidget);
+    expect(
+      find.text('احفظ ما تريد مشاهدته، وتابع حلقاتك من حيث توقّفت.'),
+      findsOneWidget,
+    );
+    expect(find.text('قائمتي'), findsOneWidget);
+    expect(find.text('متابعة المشاهدة'), findsOneWidget);
     expect(find.text('سجل المشاهدة'), findsOneWidget);
     expect(find.text('التنزيلات'), findsOneWidget);
     expect(find.text('المحتوى من MJ TV'), findsOneWidget);
