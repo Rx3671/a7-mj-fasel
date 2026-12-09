@@ -178,7 +178,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                 : 'خدمة المحتوى غير مهيّأة',
             message: configured
                 ? 'تحقق من اتصال الإنترنت ثم أعد المحاولة.'
-                : 'هذا الإصدار لا يحتوي على بيانات حساب المحتوى. أعد بناء التطبيق ببيانات FASEL_ACCOUNT_EMAIL و FASEL_ACCOUNT_PASSWORD.',
+                : 'حساب خدمة المحتوى غير متاح حاليًا. تحقق من الاتصال ثم أعد المحاولة.',
           );
           return;
         }
