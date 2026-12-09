@@ -2,11 +2,8 @@
 # Visual-editor build arguments do not configure these workflows.
 # Unsigned IPAs must be signed separately before installation on a device.
 #
-# Required Codemagic secret environment variables (configure in Codemagic, never here):
-# FASEL_ACCOUNT_EMAIL and FASEL_ACCOUNT_PASSWORD.
-# Create a secret variable group named fasel_account and keep it private.
-# Both iOS workflows attach this group and fail before building if either value is missing.
-# Values are embedded in the compiled app; dart-define is not a secret vault.
+# The transport account is defined statically in lib/core/config/fixed_account.dart.
+# Do not copy those credentials into Codemagic variables or logs.
 #
 # ios-release is manual-only. First upload an App Store distribution certificate
 # and matching profile to Codemagic Team settings > Code signing identities.
@@ -17,7 +14,6 @@ workflows:
     name: iOS unsigned IPA
     max_build_duration: 90
     environment:
-      groups: [fasel_account]
       flutter: '3.41.9' # Keep CI aligned with the validated local SDK.
       xcode: latest
       cocoapods: default
@@ -68,38 +64,6 @@ workflows:
           cd "$CM_BUILD_DIR"
           flutter test --no-pub 2>&1 | tee build/ci-logs/tests.log
 
-      - &prepare_build_defines
-        name: Prepare required content-service credentials
-        script: |
-          set -euo pipefail
-          cd "$CM_BUILD_DIR"
-          # Keep the temporary file outside the checkout and artifact paths.
-          DEFINES_DIR=$(mktemp -d)
-          export DEFINES_DIR
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          email = os.environ.get("FASEL_ACCOUNT_EMAIL", "")
-          password = os.environ.get("FASEL_ACCOUNT_PASSWORD", "")
-          if not email or not password:
-              raise SystemExit(
-                   "Missing FASEL_ACCOUNT_EMAIL or FASEL_ACCOUNT_PASSWORD in the "
-                   "Codemagic fasel_account secret group. Refusing to build an IPA "
-                   "that cannot connect to the content service."
-               )
-          path = Path(os.environ["DEFINES_DIR"]) / "account.json"
-          path.write_text(json.dumps({
-              "FASEL_ACCOUNT_EMAIL": email,
-              "FASEL_ACCOUNT_PASSWORD": password,
-          }), encoding="utf-8")
-          path.chmod(0o600)
-          if not email:
-              print("No transport credentials supplied; account sign-in will be unavailable.")
-          PY
-          printf 'FASEL_BUILD_DEFINES=%s/account.json\n' "$DEFINES_DIR" >> "$CM_ENV"
-
       - name: Build iOS without signing
         script: |
           set -euo pipefail
@@ -107,7 +71,6 @@ workflows:
           # Never invoke flutter build ipa or a signed archive in this workflow.
           # pipefail preserves Flutter's failure status while tee retains the log.
           flutter build ios --release --no-codesign --no-pub \
-            --dart-define-from-file="$FASEL_BUILD_DEFINES" \
             2>&1 | tee build/ci-logs/ios-build.log
 
       - name: Package unsigned IPA
@@ -134,14 +97,6 @@ workflows:
       - build/ci-logs/*.log
       - /tmp/xcodebuild_logs/*.log
     publishing:
-      scripts:
-        - &cleanup_build_defines
-          name: Remove temporary build values
-          script: |
-            set -euo pipefail
-            if [ -n "${FASEL_BUILD_DEFINES:-}" ] && [ -f "$FASEL_BUILD_DEFINES" ]; then
-              rm -f "$FASEL_BUILD_DEFINES"
-            fi
       email:
         recipients:
           - mjeed@a7pluses.com
@@ -153,7 +108,6 @@ workflows:
     name: iOS signed App Store IPA
     max_build_duration: 120
     environment:
-      groups: [fasel_account]
       flutter: '3.41.9' # Keep CI aligned with the validated local SDK.
       xcode: latest
       cocoapods: default
@@ -168,7 +122,6 @@ workflows:
       - *get_packages
       - *analyze
       - *test
-      - *prepare_build_defines
 
       - name: Apply App Store provisioning profiles
         script: |
@@ -185,7 +138,6 @@ workflows:
           # Codemagic's workflow counter; marketing version stays in pubspec.yaml.
           flutter build ipa --release --no-pub \
             --build-number="$BUILD_NUMBER" \
-            --dart-define-from-file="$FASEL_BUILD_DEFINES" \
             --export-options-plist="$HOME/export_options.plist" \
             2>&1 | tee build/ci-logs/ios-build.log
           test -d build/ios/ipa
@@ -196,8 +148,6 @@ workflows:
       - /tmp/xcodebuild_logs/*.log
       - build/ios/archive/Runner.xcarchive/dSYMs/*.dSYM
     publishing:
-      scripts:
-        - *cleanup_build_defines
       email:
         recipients:
           - mjeed@a7pluses.com
