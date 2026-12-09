@@ -1,12 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 
+/// MJ TV wordmark: a quiet film-frame mark with a cut-out play shape.
 class MjFaselLogo extends StatelessWidget {
   const MjFaselLogo({
     super.key,
     this.width = 200,
-    this.markRadius = 0,
-    this.creativeMark = false,
+    this.markRadius = 12,
+    this.creativeMark = true,
   });
 
   final double width;
@@ -16,11 +17,8 @@ class MjFaselLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final mark = creativeMark
-        ? _CreativeMjMark(radius: markRadius)
-        : ClipRRect(
-            borderRadius: BorderRadius.circular(markRadius),
-            child: const Image(image: AssetImage('assets/images/icon.png')),
-          );
+        ? _FaselMark(radius: markRadius)
+        : _FaselMark(radius: markRadius);
 
     return Semantics(
       label: 'MJ TV',
@@ -31,22 +29,21 @@ class MjFaselLogo extends StatelessWidget {
         child: FittedBox(
           fit: BoxFit.scaleDown,
           child: Row(
-            textDirection: TextDirection.ltr,
+            textDirection: TextDirection.rtl,
             children: [
-              SizedBox.square(dimension: 60, child: mark),
-              const SizedBox(width: 12),
               const Text(
-                'TV',
-                textDirection: TextDirection.ltr,
+                'MJ TV',
+                textDirection: TextDirection.rtl,
                 style: TextStyle(
                   color: AppColors.textPrimary,
                   fontFamily: 'ThmanyahSans',
-                  fontSize: 41,
-                  fontWeight: FontWeight.w900,
-                  letterSpacing: 1.2,
+                  fontSize: 42,
+                  fontWeight: FontWeight.w600,
                   height: 1,
                 ),
               ),
+              const SizedBox(width: 14),
+              SizedBox.square(dimension: 60, child: mark),
             ],
           ),
         ),
@@ -55,57 +52,64 @@ class MjFaselLogo extends StatelessWidget {
   }
 }
 
-class _CreativeMjMark extends StatelessWidget {
-  const _CreativeMjMark({required this.radius});
+class _FaselMark extends StatelessWidget {
+  const _FaselMark({required this.radius});
 
   final double radius;
 
   @override
   Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: const Color(0xFFFFC107),
-      borderRadius: BorderRadius.circular(radius),
-    ),
-    child: const CustomPaint(
-      painter: _MjMonogramPainter(),
-      size: Size.square(60),
-    ),
-  );
+        decoration: BoxDecoration(
+          color: AppColors.primary,
+          borderRadius: BorderRadius.circular(radius),
+        ),
+        child: const CustomPaint(painter: _FaselMarkPainter()),
+      );
 }
 
-class _MjMonogramPainter extends CustomPainter {
-  const _MjMonogramPainter();
+class _FaselMarkPainter extends CustomPainter {
+  const _FaselMarkPainter();
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.save();
-    canvas.scale(size.width / 60, size.height / 60);
-
     final ink = Paint()
-      ..color = const Color(0xFF111111)
+      ..color = AppColors.background
+      ..style = PaintingStyle.fill;
+    final line = Paint()
+      ..color = AppColors.background
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 6
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
 
-    final m = Path()
-      ..moveTo(10, 43)
-      ..lineTo(10, 17)
-      ..lineTo(20, 29)
-      ..lineTo(30, 17)
-      ..lineTo(30, 43);
-    canvas.drawPath(m, ink);
+    final left = size.width * .25;
+    final right = size.width * .75;
+    final top = size.height * .23;
+    final bottom = size.height * .77;
 
-    final j = Path()
-      ..moveTo(39, 17)
-      ..lineTo(50, 17)
-      ..lineTo(50, 35)
-      ..cubicTo(50, 45, 39, 47, 38, 40);
-    canvas.drawPath(j, ink);
+    // Film-frame spine and two clean bars form a recognizable F.
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTRB(left, top, left + 5, bottom),
+        const Radius.circular(2),
+      ),
+      ink,
+    );
+    canvas.drawLine(Offset(left + 2, top + 1), Offset(right, top + 1), line);
+    canvas.drawLine(
+      Offset(left + 2, size.height * .49),
+      Offset(size.width * .64, size.height * .49),
+      line,
+    );
 
-    canvas.restore();
+    // A small play cut-out gives the mark its streaming cue.
+    final play = Path()
+      ..moveTo(size.width * .62, size.height * .60)
+      ..lineTo(size.width * .62, size.height * .78)
+      ..lineTo(size.width * .80, size.height * .69)
+      ..close();
+    canvas.drawPath(play, ink);
   }
 
   @override
-  bool shouldRepaint(covariant _MjMonogramPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _FaselMarkPainter oldDelegate) => false;
 }

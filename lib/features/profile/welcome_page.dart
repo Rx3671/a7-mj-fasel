@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fasel_plus/core/theme/design_system.dart';
+import 'package:fasel_plus/core/widgets/mj_fasel_logo.dart';
 
 /// First-run introduction.
 ///
@@ -77,31 +78,13 @@ class WelcomePage extends StatelessWidget {
                       physics: const BouncingScrollPhysics(),
                       children: [
                         // Brand row
-                        Row(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(9),
-                              child: Image.asset(
-                                'assets/images/icon.png',
-                                width: 34,
-                                height: 34,
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-                            const SizedBox(width: 11),
-                            const Text(
-                              'MJ TV',
-                              style: TextStyle(
-                                color: Color(0xFFC7C7CC),
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.9,
-                                fontFamily: 'ThmanyahSans',
-                              ),
-                            ),
-                          ],
+                        Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: MjFaselLogo(width: 126, markRadius: 8),
                         ),
-                        const SizedBox(height: 30),
+                        const SizedBox(height: 24),
+                        const _AppPreviewBanner(),
+                        const SizedBox(height: 26),
 
                         // Lead
                         const Text(
@@ -250,7 +233,7 @@ class WelcomePage extends StatelessWidget {
                       ),
                       const SizedBox(height: 12),
                       Text(
-                        'المحتوى من فاصل',
+                        'المحتوى من MJ TV',
                         style: TextStyle(
                           color: AppColors.textMuted.withValues(alpha: 0.9),
                           fontSize: 10.5,
@@ -310,6 +293,132 @@ class WelcomePage extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _AppPreviewBanner extends StatelessWidget {
+  const _AppPreviewBanner();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 186,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        textDirection: TextDirection.ltr,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            flex: 5,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xFF20242A),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: const BoxDecoration(
+                                  color: AppColors.primary,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              const Text(
+                                'متابعة المشاهدة',
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontFamily: 'ThmanyahSans',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Spacer(),
+                          const Text(
+                            'الحلقة الأخيرة',
+                            style: TextStyle(
+                              color: AppColors.textSecondary,
+                              fontFamily: 'ThmanyahSans',
+                              fontSize: 10,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Container(
+                            height: 5,
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 3,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: const Color(0xFF171A1F),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFF303640)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    const Icon(CupertinoIcons.bookmark_fill, color: AppColors.primary, size: 18),
+                    const Spacer(),
+                    const Text(
+                      'قائمتي',
+                      textDirection: TextDirection.rtl,
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontFamily: 'ThmanyahSans',
+                        fontSize: 15,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'كل ما حفظته',
+                      textDirection: TextDirection.rtl,
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontFamily: 'ThmanyahSans',
+                        fontSize: 10,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
         ],

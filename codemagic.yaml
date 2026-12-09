@@ -2,12 +2,10 @@
 # Visual-editor build arguments do not configure these workflows.
 # Unsigned IPAs must be signed separately before installation on a device.
 #
-# Optional secret environment variables (configure in Codemagic, never here):
-# FASEL_ACCOUNT_EMAIL and FASEL_ACCOUNT_PASSWORD. Supply both or neither.
-# To use them, create a secret variable group named fasel_account in Codemagic
-# and uncomment environment.groups below for the workflow that needs it.
-# Do not expose that group to untrusted pull requests.
-# Without them, compilation works but the transport account cannot sign in.
+# Required Codemagic secret environment variables (configure in Codemagic, never here):
+# FASEL_ACCOUNT_EMAIL and FASEL_ACCOUNT_PASSWORD.
+# Create a secret variable group named fasel_account and keep it private.
+# Both iOS workflows attach this group and fail before building if either value is missing.
 # Values are embedded in the compiled app; dart-define is not a secret vault.
 #
 # ios-release is manual-only. First upload an App Store distribution certificate
@@ -19,7 +17,7 @@ workflows:
     name: iOS unsigned IPA
     max_build_duration: 90
     environment:
-      # groups: [fasel_account] # Optional; create this secret group first.
+      groups: [fasel_account]
       flutter: '3.41.9' # Keep CI aligned with the validated local SDK.
       xcode: latest
       cocoapods: default
@@ -71,7 +69,7 @@ workflows:
           flutter test --no-pub 2>&1 | tee build/ci-logs/tests.log
 
       - &prepare_build_defines
-        name: Prepare optional account build values
+        name: Prepare required content-service credentials
         script: |
           set -euo pipefail
           cd "$CM_BUILD_DIR"
@@ -85,8 +83,12 @@ workflows:
 
           email = os.environ.get("FASEL_ACCOUNT_EMAIL", "")
           password = os.environ.get("FASEL_ACCOUNT_PASSWORD", "")
-          if bool(email) != bool(password):
-              raise SystemExit("Configure both account environment variables, or neither.")
+          if not email or not password:
+              raise SystemExit(
+                   "Missing FASEL_ACCOUNT_EMAIL or FASEL_ACCOUNT_PASSWORD in the "
+                   "Codemagic fasel_account secret group. Refusing to build an IPA "
+                   "that cannot connect to the content service."
+               )
           path = Path(os.environ["DEFINES_DIR"]) / "account.json"
           path.write_text(json.dumps({
               "FASEL_ACCOUNT_EMAIL": email,
@@ -151,7 +153,7 @@ workflows:
     name: iOS signed App Store IPA
     max_build_duration: 120
     environment:
-      # groups: [fasel_account] # Optional; create this secret group first.
+      groups: [fasel_account]
       flutter: '3.41.9' # Keep CI aligned with the validated local SDK.
       xcode: latest
       cocoapods: default

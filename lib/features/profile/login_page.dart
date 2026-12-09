@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
@@ -14,6 +13,8 @@ import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/core/widgets/tv_text_field.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
+import 'package:fasel_plus/core/theme/design_system.dart';
+import 'package:fasel_plus/core/config/fixed_account.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class LoginPage extends StatefulWidget {
@@ -169,10 +170,15 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         if (!mounted || currentLoadId != _loginLoadId) return;
         setState(() => _isLoading = false);
         if (!bridgeReady) {
+          final configured = FixedAccount.email.trim().isNotEmpty &&
+              FixedAccount.password.isNotEmpty;
           _showErrorDialog(
-            title: 'تعذّر الاتصال بخدمة المحتوى',
-            message:
-                'يرجى التحقق من اتصال الإنترنت ثم إعادة تسجيل الدخول للمحاولة مجددًا.',
+            title: configured
+                ? 'تعذّر الاتصال بخدمة المحتوى'
+                : 'خدمة المحتوى غير مهيّأة',
+            message: configured
+                ? 'تحقق من اتصال الإنترنت ثم أعد المحاولة.'
+                : 'هذا الإصدار لا يحتوي على بيانات حساب المحتوى. أعد بناء التطبيق ببيانات FASEL_ACCOUNT_EMAIL و FASEL_ACCOUNT_PASSWORD.',
           );
           return;
         }
@@ -308,68 +314,116 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    if (_isCheckingAutoLogin) {
-      return _buildLoadingScreen();
-    }
+    if (_isCheckingAutoLogin) return _buildLoadingScreen();
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: AppColors.background,
       body: GestureDetector(
         onTap: () => FocusScope.of(context).unfocus(),
         child: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 500),
-              child: SingleChildScrollView(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 820;
+              return SingleChildScrollView(
                 padding: EdgeInsets.symmetric(
-                  horizontal: AppSizes.responsiveValue(context, 24, 40, 48),
+                  horizontal: wide ? 64 : 24,
+                  vertical: wide ? 44 : 28,
                 ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    // Logo with Animation
-                    ScaleTransition(
-                      scale: _logoScaleAnimation,
-                      child: _buildLogo(),
-                    ),
-                    const SizedBox(height: 36),
-
-                    // Form with Animation
-                    FadeTransition(
-                      opacity: _formFadeAnimation,
-                      child: SlideTransition(
-                        position: _formSlideAnimation,
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(24),
-                          child: BackdropFilter(
-                            filter: ImageFilter.blur(
-                              sigmaX: 16.0,
-                              sigmaY: 16.0,
-                            ),
-                            child: Container(
-                              padding: EdgeInsets.all(
-                                AppSizes.responsiveValue(context, 24, 32, 36),
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.4),
-                                borderRadius: BorderRadius.circular(24),
-                              ),
-                              child: _buildForm(),
-                            ),
-                          ),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight - 72),
+                  child: wide
+                      ? Row(
+                          textDirection: TextDirection.ltr,
+                          children: [
+                            Expanded(child: _buildBrandPanel()),
+                            const SizedBox(width: 72),
+                            SizedBox(width: 420, child: _buildLoginPanel()),
+                          ],
+                        )
+                      : Column(
+                          children: [
+                            _buildCompactBrand(),
+                            const SizedBox(height: 28),
+                            _buildLoginPanel(),
+                          ],
                         ),
-                      ),
-                    ),
-                  ],
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ),
     );
   }
+
+  Widget _buildBrandPanel() => Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ScaleTransition(scale: _logoScaleAnimation, child: _buildLogo()),
+          const SizedBox(height: 36),
+          const Text(
+            'مكانك لمشاهدة ما تحب',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontFamily: 'ThmanyahSans',
+              fontSize: 34,
+              fontWeight: FontWeight.w600,
+              height: 1.18,
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'سجّل دخولك للوصول إلى ملفك وقائمة المشاهدة.',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontFamily: 'ThmanyahSans',
+              fontSize: 17,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 44),
+          Container(
+            width: 260,
+            height: 4,
+            decoration: BoxDecoration(
+              color: AppColors.primary,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ],
+      );
+
+  Widget _buildCompactBrand() => Column(
+        children: [
+          ScaleTransition(scale: _logoScaleAnimation, child: _buildLogo()),
+          const SizedBox(height: 14),
+          const Text(
+            'سجّل دخولك للمتابعة',
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontFamily: 'ThmanyahSans',
+              fontSize: 16,
+            ),
+          ),
+        ],
+      );
+
+  Widget _buildLoginPanel() => FadeTransition(
+        opacity: _formFadeAnimation,
+        child: SlideTransition(
+          position: _formSlideAnimation,
+          child: Container(
+            padding: const EdgeInsets.all(28),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: _buildForm(),
+          ),
+        ),
+      );
 
   Widget _buildLoadingScreen() {
     return Scaffold(
@@ -571,19 +625,21 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
               behavior: HitTestBehavior.opaque,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Text(
-                  'دق علينا 🤙',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    fontFamily: 'ThmanyahSans',
-                    fontFamilyFallback: [
-                      'Apple Color Emoji',
-                      'Segoe UI Emoji',
-                      'Noto Color Emoji',
-                    ],
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: const [
+                    Icon(CupertinoIcons.chat_bubble_text, color: AppColors.primary, size: 16),
+                    SizedBox(width: 6),
+                    Text(
+                      'تواصل مع الدعم',
+                      style: TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: 'ThmanyahSans',
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
