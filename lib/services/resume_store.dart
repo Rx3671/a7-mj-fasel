@@ -398,71 +398,22 @@ class ResumeStore {
   /// Everything unfinished, newest first — the continue-watching list.
   static Future<List<ResumeEntry>> all() async {
     final entries = await _read();
-    final now = DateTime.now();
     final list =
         entries.values
             .where((e) => e.positionMs >= minMs && !e.isFinished)
-            .where((e) => now.difference(e.updatedAt) <= resumeRetention)
             .toList()
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return list;
   }
 
   /// Includes removal records so a stale device cannot restore deleted progress.
-  static Future<List<ResumeEntry>> forSync() async {
-    final cutoff = DateTime.now().subtract(resumeRetention);
-    return (await _read()).values
-        .where((entry) => entry.updatedAt.isAfter(cutoff))
-        .toList();
-  }
+  static Future<List<ResumeEntry>> forSync() async =>
+      (await _read()).values.toList();
 
-  /// Drops entries past their retention window.
-  ///
-  /// Run on app start and before the list screens read, so storage stays small
-  /// without a background job. Returns how many entries were removed.
-  static Future<int> purgeExpired() => _mutate(() async {
-    final now = DateTime.now();
-    var removed = 0;
-
-    final entries = await _read();
-    final keptEntries = <String, ResumeEntry>{};
-    entries.forEach((key, entry) {
-      if (now.difference(entry.updatedAt) > resumeRetention) {
-        removed++;
-      } else {
-        keptEntries[key] = entry;
-      }
-    });
-    if (keptEntries.length != entries.length) await _write(keptEntries);
-
-    final finishedKey = AccountDataScope.key(_kFinished);
-    final prefs = await SharedPreferences.getInstance();
-    final raw = prefs.getString(finishedKey);
-    if (raw != null && raw.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map) {
-          final kept = <String, dynamic>{};
-          decoded.forEach((k, v) {
-            if (v is! Map) return;
-            final e = ResumeEntry.fromJson(Map<String, dynamic>.from(v));
-            if (e == null) return;
-            if (now.difference(e.updatedAt) > finishedRetention) {
-              removed++;
-            } else {
-              kept[k.toString()] = v;
-            }
-          });
-          if (kept.length != decoded.length) {
-            await prefs.setString(finishedKey, jsonEncode(kept));
-          }
-        }
-      } catch (_) {
-        // Corrupt finished store; leave it for the next write to repair.
-      }
-    }
-    return removed;
-  });
+  /// Local history is retained indefinitely. This method remains as a no-op for
+  /// compatibility with older callers; only an explicit user/account action may
+  /// remove local records.
+  static Future<int> purgeExpired() async => 0;
   static Future<void> remove(String key, {bool syncCloud = true}) =>
       _mutate(() => _remove(key, syncCloud: syncCloud));
 
@@ -516,16 +467,8 @@ class ResumeStore {
 
   static const String _kFinished = 'finished_entries';
 
-  /// Retention for continue-watching entries: purged after this long without
-  /// a play, so the local store (and its cloud mirror) does not grow forever.
-  static const Duration resumeRetention = Duration(days: 35);
-
-  /// Retention for finished titles.
-  static const Duration finishedRetention = Duration(days: 20);
-
-  /// Human-readable retention, for the list screens' notice label.
-  static int get resumeRetentionDays => resumeRetention.inDays;
-  static int get finishedRetentionDays => finishedRetention.inDays;
+  /// Local playback history has no automatic age-based deletion. Records remain
+  /// until the viewer explicitly removes them or changes/deletes the account.
 
   /// Marks a title as finished and drops its resume point.
   ///
@@ -666,11 +609,10 @@ class ResumeStore {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return {};
       final entries = <String, ResumeEntry>{};
-      final cutoff = DateTime.now().subtract(finishedRetention);
       decoded.forEach((k, v) {
         if (v is! Map) return;
         final e = ResumeEntry.fromJson(Map<String, dynamic>.from(v));
-        if (e != null && e.updatedAt.isAfter(cutoff)) entries[e.key] = e;
+        if (e != null) entries[e.key] = e;
       });
       return entries;
     } catch (_) {

@@ -8,10 +8,12 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:flutter/foundation.dart' show debugPrint, defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show debugPrint, defaultTargetPlatform, visibleForTesting;
 
 import 'package:fasel_plus/firebase_options.dart';
 import 'package:fasel_plus/services/account_data_scope.dart';
+import 'package:fasel_plus/services/last_sync_stamp.dart';
 import 'package:fasel_plus/services/playback_sync_policy.dart';
 import 'package:fasel_plus/services/playback_sync_queue.dart';
 import 'package:fasel_plus/services/resume_store.dart';
@@ -60,6 +62,11 @@ class CloudAccount {
 
   /// Hidden operator mode: write locally only, no Firebase traffic.
   bool _localMode = false;
+
+  /// Wall-clock record of the last completed sync, persisted per account so
+  /// page entries inside the refresh gap reuse local data without a read.
+  @visibleForTesting
+  LastSyncStamp lastSyncStamp = FileLastSyncStamp();
 
   void setLocalMode(bool enabled) {
     _localMode = enabled;
@@ -626,7 +633,7 @@ class CloudAccount {
     // items added on another device are merged into the local store before the
     // write, and playback records still resolve newest-wins by `updatedAt`.
     try {
-      await hydrateLocal();
+      await hydrateLocal(force: true);
     } catch (e) {
       debugPrint('[Cloud] reconcile pull failed: $e');
     }
@@ -842,16 +849,28 @@ class CloudAccount {
         }
         final remoteResume = _playbackRows(data?['resume']).toList();
         final remoteFinished = _playbackRows(data?['finished']).toList();
+        final resumeClearAt = await _cloudClearAt(_kCloudResumeClearedAt);
+        final finishedClearAt = await _cloudClearAt(_kCloudFinishedClearedAt);
+        final cloudResume = resume
+            .where(
+              (entry) =>
+                  resumeClearAt == null ||
+                  entry.updatedAt.toUtc().isAfter(resumeClearAt),
+            )
+            .toList();
+        final cloudFinished = finished
+            .where(
+              (entry) =>
+                  finishedClearAt == null ||
+                  entry.updatedAt.toUtc().isAfter(finishedClearAt),
+            )
+            .toList();
         final mergedResume = _mergePlayback(
           remoteResume,
-          resume,
-          ResumeStore.resumeRetention,
+          cloudResume,
+          retention: _cloudResumeRetention,
         );
-        final mergedFinished = _mergePlayback(
-          remoteFinished,
-          finished,
-          ResumeStore.finishedRetention,
-        );
+        final mergedFinished = _mergePlayback(remoteFinished, cloudFinished);
         for (final entry in mergedFinished.values) {
           final progress = mergedResume[entry.key];
           if (!entry.isFinishedRemoval &&
@@ -897,6 +916,9 @@ class CloudAccount {
         _syncedWatchlistRevision = watchlistRevision;
       }
       await _rememberSyncedFingerprint(uid, uploadedFingerprint);
+      // The transaction read the fresh remote copy and merged ours: this also
+      // counts as a completed sync for the pull gate.
+      await lastSyncStamp.markSynced();
       _syncFailures = 0;
       debugPrint(
         '[Cloud] synced watchlist=${watchlist?.length ?? 0} '
@@ -928,6 +950,83 @@ class CloudAccount {
     }
   }
 
+  /// Removes selected playback lists from the cloud document. Local records are
+  /// kept; timestamp markers prevent an older local copy from being uploaded
+  /// again, while new playback created after the clear can still sync normally.
+  Future<void> clearPlayback({
+    required bool resume,
+    required bool finished,
+  }) async {
+    if (!resume && !finished) return;
+    if (!_enabled) throw StateError('Cloud storage is unavailable');
+    final user = auth.currentUser;
+    if (user == null || !_matchesLocalOwner(user.email)) {
+      throw StateError('No active cloud account');
+    }
+    final owner = AccountDataScope.owner;
+    if (owner == null) throw StateError('No active local account');
+    final uid = user.uid;
+    final doc = _doc(uid);
+    await firestore.runTransaction((transaction) async {
+      final snapshot = await transaction.get(doc);
+      final update = <String, Object?>{
+        'updatedAt': FieldValue.serverTimestamp(),
+        if (resume) 'resume': const <Map<String, dynamic>>[],
+        if (finished) 'finished': const <Map<String, dynamic>>[],
+      };
+      transaction.set(doc, update, SetOptions(merge: true));
+      if (!snapshot.exists) {
+        debugPrint('[Cloud] created playback-clear document for $owner');
+      }
+    });
+    final clearedAt = DateTime.now().toUtc().toIso8601String();
+    final prefs = await SharedPreferences.getInstance();
+    if (resume) {
+      await prefs.setString(
+        AccountDataScope.key(_kCloudResumeClearedAt),
+        clearedAt,
+      );
+    }
+    if (finished) {
+      await prefs.setString(
+        AccountDataScope.key(_kCloudFinishedClearedAt),
+        clearedAt,
+      );
+    }
+    debugPrint('[Cloud] cleared playback resume=$resume finished=$finished');
+  }
+
+  Future<DateTime?> _cloudClearAt(String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(AccountDataScope.key(key));
+    return raw == null ? null : DateTime.tryParse(raw)?.toUtc();
+  }
+
+  Future<bool> _pruneExpiredCloudResume(
+    DocumentReference<Map<String, dynamic>> doc,
+  ) async {
+    final cutoff = DateTime.now().toUtc().subtract(_cloudResumeRetention);
+    return firestore.runTransaction<bool>((transaction) async {
+      final snapshot = await transaction.get(doc);
+      final data = snapshot.data();
+      final rows = _playbackRows(data?['resume']).toList();
+      if (rows.isEmpty) return false;
+      final kept = rows.where((row) {
+        final entry = ResumeEntry.fromJson(row);
+        return entry != null && !entry.updatedAt.toUtc().isBefore(cutoff);
+      }).toList();
+      if (kept.length == rows.length) return false;
+      transaction.set(doc, {
+        'resume': kept,
+        'updatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      debugPrint(
+        '[Cloud] pruned ${rows.length - kept.length} continue-watching rows',
+      );
+      return true;
+    });
+  }
+
   /// Offline devices back off instead of retrying every minute forever.
   static Duration _retryDelay(int failures) {
     const steps = [
@@ -947,18 +1046,26 @@ class CloudAccount {
     }
   }
 
+  static const Duration _cloudResumeRetention = Duration(days: 35);
+  static const String _kCloudResumeClearedAt = 'cloud_resume_cleared_at';
+  static const String _kCloudFinishedClearedAt = 'cloud_finished_cleared_at';
+
   static Map<String, ResumeEntry> _mergePlayback(
     Object? remote,
-    List<ResumeEntry> local,
-    Duration retention,
-  ) {
+    List<ResumeEntry> local, {
+    Duration? retention,
+  }) {
     final merged = <String, ResumeEntry>{};
-    final cutoff = DateTime.now().subtract(retention);
+    final cutoff = retention == null
+        ? null
+        : DateTime.now().toUtc().subtract(retention);
     for (final entry in [
       ..._playbackRows(remote).map(ResumeEntry.fromJson).nonNulls,
       ...local,
     ]) {
-      if (entry.updatedAt.isBefore(cutoff)) continue;
+      if (cutoff != null && entry.updatedAt.toUtc().isBefore(cutoff)) {
+        continue;
+      }
       final existing = merged[entry.key];
       if (existing == null || entry.updatedAt.isAfter(existing.updatedAt)) {
         merged[entry.key] = entry;
@@ -997,11 +1104,16 @@ class CloudAccount {
   }
 
   /// Refresh playback on startup, sign-in, and return from the background.
-  Future<bool> hydratePlayback() => _playbackHydration ??= _refreshPlayback()
-      .whenComplete(() => _playbackHydration = null);
+  ///
+  /// Automatic entries (startup, background-resume) honour the last-sync gate;
+  /// [force] is for explicit refreshes like pull-to-refresh.
+  Future<bool> hydratePlayback({bool force = false}) =>
+      _playbackHydration ??= _refreshPlayback(
+        forced: force,
+      ).whenComplete(() => _playbackHydration = null);
 
-  Future<bool> _refreshPlayback() async {
-    final restored = await _hydrate(includeWatchlist: false);
+  Future<bool> _refreshPlayback({bool forced = false}) async {
+    final restored = await _hydrate(includeWatchlist: false, force: forced);
     await _seedPlaybackQueueOnce();
     if (_enabled &&
         auth.currentUser != null &&
@@ -1062,10 +1174,13 @@ class CloudAccount {
   }
 
   /// Pulls the three lists and hydrates the local stores. Called after sign-in.
-  Future<bool> hydrateLocal() async {
+  ///
+  /// Unless [force] is set, an entry within [DataRefreshPolicy.minPullGap] of
+  /// the last completed sync reuses the local stores and reads nothing.
+  Future<bool> hydrateLocal({bool force = false}) async {
     final pending = _playbackHydration;
     if (pending != null) await pending;
-    final hydration = _hydrate(includeWatchlist: true);
+    final hydration = _hydrate(includeWatchlist: true, force: force);
     _playbackHydration = hydration;
     try {
       final restored = await hydration;
@@ -1081,16 +1196,39 @@ class CloudAccount {
     }
   }
 
-  Future<bool> _hydrate({required bool includeWatchlist}) async {
+  Future<bool> _hydrate({
+    required bool includeWatchlist,
+    bool force = false,
+  }) async {
     if (_identitySwitching || !await init()) return false;
     final user = FirebaseAuth.instance.currentUser;
     if (user == null || !_matchesLocalOwner(user.email)) return false;
     final uid = user.uid;
     final dataOwner = AccountDataScope.owner;
     final identityRevision = _identityRevision;
+
+    // The last-sync gate: a pull this soon after a completed sync buys
+    // nothing (this device already holds that data), so keep the local copy.
+    // A failed stamp read reports null, which lets the pull through.
+    if (!force) {
+      final lastSync = await lastSyncStamp.lastSyncAt();
+      if (DataRefreshPolicy.shouldSkipPull(
+        lastSync: lastSync,
+        now: DateTime.now(),
+        forced: false,
+      )) {
+        debugPrint(
+          '[Cloud] pull skipped: last sync '
+          '${DateTime.now().difference(lastSync!).inMinutes} min ago',
+        );
+        return true;
+      }
+    }
+
     try {
-      final snap = await _doc(uid).get();
-      final data = snap.data();
+      final doc = _doc(uid);
+      final snap = await doc.get();
+      var data = snap.data();
       if (data == null ||
           _identitySwitching ||
           _identityRevision != identityRevision ||
@@ -1099,6 +1237,12 @@ class CloudAccount {
           !_matchesLocalOwner(auth.currentUser?.email)) {
         return false;
       }
+
+      // Cloud-only retention: old continue-watching rows are removed from
+      // Firestore even when this device has no local changes to upload.
+      final cloudPruned = await _pruneExpiredCloudResume(doc);
+      if (cloudPruned) data = (await doc.get()).data();
+      if (data == null) return false;
 
       if (includeWatchlist) {
         for (final json in _playbackRows(data['watchlist'])) {
@@ -1131,6 +1275,9 @@ class CloudAccount {
         }
         await ResumeStore.restore(raw);
       }
+      // The pull completed with a readable cloud copy: record it so the next
+      // page entry inside the gap stays local.
+      await lastSyncStamp.markSynced();
       debugPrint('[Cloud] hydrated local stores');
       return true;
     } catch (e) {

@@ -52,19 +52,13 @@ class _LocalListPageState extends State<LocalListPage> {
     LocalListMode.history => 'سجل المشاهدة فارغ',
   };
 
-  /// Retention notice for the lists that expire, in the user's language.
-  String? get _retentionNotice {
-    final resumeDays = ResumeStore.resumeRetentionDays;
-    final finishedDays = ResumeStore.finishedRetentionDays;
-    return switch (widget.mode) {
-      LocalListMode.continueWatching =>
-        'يُحذف تلقائياً بعد $resumeDays يوماً من آخر مشاهدة',
-      LocalListMode.finished => 'يُحذف تلقائياً بعد $finishedDays يوماً',
-      LocalListMode.history =>
-        'المتابعة تُحذف بعد $resumeDays يوماً، والمكتمل بعد $finishedDays يوماً',
-      LocalListMode.watchlist => null,
-    };
-  }
+  /// Local playback records are retained until the viewer removes them.
+  String? get _retentionNotice => switch (widget.mode) {
+    LocalListMode.continueWatching => 'تُحفظ محليًا حتى تحذفها يدويًا',
+    LocalListMode.finished => 'تُحفظ محليًا حتى تحذفها يدويًا',
+    LocalListMode.history => 'تُحفظ السجلات محليًا حتى تحذفها يدويًا',
+    LocalListMode.watchlist => null,
+  };
 
   Widget _noticeBar(String text) {
     return Container(
@@ -78,11 +72,7 @@ class _LocalListPageState extends State<LocalListPage> {
       ),
       child: Row(
         children: [
-          const Icon(
-            CupertinoIcons.time,
-            size: 14,
-            color: AppColors.textMuted,
-          ),
+          const Icon(CupertinoIcons.time, size: 14, color: AppColors.textMuted),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
@@ -226,7 +216,8 @@ class _LocalListPageState extends State<LocalListPage> {
   String _resumeLabel(ResumeEntry e) {
     final pos = Duration(milliseconds: e.positionMs);
     final m = pos.inMinutes;
-    final clock = '${m.toString().padLeft(2, '0')}:'
+    final clock =
+        '${m.toString().padLeft(2, '0')}:'
         '${(pos.inSeconds % 60).toString().padLeft(2, '0')}';
     final ep = _episodeLabel(e.season, e.episode);
     return ep.isEmpty ? 'توقّفت عند $clock' : '$ep • توقّفت عند $clock';
@@ -320,85 +311,85 @@ class _LocalListPageState extends State<LocalListPage> {
         onTap: () => _open(row),
         behavior: HitTestBehavior.opaque,
         child: Row(
-        children: [
-          SizedBox(
-            width: 64,
-            height: 92,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: ColoredBox(
-                    color: AppColors.surface,
-                    child: AppCachedImage(
-                      imageUrl: row.poster ?? '',
-                      fit: BoxFit.contain,
-                    ),
-                  ),
-                ),
-                // Removes this item from the history/continue list.
-                Positioned(
-                  top: -6,
-                  left: -6,
-                  child: GestureDetector(
-                    onTap: () => _delete(row),
-                    child: Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.75),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        CupertinoIcons.xmark,
-                        color: Colors.white,
-                        size: 12,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  row.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: Colors.white, fontSize: 15),
-                ),
-                if (row.subtitle.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    row.subtitle,
-                    style: const TextStyle(
-                      color: Colors.white54,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-                if (row.progress != null) ...[
-                  const SizedBox(height: 8),
+          children: [
+            SizedBox(
+              width: 64,
+              height: 92,
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
                   ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: LinearProgressIndicator(
-                      value: row.progress,
-                      minHeight: 4,
-                      backgroundColor: Colors.white12,
-                      valueColor: const AlwaysStoppedAnimation(
-                        AppColors.primary,
+                    borderRadius: BorderRadius.circular(8),
+                    child: ColoredBox(
+                      color: AppColors.surface,
+                      child: AppCachedImage(
+                        imageUrl: row.poster ?? '',
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                  ),
+                  // Removes this item from the history/continue list.
+                  Positioned(
+                    top: -6,
+                    left: -6,
+                    child: GestureDetector(
+                      onTap: () => _delete(row),
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.75),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          CupertinoIcons.xmark,
+                          color: Colors.white,
+                          size: 12,
+                        ),
                       ),
                     ),
                   ),
                 ],
-              ],
+              ),
             ),
-          ),
-        ],
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    row.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 15),
+                  ),
+                  if (row.subtitle.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      row.subtitle,
+                      style: const TextStyle(
+                        color: Colors.white54,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                  if (row.progress != null) ...[
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: row.progress,
+                        minHeight: 4,
+                        backgroundColor: Colors.white12,
+                        valueColor: const AlwaysStoppedAnimation(
+                          AppColors.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );

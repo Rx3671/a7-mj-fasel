@@ -866,7 +866,7 @@ class _HomeContentState extends State<_HomeContent>
         widget.service.invalidateCataloguePage('home');
         await Future.wait([
           _initializeData(),
-          CloudAccount.instance.hydratePlayback(),
+          CloudAccount.instance.hydratePlayback(force: true),
         ]);
       },
       child: ListView.builder(

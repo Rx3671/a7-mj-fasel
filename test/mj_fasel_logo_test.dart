@@ -37,7 +37,13 @@ void main() {
     );
 
     expect(find.byType(Image), findsNothing);
-    expect(find.byType(CustomPaint), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(DecoratedBox),
+        matching: find.byType(CustomPaint),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('MJ TV'), findsOneWidget);
   });
 }

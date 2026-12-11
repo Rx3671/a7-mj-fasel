@@ -13,7 +13,6 @@ import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/core/widgets/tv_text_field.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
-import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/config/fixed_account.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -90,8 +89,8 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     super.dispose();
   }
 
-  /// WhatsApp support chat for the store.
-  static const String supportChatUrl = 'https://wa.me/966563888398';
+  /// MJ TV support team on Telegram.
+  static const String supportChatUrl = 'https://t.me/pzll0';
 
   Future<void> _openSupportChat() async {
     final uri = Uri.parse(supportChatUrl);
@@ -107,7 +106,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     TopNotification.show(
       context,
       title: 'الدعم',
-      message: 'تعذّر فتح واتساب على هذا الجهاز',
+      message: 'تعذّر فتح تلغرام على هذا الجهاز',
       type: NotificationType.error,
     );
   }
@@ -170,7 +169,8 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         if (!mounted || currentLoadId != _loginLoadId) return;
         setState(() => _isLoading = false);
         if (!bridgeReady) {
-          final configured = FixedAccount.email.trim().isNotEmpty &&
+          final configured =
+              FixedAccount.email.trim().isNotEmpty &&
               FixedAccount.password.isNotEmpty;
           _showErrorDialog(
             title: configured
@@ -330,7 +330,9 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                   vertical: wide ? 44 : 28,
                 ),
                 child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight - 72),
+                  constraints: BoxConstraints(
+                    minHeight: constraints.maxHeight - 72,
+                  ),
                   child: wide
                       ? Row(
                           textDirection: TextDirection.ltr,
@@ -357,73 +359,73 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   }
 
   Widget _buildBrandPanel() => Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ScaleTransition(scale: _logoScaleAnimation, child: _buildLogo()),
-          const SizedBox(height: 36),
-          const Text(
-            'مكانك لمشاهدة ما تحب',
-            style: TextStyle(
-              color: AppColors.textPrimary,
-              fontFamily: 'ThmanyahSans',
-              fontSize: 34,
-              fontWeight: FontWeight.w600,
-              height: 1.18,
-            ),
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'سجّل دخولك للوصول إلى ملفك وقائمة المشاهدة.',
-            style: TextStyle(
-              color: AppColors.textSecondary,
-              fontFamily: 'ThmanyahSans',
-              fontSize: 17,
-              height: 1.45,
-            ),
-          ),
-          const SizedBox(height: 44),
-          Container(
-            width: 260,
-            height: 4,
-            decoration: BoxDecoration(
-              color: AppColors.primary,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-        ],
-      );
+    mainAxisAlignment: MainAxisAlignment.center,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      ScaleTransition(scale: _logoScaleAnimation, child: _buildLogo()),
+      const SizedBox(height: 36),
+      const Text(
+        'مكانك لمشاهدة ما تحب',
+        style: TextStyle(
+          color: AppColors.textPrimary,
+          fontFamily: 'ThmanyahSans',
+          fontSize: 34,
+          fontWeight: FontWeight.w600,
+          height: 1.18,
+        ),
+      ),
+      const SizedBox(height: 12),
+      const Text(
+        'سجّل دخولك للوصول إلى ملفك وقائمة المشاهدة.',
+        style: TextStyle(
+          color: AppColors.textSecondary,
+          fontFamily: 'ThmanyahSans',
+          fontSize: 17,
+          height: 1.45,
+        ),
+      ),
+      const SizedBox(height: 44),
+      Container(
+        width: 260,
+        height: 4,
+        decoration: BoxDecoration(
+          color: AppColors.primary,
+          borderRadius: BorderRadius.circular(2),
+        ),
+      ),
+    ],
+  );
 
   Widget _buildCompactBrand() => Column(
-        children: [
-          ScaleTransition(scale: _logoScaleAnimation, child: _buildLogo()),
-          const SizedBox(height: 14),
-          const Text(
-            'سجّل دخولك للمتابعة',
-            style: TextStyle(
-              color: AppColors.textSecondary,
-              fontFamily: 'ThmanyahSans',
-              fontSize: 16,
-            ),
-          ),
-        ],
-      );
+    children: [
+      ScaleTransition(scale: _logoScaleAnimation, child: _buildLogo()),
+      const SizedBox(height: 14),
+      const Text(
+        'سجّل دخولك للمتابعة',
+        style: TextStyle(
+          color: AppColors.textSecondary,
+          fontFamily: 'ThmanyahSans',
+          fontSize: 16,
+        ),
+      ),
+    ],
+  );
 
   Widget _buildLoginPanel() => FadeTransition(
-        opacity: _formFadeAnimation,
-        child: SlideTransition(
-          position: _formSlideAnimation,
-          child: Container(
-            padding: const EdgeInsets.all(28),
-            decoration: BoxDecoration(
-              color: AppColors.surface,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: _buildForm(),
-          ),
+    opacity: _formFadeAnimation,
+    child: SlideTransition(
+      position: _formSlideAnimation,
+      child: Container(
+        padding: const EdgeInsets.all(28),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: AppColors.border),
         ),
-      );
+        child: _buildForm(),
+      ),
+    ),
+  );
 
   Widget _buildLoadingScreen() {
     return Scaffold(
@@ -602,7 +604,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         // has no emoji glyph, so the fallback list is explicit — without it the
         // character can render as a hollow box.
         //
-        // Tapping it opens the store's WhatsApp support chat.
+        // Tapping it opens MJ TV support on Telegram.
         //
         // Two different roles on one line: the question is a muted caption, the
         // call to action is a white link like «إنشاء حساب» and is the only part
@@ -628,7 +630,11 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: const [
-                    Icon(CupertinoIcons.chat_bubble_text, color: AppColors.primary, size: 16),
+                    Icon(
+                      CupertinoIcons.chat_bubble_text,
+                      color: AppColors.primary,
+                      size: 16,
+                    ),
                     SizedBox(width: 6),
                     Text(
                       'تواصل مع الدعم',

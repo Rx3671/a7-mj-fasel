@@ -379,16 +379,21 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                       _buildIconBtn(
                         CupertinoIcons.settings,
                         _showQualitySelector,
+                        label: 'إعدادات الفيديو',
                       ),
                       _buildIconBtn(CupertinoIcons.lock_open, () {
                         setState(() {
                           _isLocked = true;
                           _showControls = false;
                         });
-                      }),
+                      }, label: 'قفل عناصر التحكم'),
                       // Stream frame mode beside the lock: original stays the
                       // default, this only cycles cover/stretch on request.
-                      _buildIconBtn(_videoFitMode.icon, _cycleVideoFit),
+                      _buildIconBtn(
+                        _videoFitMode.icon,
+                        _cycleVideoFit,
+                        label: 'ملء الشاشة: ${_videoFitMode.label}',
+                      ),
                     ],
                   ),
                   Row(
@@ -398,10 +403,12 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                         _buildIconBtn(
                           CupertinoIcons.forward_end_fill,
                           _playNextEpisode,
+                          label: 'الحلقة التالية',
                         ),
                       _buildIconBtn(
                         CupertinoIcons.cloud_download,
                         _showDownloadOptions,
+                        label: 'تنزيل الفيديو',
                       ),
                       if (!widget.isLocalPage)
                         _buildIconBtn(
@@ -409,6 +416,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                               ? CupertinoIcons.heart_fill
                               : CupertinoIcons.heart,
                           _toggleWatchlist,
+                          label: _inWatchlist
+                              ? 'حذف من قائمتي'
+                              : 'إضافة إلى قائمتي',
                         ),
                       // Episodes belong to series and anime only. A film has no
                       // seasons, so the button opened an empty sheet that just
@@ -417,6 +427,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                         _buildIconBtn(
                           CupertinoIcons.list_bullet,
                           _showEpisodesList,
+                          label: 'قائمة الحلقات',
                         ),
                     ],
                   ),
@@ -454,8 +465,11 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               iconSize: seekIconSize,
             ),
             SizedBox(width: gap),
-            GestureDetector(
-              onTap: _togglePlayPause,
+            _PlayerFocusAction(
+              onPressed: _togglePlayPause,
+              canRequestFocus: _showControls,
+              onFocusChanged: _onPlayerControlFocusChanged,
+              label: 'تشغيل أو إيقاف مؤقت',
               child: Container(
                 width: mainBtnSize,
                 height: mainBtnSize,
@@ -563,7 +577,10 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                       // RTL: the total runtime is the starting side (right) and
                       // the elapsed time closes the row on the left.
                       Text(
-                        _formatDuration(duration),
+                        duration > Duration.zero
+                            ? _formatDuration(duration)
+                            : '--:--',
+                        textDirection: TextDirection.ltr,
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.5),
                           fontSize: 13,
@@ -584,6 +601,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                                 )
                               : position,
                         ),
+                        textDirection: TextDirection.ltr,
                         style: TextStyle(
                           color: Colors.white.withValues(alpha: 0.9),
                           fontSize: 13,
@@ -602,6 +620,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                             ? CupertinoIcons.speaker_2_fill
                             : CupertinoIcons.speaker_slash_fill,
                         _toggleVolume,
+                        label: _currentVolume > 0 ? 'كتم الصوت' : 'تشغيل الصوت',
                       ),
                       const SizedBox(width: 14),
                       _buildIconBtn(
@@ -609,10 +628,20 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                             ? Icons.cast_connected
                             : Icons.cast,
                         _showCastDeviceSelector,
+                        label: 'اختيار جهاز البث',
                       ),
+                      if (Platform.isIOS)
+                        const SizedBox(
+                          width: 44,
+                          height: 44,
+                          child: AirPlayRoutePicker(),
+                        ),
                       if (_playbackSpeed != 1.0)
-                        GestureDetector(
-                          onTap: _showSpeedSelector,
+                        _PlayerFocusAction(
+                          onPressed: _showSpeedSelector,
+                          canRequestFocus: _showControls,
+                          onFocusChanged: _onPlayerControlFocusChanged,
+                          label: 'سرعة التشغيل ${_playbackSpeed}x',
                           child: Container(
                             margin: const EdgeInsets.only(left: 4),
                             padding: const EdgeInsets.symmetric(
@@ -656,122 +685,134 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       builder: (context, constraints) {
         final barWidth = constraints.maxWidth;
 
-        return GestureDetector(
-          onHorizontalDragStart: (details) {
-            _isSeeking = true;
-            _onSeekInteractionStarted();
-            final fraction = (details.localPosition.dx / barWidth).clamp(
-              0.0,
-              1.0,
-            );
-            setState(() => _seekPosition = fraction);
-            _hideControlsTimer?.cancel();
-            _startSeekPreview();
-          },
-          onHorizontalDragUpdate: (details) {
-            final dx = details.localPosition.dx;
-            final fraction = (dx / barWidth).clamp(0.0, 1.0);
-            setState(() => _seekPosition = fraction);
-            unawaited(_previewSeekTo(fraction));
-          },
-          onHorizontalDragEnd: (_) {
-            if (duration.inMilliseconds > 0) {
-              final targetDuration = Duration(
-                milliseconds: (_seekPosition * duration.inMilliseconds).toInt(),
-              );
-              if (CastService().isCasting) {
-                CastService().seek(targetDuration);
-                _positionNotifier.value = targetDuration;
-              } else {
-                _controller?.seekTo(targetDuration);
-              }
-            }
-            _isSeeking = false;
-            // The last position under the thumb still needs its frame; drag
-            // updates are throttled and would otherwise leave an earlier one.
-            unawaited(_previewSeekTo(_seekPosition, force: true));
-            _endSeekPreview();
-            _startHideControlsTimer();
-          },
-          onTapDown: (details) {
-            _onSeekInteractionStarted();
-            if (duration.inMilliseconds > 0) {
-              final percent = (details.localPosition.dx / barWidth).clamp(
-                0.0,
-                1.0,
-              );
-              final targetDuration = Duration(
-                milliseconds: (percent * duration.inMilliseconds).toInt(),
-              );
-              if (CastService().isCasting) {
-                CastService().seek(targetDuration);
-                _positionNotifier.value = targetDuration;
-              } else {
-                _controller?.seekTo(targetDuration);
-              }
-            }
-          },
-          child: Container(
-            height: 28,
-            color: Colors.transparent, // to catch taps
-            child: Stack(
-              alignment: Alignment.centerLeft,
-              clipBehavior: Clip.none,
-              children: [
-                // 1. Background Track
-                Container(
-                  height: _isSeeking ? 5 : 4,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(100),
-                  ),
-                ),
-                // 2. Buffered Track
-                FractionallySizedBox(
-                  widthFactor: _getBufferedProgress(),
-                  child: Container(
+        return _PlayerSeekFocus(
+          canRequestFocus: _showControls && duration > Duration.zero,
+          onFocusChanged: _onPlayerControlFocusChanged,
+          onBackward: () => _seekRelative(-10),
+          onForward: () => _seekRelative(10),
+          child: GestureDetector(
+            onHorizontalDragStart: duration <= Duration.zero || barWidth <= 0
+                ? null
+                : (details) {
+                    _isSeeking = true;
+                    _onSeekInteractionStarted();
+                    final fraction = (details.localPosition.dx / barWidth)
+                        .clamp(0.0, 1.0);
+                    setState(() => _seekPosition = fraction);
+                    _hideControlsTimer?.cancel();
+                    _startSeekPreview();
+                  },
+            onHorizontalDragUpdate: duration <= Duration.zero || barWidth <= 0
+                ? null
+                : (details) {
+                    final dx = details.localPosition.dx;
+                    final fraction = (dx / barWidth).clamp(0.0, 1.0);
+                    setState(() => _seekPosition = fraction);
+                    unawaited(_previewSeekTo(fraction));
+                  },
+            onHorizontalDragEnd: duration <= Duration.zero || barWidth <= 0
+                ? null
+                : (_) {
+                    if (duration.inMilliseconds > 0) {
+                      final targetDuration = Duration(
+                        milliseconds: (_seekPosition * duration.inMilliseconds)
+                            .toInt(),
+                      );
+                      if (CastService().isCasting) {
+                        CastService().seek(targetDuration);
+                        _positionNotifier.value = targetDuration;
+                      } else {
+                        _controller?.seekTo(targetDuration);
+                      }
+                    }
+                    _isSeeking = false;
+                    // The last position under the thumb still needs its frame; drag
+                    // updates are throttled and would otherwise leave an earlier one.
+                    unawaited(_previewSeekTo(_seekPosition, force: true));
+                    _endSeekPreview();
+                    _startHideControlsTimer();
+                  },
+            onTapDown: duration <= Duration.zero || barWidth <= 0
+                ? null
+                : (details) {
+                    _onSeekInteractionStarted();
+                    if (duration.inMilliseconds > 0) {
+                      final percent = (details.localPosition.dx / barWidth)
+                          .clamp(0.0, 1.0);
+                      final targetDuration = Duration(
+                        milliseconds: (percent * duration.inMilliseconds)
+                            .toInt(),
+                      );
+                      if (CastService().isCasting) {
+                        CastService().seek(targetDuration);
+                        _positionNotifier.value = targetDuration;
+                      } else {
+                        _controller?.seekTo(targetDuration);
+                      }
+                    }
+                  },
+            child: Container(
+              height: 28,
+              color: Colors.transparent, // to catch taps
+              child: Stack(
+                alignment: Alignment.centerLeft,
+                clipBehavior: Clip.none,
+                children: [
+                  // 1. Background Track
+                  Container(
                     height: _isSeeking ? 5 : 4,
                     decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.35),
+                      color: Colors.white.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(100),
                     ),
                   ),
-                ),
-                // 3. Played Track — the one place the accent is allowed.
-                FractionallySizedBox(
-                  widthFactor: currentFraction,
-                  child: Container(
-                    height: _isSeeking ? 5 : 4,
-                    decoration: BoxDecoration(
-                      color: AppColors.primary,
-                      borderRadius: BorderRadius.circular(100),
+                  // 2. Buffered Track
+                  FractionallySizedBox(
+                    widthFactor: _getBufferedProgress(),
+                    child: Container(
+                      height: _isSeeking ? 5 : 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(100),
+                      ),
                     ),
                   ),
-                ),
-                // 4. Thumb Knob
-                Positioned(
-                  left: (currentFraction * barWidth) - (_isSeeking ? 8 : 6),
-                  child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
-                    width: _isSeeking ? 16 : 12,
-                    height: _isSeeking ? 16 : 12,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Color(0xFFFFFFFF),
+                  // 3. Played Track — the one place the accent is allowed.
+                  FractionallySizedBox(
+                    widthFactor: currentFraction,
+                    child: Container(
+                      height: _isSeeking ? 5 : 4,
+                      decoration: BoxDecoration(
+                        color: AppColors.primary,
+                        borderRadius: BorderRadius.circular(100),
+                      ),
                     ),
                   ),
-                ),
-                // 5. Frame preview above the thumb while scrubbing.
-                if (_isSeeking && _previewUrl != null)
+                  // 4. Thumb Knob
                   Positioned(
-                    left: ((currentFraction * barWidth) - 85).clamp(
-                      -8.0,
-                      barWidth - 162,
+                    left: (currentFraction * barWidth) - (_isSeeking ? 8 : 6),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 150),
+                      width: _isSeeking ? 16 : 12,
+                      height: _isSeeking ? 16 : 12,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Color(0xFFFFFFFF),
+                      ),
                     ),
-                    bottom: 30,
-                    child: _buildSeekPreview(duration),
                   ),
-              ],
+                  // 5. Frame preview above the thumb while scrubbing.
+                  if (_isSeeking && _previewUrl != null)
+                    Positioned(
+                      left: ((currentFraction * barWidth) - 85).clamp(
+                        -8.0,
+                        barWidth - 162,
+                      ),
+                      bottom: 30,
+                      child: _buildSeekPreview(duration),
+                    ),
+                ],
+              ),
             ),
           ),
         );
@@ -967,6 +1008,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   Future<void> _loadSeriesMetadataFromFaselPlus() async {
     final data = _watchData;
     if (data == null) return;
+    final loadId = _loadId;
 
     try {
       var titleUrl = data.titlePageUrl;
@@ -1008,17 +1050,18 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               .id,
         );
       }
-      if (!mounted) return;
+      if (!mounted || loadId != _loadId) return;
       if (seasons.isEmpty && episodes.isEmpty) return;
 
       setState(() {
-        _watchData = data.copyWith(
-          seasons: seasons.isEmpty ? data.seasons : seasons,
+        final current = _watchData ?? data;
+        _watchData = current.copyWith(
+          seasons: seasons.isEmpty ? current.seasons : seasons,
           // Keep the episode list the player already has: it belongs to the
           // season that is playing. The title page's list is usually season 1,
           // and swapping it in would show season 1's episodes under the season
           // the user is watching. Missing seasons are fetched on selection.
-          episodes: data.episodes.isNotEmpty ? data.episodes : episodes,
+          episodes: current.episodes.isNotEmpty ? current.episodes : episodes,
           titlePageUrl: titleUrl,
         );
       });
@@ -1454,9 +1497,13 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     final showQuality = !speedOnly && !widget.isLocalPage;
 
     try {
+      // Startup already resolved this item's signed links. Fetch full details
+      // at most once only when it did not include selectable renditions; never
+      // re-resolve the mirror every time the settings panel is opened.
       if (showQuality &&
-          ((_watchData?.qualities?.isEmpty ?? true) ||
-              (_watchData?.streamUrl ?? '').isEmpty)) {
+          !_qualityLinks.hasSpecificQualities &&
+          !_qualityLookupAttempted) {
+        _qualityLookupAttempted = true;
         setState(() => _panelLoading = true);
         try {
           await _ensureFullWatchData();
@@ -1467,16 +1514,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         }
       }
       if (!mounted) return;
-      final qualities = <String, String>{
-        if ((_watchData?.streamUrl ?? '').isNotEmpty)
-          'تلقائي': _watchData!.streamUrl!,
-      };
-      for (final entry
-          in (_watchData?.qualities ?? <String, String>{}).entries) {
-        if (entry.key.startsWith('_') || entry.value.trim().isEmpty) continue;
-        final label = entry.key.toLowerCase() == 'auto' ? 'تلقائي' : entry.key;
-        qualities[label] = entry.value;
-      }
+      final qualities = _qualityLinks.options;
       final active = _currentQualityLabel.toLowerCase() == 'auto'
           ? 'تلقائي'
           : _currentQualityLabel;
@@ -1517,7 +1555,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                     onTap: () {
                       Navigator.pop(sheetContext);
                       if (active != entry.key) {
-                        _changeQuality(entry.value, entry.key);
+                        _changeQuality(entry.key);
                       }
                     },
                   ),
@@ -2221,13 +2259,34 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   /// A cached URL for this item is used first, so a switch is immediate; only
   /// an unknown label asks the mirror again. The position and the playing state
   /// are captured before stopping and restored after the new stream is live.
-  void _changeQuality(String newUrl, String newLabel) async {
+  void _changeQuality(String newLabel) async {
     if (!mounted || _qualitySwitching) return;
-
     _qualitySwitching = true;
     final qualityLoadId = _loadId;
     final previousLabel = _currentQualityLabel;
     var hudScheduled = false;
+
+    // The sheet may have been open while a signature was renewed. Always read
+    // the current playback's link, never the stale URL captured by its widget.
+    // Only aged links require a network remint; the current stream keeps playing
+    // while that request is pending.
+    if (!await _refreshQualityLinksIfStale(qualityLoadId)) {
+      _qualitySwitching = false;
+      if (mounted && qualityLoadId == _loadId) {
+        _showQualityToast(newLabel, switched: false);
+      }
+      return;
+    }
+    if (!mounted || qualityLoadId != _loadId) {
+      _qualitySwitching = false;
+      return;
+    }
+    final newUrl = _qualityLinks.urlFor(newLabel);
+    if (newUrl == null || newUrl.isEmpty) {
+      _qualitySwitching = false;
+      _showQualityToast(newLabel, switched: false);
+      return;
+    }
 
     VideoLogger.log(PlayerOp.playback, 'Changing quality to: $newLabel');
 
@@ -2274,7 +2333,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
 
       await controller.initialize();
       if (!mounted || qualityLoadId != _loadId) {
-        // Superseded: a newer load owns _controller; release ours only.
+        // The replacing load may have already released this controller; only
+        // dispose it here if it still belongs to this switch.
+        if (identical(_controller, controller)) _disposeController(controller);
         _disposeController(oldController);
         return;
       }
@@ -2322,10 +2383,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
       // fine — exactly what happens on iOS, where the premium edge only serves the
       // master and the quality variant lives on a host the player cannot open.
       // Revert to auto instead of leaving the player on an error screen.
-      final auto =
-          _watchData?.qualities?['تلقائي'] ??
-          _watchData?.qualities?['auto'] ??
-          _watchData?.streamUrl;
+      final auto = _qualityLinks.autoUrl;
       var reverted = false;
       if (auto != null &&
           auto.isNotEmpty &&
@@ -2503,11 +2561,13 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   // ==============================================================
 
   Widget _buildSkipIntroButton() {
-    return GestureDetector(
-      onTap: () {
+    return _PlayerFocusAction(
+      onPressed: () {
         VideoLogger.log(PlayerOp.ui, 'Tapped Skip Intro');
         _skipIntro();
       },
+      label: 'تخطي المقدمة',
+      onFocusChanged: _onPlayerControlFocusChanged,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(12),
         child: BackdropFilter(
@@ -2562,11 +2622,13 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   }
 
   Widget _buildNextEpisodeButton() {
-    return GestureDetector(
-      onTap: () {
+    return _PlayerFocusAction(
+      onPressed: () {
         VideoLogger.log(PlayerOp.ui, 'Tapped Next Episode');
         _playNextEpisode();
       },
+      label: 'الحلقة التالية',
+      onFocusChanged: _onPlayerControlFocusChanged,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(10),
         child: BackdropFilter(
@@ -2770,10 +2832,20 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
   // REUSABLE WIDGETS
   // ==============================================================
 
-  Widget _buildIconBtn(IconData icon, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      behavior: HitTestBehavior.opaque,
+  void _onPlayerControlFocusChanged(bool focused) {
+    if (focused) {
+      _hideControlsTimer?.cancel();
+    } else if (_showControls) {
+      _startHideControlsTimer();
+    }
+  }
+
+  Widget _buildIconBtn(IconData icon, VoidCallback onTap, {String? label}) {
+    return _PlayerFocusAction(
+      onPressed: onTap,
+      canRequestFocus: _showControls,
+      onFocusChanged: _onPlayerControlFocusChanged,
+      label: label ?? 'خيار المشغل',
       child: SizedBox(
         width: 40 * context.uiScale,
         height: 40 * context.uiScale,
@@ -2796,8 +2868,13 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     // small on a tablet, and callers that pass an explicit size keep it.
     final circle = (size ?? 38) * context.uiScale;
     final glyph = (iconSize ?? 20) * context.uiScale;
-    return GestureDetector(
-      onTap: onTap,
+    return _PlayerFocusAction(
+      onPressed: onTap,
+      canRequestFocus: _showControls,
+      onFocusChanged: _onPlayerControlFocusChanged,
+      label: icon == CupertinoIcons.gobackward_10
+          ? 'رجوع عشر ثوان'
+          : 'تقدم عشر ثوان',
       child: Container(
         width: circle,
         height: circle,
@@ -2900,8 +2977,10 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     required String label,
     bool isPrimary = false,
   }) {
-    return GestureDetector(
-      onTap: onTap,
+    return _PlayerFocusAction(
+      onPressed: onTap,
+      onFocusChanged: _onPlayerControlFocusChanged,
+      label: label,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         decoration: BoxDecoration(
@@ -3309,6 +3388,137 @@ class _PulsingTitleState extends State<_PulsingTitle>
           fontSize: widget.fontSize,
           fontWeight: FontWeight.w700,
           fontFamily: 'ThmanyahSans',
+        ),
+      ),
+    );
+  }
+}
+
+/// Native focus/activation for remote buttons, preserving their touch styling.
+class _PlayerFocusAction extends StatefulWidget {
+  const _PlayerFocusAction({
+    required this.child,
+    required this.onPressed,
+    required this.label,
+    this.canRequestFocus = true,
+    this.onFocusChanged,
+  });
+
+  final Widget child;
+  final VoidCallback onPressed;
+  final String label;
+  final bool canRequestFocus;
+  final ValueChanged<bool>? onFocusChanged;
+
+  @override
+  State<_PlayerFocusAction> createState() => _PlayerFocusActionState();
+}
+
+class _PlayerFocusActionState extends State<_PlayerFocusAction> {
+  bool _focused = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: widget.label,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          canRequestFocus: widget.canRequestFocus,
+          onTap: widget.onPressed,
+          onFocusChange: (focused) {
+            setState(() => _focused = focused);
+            widget.onFocusChanged?.call(focused);
+          },
+          borderRadius: BorderRadius.circular(12),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: _focused ? AppColors.primary : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: widget.child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The timeline is also a D-pad destination, not only a touch drag target.
+class _PlayerSeekFocus extends StatefulWidget {
+  const _PlayerSeekFocus({
+    required this.child,
+    required this.onBackward,
+    required this.onForward,
+    required this.canRequestFocus,
+    required this.onFocusChanged,
+  });
+
+  final Widget child;
+  final VoidCallback onBackward;
+  final VoidCallback onForward;
+  final bool canRequestFocus;
+  final ValueChanged<bool> onFocusChanged;
+
+  @override
+  State<_PlayerSeekFocus> createState() => _PlayerSeekFocusState();
+}
+
+class _PlayerSeekFocusState extends State<_PlayerSeekFocus> {
+  final FocusNode _focusNode = FocusNode(debugLabel: 'player timeline');
+  bool _focused = false;
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'شريط تقدم الفيديو، الأسهم للتقديم والترجيع عشر ثوان',
+      focusable: widget.canRequestFocus,
+      child: Focus(
+        focusNode: _focusNode,
+        canRequestFocus: widget.canRequestFocus,
+        onFocusChange: (focused) {
+          setState(() => _focused = focused);
+          widget.onFocusChanged(focused);
+        },
+        onKeyEvent: (_, event) {
+          if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+            return KeyEventResult.ignored;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+            widget.onBackward();
+            return KeyEventResult.handled;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+            widget.onForward();
+            return KeyEventResult.handled;
+          }
+          return KeyEventResult.ignored;
+        },
+        child: Listener(
+          onPointerDown: (_) => _focusNode.requestFocus(),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: _focused ? AppColors.primary : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: widget.child,
+          ),
         ),
       ),
     );

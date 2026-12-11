@@ -10,7 +10,12 @@ import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/services/admin_sync_mode.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/local_backup_service.dart';
+import 'package:fasel_plus/services/resume_store.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
+
+enum _PlaybackClearKind { history, continueWatching, both }
+
+enum _PlaybackClearLocation { local, cloud }
 
 /// Dedicated screen for the protected backup: it no longer lives as two buttons
 /// inside Settings.
@@ -192,6 +197,121 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     );
   }
 
+  Future<_PlaybackClearKind?> _pickClearKind() =>
+      showDialog<_PlaybackClearKind>(
+        context: context,
+        builder: (dialogContext) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: AlertDialog(
+            title: const Text('مسح السجلات'),
+            content: const Text('اختر السجلات التي تريد مسحها.'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('إلغاء'),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(
+                  dialogContext,
+                  _PlaybackClearKind.continueWatching,
+                ),
+                child: const Text('متابعة المشاهدة'),
+              ),
+              TextButton(
+                onPressed: () =>
+                    Navigator.pop(dialogContext, _PlaybackClearKind.history),
+                child: const Text('سجل المشاهدة'),
+              ),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.pop(dialogContext, _PlaybackClearKind.both),
+                child: const Text('كلاهما'),
+              ),
+            ],
+          ),
+        ),
+      );
+
+  Future<_PlaybackClearLocation?> _pickClearLocation() {
+    final cloudAvailable =
+        CloudAccount.instance.enabled &&
+        CloudAccount.instance.auth.currentUser != null;
+    return showDialog<_PlaybackClearLocation>(
+      context: context,
+      builder: (dialogContext) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text('مكان المسح'),
+          content: Text(
+            cloudAvailable
+                ? 'هل تريد مسح السجلات من الجهاز أم من السحابة؟'
+                : 'خدمة السحابة غير مفعّلة؛ يمكن المسح من الجهاز فقط.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, _PlaybackClearLocation.local),
+              child: const Text('محليًا'),
+            ),
+            if (cloudAvailable)
+              FilledButton(
+                onPressed: () =>
+                    Navigator.pop(dialogContext, _PlaybackClearLocation.cloud),
+                child: const Text('من السحابة'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _clearPlaybackRecords() async {
+    if (_busy) return;
+    final kind = await _pickClearKind();
+    if (!mounted || kind == null) return;
+    final location = await _pickClearLocation();
+    if (!mounted || location == null) return;
+
+    setState(() => _busy = true);
+    try {
+      final resume =
+          kind == _PlaybackClearKind.continueWatching ||
+          kind == _PlaybackClearKind.both;
+      final finished =
+          kind == _PlaybackClearKind.history || kind == _PlaybackClearKind.both;
+      if (location == _PlaybackClearLocation.local) {
+        if (resume) await ResumeStore.clear();
+        if (finished) await ResumeStore.clearFinished();
+      } else {
+        await CloudAccount.instance.clearPlayback(
+          resume: resume,
+          finished: finished,
+        );
+      }
+      if (!mounted) return;
+      _notify(
+        location == _PlaybackClearLocation.cloud
+            ? 'تم مسح السجلات من السحابة'
+            : 'تم مسح السجلات من الجهاز',
+        NotificationType.success,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _notify(
+        location == _PlaybackClearLocation.cloud
+            ? 'تعذّر مسح السجلات من السحابة'
+            : 'تعذّر مسح السجلات من الجهاز',
+        NotificationType.error,
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -221,15 +341,15 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Icon(
-                    CupertinoIcons.lock_shield,
+                    CupertinoIcons.archivebox,
                     color: AppColors.primary,
                     size: 22,
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'نسخة محمية تُحفظ على جهازك تلقائيًا، ويمكنك إنشاء '
-                      'ملف مشفّر ومشاركته للاحتفاظ به أو استعادته لاحقًا.',
+                      'تُحفظ نسخة احتياطية على جهازك تلقائيًا، ويمكنك إنشاء '
+                      'ملف ومشاركته للاحتفاظ به أو استعادته لاحقًا.',
                       style: TextStyle(
                         color: AppColors.textSecondary,
                         fontSize: 12.5,
@@ -249,9 +369,9 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
               ),
             _actionTile(
               icon: CupertinoIcons.archivebox,
-              title: 'إنشاء نسخة احتياطية مشفّرة',
+              title: 'إنشاء نسخة احتياطية',
               subtitle:
-                  'ينشئ ملفًا ويشاركه عبر تطبيقات الملفات أو التطبيقات الأخرى',
+                  'أنشئ ملفًا وشاركه عبر تطبيقات الملفات أو التطبيقات الأخرى',
               onTap: _busy
                   ? null
                   : () => _run(_exportAndShare, 'تم إنشاء الملف'),
@@ -259,8 +379,14 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
             _actionTile(
               icon: CupertinoIcons.folder,
               title: 'استعادة من ملف',
-              subtitle: 'اختر ملف MJ TV المشفّر ثم استعده',
+              subtitle: 'اختر ملف MJ TV ثم استعد بياناتك منه',
               onTap: _busy ? null : _pickAndRestore,
+            ),
+            _actionTile(
+              icon: CupertinoIcons.trash,
+              title: 'مسح السجلات',
+              subtitle: 'اختر سجل المشاهدة أو متابعة المشاهدة ومكان المسح',
+              onTap: _busy ? null : _clearPlaybackRecords,
             ),
             _actionTile(
               icon: CupertinoIcons.cloud,
@@ -292,16 +418,6 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
             const SizedBox(height: 8),
             _lastSyncSummary(),
             const SizedBox(height: 24),
-            Text(
-              'الملف مشفّر بمفتاح AES-256 محفوظ في خزنة الجهاز؛ لا يمكن فتحه '
-              'على جهاز آخر، وأي تعديل عليه يُرفض أثناء الاستعادة.',
-              style: TextStyle(
-                color: AppColors.textMuted,
-                fontSize: 11,
-                height: 1.5,
-                fontFamily: 'ThmanyahSans',
-              ),
-            ),
           ],
         ),
       ),

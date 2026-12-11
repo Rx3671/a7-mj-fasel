@@ -21,6 +21,8 @@ import 'package:fasel_plus/features/profile/downloads_page.dart';
 import 'package:fasel_plus/features/player/playback_recovery.dart';
 import 'package:fasel_plus/features/player/episode_display_label.dart';
 import 'package:fasel_plus/features/player/video_fit_mode.dart';
+import 'package:fasel_plus/features/player/airplay_route_picker.dart';
+import 'package:fasel_plus/features/player/playback_quality_links.dart';
 import 'package:fasel_plus/services/streaming_access.dart';
 import 'package:fasel_plus/features/profile/widgets/streaming_blocked_view.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
@@ -133,6 +135,17 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   // Controls visibility
   bool _showControls = true;
+  bool _restoreAllOrientations = false;
+  final FocusNode _playerFocusNode = FocusNode(debugLabel: 'Player remote');
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Match the startup orientation policy: large displays (including TVs)
+    // permit landscape, while phones return to portrait after fullscreen.
+    _restoreAllOrientations = MediaQuery.sizeOf(context).shortestSide > 600;
+  }
+
   Timer? _hideControlsTimer;
 
   // Skip intro
@@ -180,6 +193,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   bool _isChangingQuality = false;
   String _currentQualityLabel = 'تلقائي';
 
+  // Only the current playback route owns its signed quality URLs. Never persist
+  // or share them across episodes; a new resolution clears the old lease first.
+  final PlaybackQualityLinks _qualityLinks = PlaybackQualityLinks();
+  bool _qualityLookupAttempted = false;
+
   /// Label shown in the switch badge, and whether the switch failed.
   String _qualityBadgeLabel = '';
   bool _qualityBadgeFailed = false;
@@ -226,10 +244,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // Enter portrait first: the subscription check (and its code card) happens
     // before playback, and reading/typing a code in the player's landscape
     // layout was awkward. Landscape is locked only once playback may start.
-    SystemChrome.setPreferredOrientations([
-      DeviceOrientation.portraitUp,
-      DeviceOrientation.portraitDown,
-    ]);
+    // Do not rotate large displays/TVs to portrait during access checks.
+    final platformViews = WidgetsBinding.instance.platformDispatcher.views;
+    if (platformViews.isNotEmpty &&
+        platformViews.first.physicalSize.shortestSide /
+                platformViews.first.devicePixelRatio <=
+            600) {
+      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    }
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
     _controlsAnimController = AnimationController(
@@ -458,6 +480,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       'Hint: s=${widget.season} e=${widget.episode} type=${widget.dataType}',
     );
     final currentLoadId = ++_loadId;
+    final qualityGeneration = _qualityLinks.reset();
+    _qualityLookupAttempted = false;
     if (!isAutoRetry) _playbackRecovery.resetAutomaticRetries();
     _playbackRecovery.startLoad();
 
@@ -543,6 +567,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
               return;
             }
 
+            _qualityLinks.update(data, generation: qualityGeneration);
             setState(() {
               _watchData = data;
             });
@@ -661,6 +686,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       return Future.value(_watchData);
     }
 
+    final loadId = _loadId;
+    final qualityGeneration = _qualityLinks.generation;
+    final startingData = _watchData;
     final future = widget.service
         .fetchWatchPageData(
           widget.watchUrl,
@@ -671,16 +699,35 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           isSeriesHint: _seriesHint(),
         )
         .then((data) {
-          if (!mounted || data == null) return data;
+          if (!mounted || data == null || loadId != _loadId) return data;
+          // A stream remint may finish while metadata is loading. Its newer
+          // signed URLs and Referer must not be replaced by this older response.
+          final current = _watchData;
+          final streamChanged =
+              current != null &&
+              !identical(current, startingData) &&
+              (current.qualities != startingData?.qualities ||
+                  current.streamUrl != startingData?.streamUrl ||
+                  current.streamReferer != startingData?.streamReferer);
+          final merged = streamChanged
+              ? data.copyWith(
+                  streamUrl: current.streamUrl,
+                  streamReferer: current.streamReferer,
+                  qualities: current.qualities,
+                )
+              : data;
           setState(() {
-            _watchData = data;
+            _watchData = merged;
           });
-          _saveWatchHistory(data);
+          if (!streamChanged) {
+            _qualityLinks.update(data, generation: qualityGeneration);
+          }
+          _saveWatchHistory(merged);
           _refreshWatchlistState();
-          return data;
+          return merged;
         })
         .whenComplete(() {
-          _fullWatchDataFuture = null;
+          if (loadId == _loadId) _fullWatchDataFuture = null;
         });
 
     _fullWatchDataFuture = future;
@@ -733,6 +780,37 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       formatHint: resolvedUrl.contains('m3u8') ? VideoFormat.hls : null,
       httpHeaders: headers,
     );
+  }
+
+  /// Remint all quality links only after their playback-scoped lease ages out.
+  /// Normal quality changes use memory; a failed remint never reuses old URLs.
+  Future<bool> _refreshQualityLinksIfStale(int loadId) async {
+    if (!_qualityLinks.isStale(DateTime.now())) return true;
+    try {
+      final fresh = await widget.service.renewStreamData(
+        watchUrl: widget.watchUrl,
+        title: widget.title,
+        subtitle: widget.subtitle,
+        isSeriesHint: _seriesHint(),
+        seasonHint: _resumeSeasonNumber(),
+        episodeHint: _resumeEpisodeNumber(),
+      );
+      if (!mounted ||
+          loadId != _loadId ||
+          fresh == null ||
+          !_qualityLinks.update(fresh, generation: _qualityLinks.generation)) {
+        return false;
+      }
+      _watchData = (_watchData ?? fresh).copyWith(
+        streamUrl: fresh.streamUrl,
+        streamReferer: fresh.streamReferer,
+        qualities: fresh.qualities,
+      );
+      return true;
+    } catch (error) {
+      VideoLogger.error('Quality links refresh failed (${error.runtimeType})');
+      return false;
+    }
   }
 
   /// Bind each native asset to the page that supplied its current playlist.
@@ -958,7 +1036,6 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (_playbackRecovery.tryBeginRenewal(recoveryGeneration)) {
       unawaited(
         _renewAndReopen(
-          message,
           loadId: loadId,
           initId: initId,
           recoveryGeneration: recoveryGeneration,
@@ -979,8 +1056,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   /// Requests one fresh link and reopens it. Errors are terminal after this
   /// bounded attempt; a failed refresh must not leave the loading overlay alive.
-  Future<void> _renewAndReopen(
-    String? failure, {
+  Future<void> _renewAndReopen({
     required int loadId,
     required int initId,
     required int recoveryGeneration,
@@ -1005,13 +1081,28 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       // Release the in-flight guard before opening the returned URL: if that
       // URL also gets a 403, the handler must advance to a unique fallback.
       _playbackRecovery.finishRenewal(recoveryGeneration);
-      final url = data?.qualities?[_currentQualityLabel] ?? data?.streamUrl;
-      if (data != null) _watchData = data;
+      final refreshed =
+          data != null &&
+          _qualityLinks.update(data, generation: _qualityLinks.generation);
+      if (refreshed) {
+        final renewed = data;
+        // Renewal only supplies stream fields. Retain episode/title metadata and
+        // atomically replace every signed quality URL for this playback.
+        _watchData = (_watchData ?? renewed).copyWith(
+          streamUrl: renewed.streamUrl,
+          streamReferer: renewed.streamReferer,
+          qualities: renewed.qualities,
+        );
+      }
+      final url = refreshed
+          ? (_qualityLinks.urlFor(_currentQualityLabel) ??
+                _qualityLinks.autoUrl)
+          : null;
       if (url == null || url.isEmpty) {
-        // No fresh link: the map still carries the official master as an
-        // internal fallback, so try the next untried URL before failing.
-        await _openNextQuality(
-          failure,
+        // An authorization failure invalidates the entire old signed map.
+        // Never cycle through its expired sibling URLs after remint fails.
+        _failPlayback(
+          'تعذّر تجديد روابط البث. حاول إعادة المحاولة.',
           loadId: loadId,
           initId: initId,
           recoveryGeneration: recoveryGeneration,
@@ -1021,8 +1112,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       await _initializePlayer(url, loadId);
     } catch (error) {
       VideoLogger.error('Stream renewal failed (${error.runtimeType})');
-      await _openNextQuality(
-        failure,
+      _failPlayback(
+        'تعذّر تجديد روابط البث. حاول إعادة المحاولة.',
         loadId: loadId,
         initId: initId,
         recoveryGeneration: recoveryGeneration,
@@ -1973,7 +2064,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   void _startHideControlsTimer() {
     _hideControlsTimer?.cancel();
     _hideControlsTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted && (_controller?.value.isPlaying ?? false) && !_isSeeking) {
+      final controlHasFocus =
+          _playerFocusNode.hasFocus &&
+          FocusManager.instance.primaryFocus != _playerFocusNode;
+      if (mounted &&
+          (_controller?.value.isPlaying ?? false) &&
+          !_isSeeking &&
+          !controlHasFocus) {
         _setControlsVisible(false);
       }
     });
@@ -2261,6 +2358,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _disposeController();
     _disposePreviewController();
 
+    _playerFocusNode.dispose();
     _controlsAnimController.dispose();
     _skipIntroAnimController.dispose();
     _nextEpAnimController.dispose();
@@ -2272,12 +2370,16 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
     // Restore orientation only if we are truly closing the player
     if (!_isTransitioningToNext) {
-      SystemChrome.setPreferredOrientations([
-        DeviceOrientation.portraitUp,
-        DeviceOrientation.portraitDown,
-        DeviceOrientation.landscapeLeft,
-        DeviceOrientation.landscapeRight,
-      ]);
+      SystemChrome.setPreferredOrientations(
+        _restoreAllOrientations
+            ? [
+                DeviceOrientation.portraitUp,
+                DeviceOrientation.portraitDown,
+                DeviceOrientation.landscapeLeft,
+                DeviceOrientation.landscapeRight,
+              ]
+            : [DeviceOrientation.portraitUp],
+      );
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     }
 
@@ -2412,6 +2514,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         if (!didPop) _safeExitPlayer();
       },
       child: Focus(
+        focusNode: _playerFocusNode,
         autofocus: true,
         descendantsAreFocusable: true,
         onKeyEvent: (node, event) {
@@ -2500,31 +2603,34 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
               if (!_isLoading && !_hasError && !_isLocked)
                 FadeTransition(
                   opacity: _controlsOpacity,
-                  child: IgnorePointer(
-                    ignoring: !_showControls,
-                    child: GestureDetector(
-                      onTap: _toggleControls,
-                      behavior: HitTestBehavior.translucent,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topCenter,
-                            end: Alignment.bottomCenter,
-                            colors: [
-                              Colors.black.withValues(alpha: 0.7),
-                              Colors.transparent,
-                              Colors.transparent,
-                              Colors.black.withValues(alpha: 0.85),
-                            ],
-                            stops: const [0, 0.2, 0.65, 1],
+                  child: ExcludeFocus(
+                    excluding: !_showControls,
+                    child: IgnorePointer(
+                      ignoring: !_showControls,
+                      child: GestureDetector(
+                        onTap: _toggleControls,
+                        behavior: HitTestBehavior.translucent,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                Colors.black.withValues(alpha: 0.7),
+                                Colors.transparent,
+                                Colors.transparent,
+                                Colors.black.withValues(alpha: 0.85),
+                              ],
+                              stops: const [0, 0.2, 0.65, 1],
+                            ),
                           ),
-                        ),
-                        child: Stack(
-                          children: [
-                            _buildTopBar(),
-                            _buildCenterPlayPause(),
-                            _buildBottomBar(),
-                          ],
+                          child: Stack(
+                            children: [
+                              _buildTopBar(),
+                              _buildCenterPlayPause(),
+                              _buildBottomBar(),
+                            ],
+                          ),
                         ),
                       ),
                     ),

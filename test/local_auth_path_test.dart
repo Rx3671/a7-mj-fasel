@@ -1,3 +1,4 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,6 +17,7 @@ void main() {
   final realCloud = CloudAccount.instance;
   setUp(() async {
     CloudAccount.instance = _FakeCloudAccount();
+    FlutterSecureStorage.setMockInitialValues({});
     SharedPreferences.setMockInitialValues({});
     AccountDataScope.resetForTest();
     PlaybackSyncQueue.resetForTest();
@@ -290,8 +292,9 @@ class _FakeCloudAccount extends CloudAccount {
     required String password,
   }) async {
     final previous = _accounts[_signedInEmail];
-    if (previous == null || previous.password != password)
+    if (previous == null || previous.password != password) {
       return 'Wrong password';
+    }
     _accounts.remove(_signedInEmail);
     _accounts[newEmail] = previous;
     _signedInEmail = newEmail;
@@ -314,7 +317,7 @@ class _FakeCloudAccount extends CloudAccount {
   }
 
   @override
-  Future<bool> hydrateLocal() async => true;
+  Future<bool> hydrateLocal({bool force = false}) async => true;
 
   @override
   void scheduleDataSync({bool watchlistChanged = true}) {}

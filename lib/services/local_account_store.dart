@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fasel_plus/services/account_data_scope.dart';
@@ -74,6 +75,81 @@ class LocalAccountStore {
   static const String _kPassword = 'local_account_password';
   static const String _kSignedIn = 'local_account_signed_in';
 
+  /// Holds a PENDING registration between sign-up and activation.
+  ///
+  /// When subscription codes are enforced the cloud account is NOT created at
+  /// sign-up; this record (password included, in the OS keychain) is what lets
+  /// the viewer sign back in, change e-mail, or redeem the code later — the
+  /// Firebase identity is born only at redemption. It is dropped once the
+  /// server accepts a code, so no plain-preferences or leftover secret stays
+  /// behind.
+  static const FlutterSecureStorage _pendingSecret = FlutterSecureStorage(
+    iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
+  );
+
+  static String _pendingKey(String email) => 'pending_registration:$email';
+
+  static Future<void> _holdPendingRegistration({
+    required String email,
+    required String password,
+    required String name,
+    required String avatarUrl,
+    required DateTime createdAt,
+  }) => _pendingSecret.write(
+    key: _pendingKey(email),
+    value: jsonEncode({
+      'schemaVersion': 1,
+      'password': password,
+      'name': name,
+      'avatar': avatarUrl,
+      'createdAt': createdAt.toIso8601String(),
+    }),
+  );
+
+  static Future<
+    ({String password, String name, String avatarUrl, DateTime createdAt})?
+  >
+  _pendingRegistration(String email) async {
+    try {
+      final raw = await _pendingSecret.read(key: _pendingKey(email));
+      if (raw == null || raw.isEmpty) return null;
+      final map = jsonDecode(raw);
+      if (map is! Map<String, dynamic>) return null;
+      final password = map['password']?.toString() ?? '';
+      if (password.isEmpty) return null;
+      return (
+        password: password,
+        name: map['name']?.toString() ?? '',
+        avatarUrl: map['avatar']?.toString() ?? '',
+        createdAt:
+            DateTime.tryParse(map['createdAt']?.toString() ?? '') ??
+            DateTime.now(),
+      );
+    } catch (e) {
+      debugPrint('[LocalAccount] pending registration read failed: $e');
+      return null;
+    }
+  }
+
+  static Future<void> _dropPendingRegistration(String email) =>
+      _pendingSecret.delete(key: _pendingKey(email));
+
+  static Future<void> _movePendingRegistration(
+    String oldEmail,
+    String newEmail,
+  ) async {
+    final record = await _pendingRegistration(oldEmail);
+    if (record == null) return;
+    await _holdPendingRegistration(
+      email: newEmail,
+      password: record.password,
+      name: record.name,
+      avatarUrl: record.avatarUrl,
+      createdAt: record.createdAt,
+    );
+    await _dropPendingRegistration(oldEmail);
+  }
+
   /// Registers the account, replacing any previous one.
   ///
   /// Returns an error message, or null on success.
@@ -106,9 +182,9 @@ class LocalAccountStore {
     // account's local namespace before Firebase changes its authenticated user.
     await AccountDataScope.initialize();
     final existingAccount = await current();
-    final hasAccount = existingAccount != null;
     final switchesIdentity =
-        hasAccount && existingAccount.email.trim().toLowerCase() != mail;
+        existingAccount != null &&
+        existingAccount.email.trim().toLowerCase() != mail;
     if (switchesIdentity) {
       await CloudAccount.instance.prepareForIdentityChange();
     }
@@ -121,26 +197,20 @@ class LocalAccountStore {
       avatarUrl: avatarUrl,
       activated: !SubscriptionAccess.configured,
     );
+    // Pending-until-activation: when subscription codes are enforced, the
+    // Firebase account is NOT created here. The local record waits activated =
+    // false and the cloud mirror (and its free-tier footprint) is only born
+    // when the subscription server accepts a code. The full registration —
+    // password included — rests in the OS keychain until then.
+    await prefs.setString(_kAccount, jsonEncode(account.toJson()));
     if (SubscriptionAccess.configured) {
-      final created = await CloudAccount.instance.register(
+      await _holdPendingRegistration(
         email: mail,
         password: password,
         name: display,
         avatarUrl: avatarUrl,
         createdAt: account.createdAt,
-        requireNew: true,
       );
-      if (!created) {
-        if (switchesIdentity) {
-          CloudAccount.instance.resumeAfterFailedIdentityChange();
-        }
-        return 'تعذّر إنشاء الحساب السحابي. تحقق من الاتصال أو جرّب تسجيل الدخول.';
-      }
-      if (hasAccount) await _clearLocalIdentity();
-    }
-    await prefs.setString(_kAccount, jsonEncode(account.toJson()));
-    if (SubscriptionAccess.configured) {
-      await prefs.remove(_kPassword);
     } else {
       await prefs.setString(_kPassword, base64Encode(utf8.encode(password)));
     }
@@ -157,8 +227,48 @@ class LocalAccountStore {
         ),
       );
     }
-    debugPrint('[LocalAccount] registered $mail');
+    debugPrint('[LocalAccount] registered $mail (pending activation)');
     return null;
+  }
+
+  /// Creates (or signs into) the Firebase mirror of the pending local account
+  /// right before subscription redemption.
+  ///
+  /// Codes are bound to the Firebase user, so redemption needs a real cloud
+  /// session. This is the ONLY place a pending account becomes a cloud
+  /// account; [requireNew] is false so a retried activation after a partially
+  /// created account signs in instead of colliding.
+  static Future<bool> ensureCloudIdentityForPendingAccount() async {
+    if (!SubscriptionAccess.configured) return true;
+    final account = await current();
+    if (account == null) return false;
+    final registration = await _pendingRegistration(account.email);
+    if (registration == null) {
+      // No keychain record means the cloud mirror already exists and only
+      // its session must be present (or will be re-established upstream).
+      return CloudAccount.instance.auth.currentUser != null;
+    }
+    return CloudAccount.instance.register(
+      email: account.email,
+      password: registration.password,
+      name: registration.name.isEmpty ? account.name : registration.name,
+      avatarUrl: registration.avatarUrl.isEmpty
+          ? account.avatarUrl
+          : registration.avatarUrl,
+      createdAt: registration.createdAt,
+      requireNew: false,
+    );
+  }
+
+  /// Clears the pending-registration record after activation succeeded.
+  ///
+  /// Only the subscription-gated flow holds a temporary record; the
+  /// unconfigured flow keeps its permanent local-password behaviour.
+  static Future<void> discardPendingAccountPassword() async {
+    if (!SubscriptionAccess.configured) return;
+    final account = await current();
+    if (account == null) return;
+    await _dropPendingRegistration(account.email);
   }
 
   /// Updates the profile name and avatar of the stored account.
@@ -209,6 +319,36 @@ class LocalAccountStore {
           stored != null && stored.email.trim().toLowerCase() == normalizedEmail
           ? stored
           : null;
+
+      // Deferred registration: a PENDING account signs in from its local
+      // keychain record alone. No cloud account is created and no Firebase
+      // call is spent; the cloud identity is born when the viewer redeems a
+      // subscription code (ensureCloudIdentityForPendingAccount). This also
+      // resurrects a pending sign-up that another sign-up displaced.
+      final pendingRegistration = await _pendingRegistration(normalizedEmail);
+      if (pendingRegistration != null) {
+        if (pendingRegistration.password != password) {
+          if (switchesIdentity) {
+            CloudAccount.instance.resumeAfterFailedIdentityChange();
+          }
+          return 'البريد الإلكتروني أو كلمة المرور غير صحيحة';
+        }
+        final prefs = await SharedPreferences.getInstance();
+        final account = LocalAccount(
+          email: normalizedEmail,
+          name: pendingRegistration.name.trim().isNotEmpty
+              ? pendingRegistration.name
+              : suggestedName(normalizedEmail),
+          createdAt: pendingRegistration.createdAt,
+          avatarUrl: pendingRegistration.avatarUrl,
+          activated: false,
+        );
+        await prefs.setString(_kAccount, jsonEncode(account.toJson()));
+        await prefs.setBool(_kSignedIn, true);
+        await _adoptIdentity(normalizedEmail);
+        return null;
+      }
+
       final authenticated = await CloudAccount.instance.signIn(
         normalizedEmail,
         password,
@@ -244,7 +384,7 @@ class LocalAccountStore {
       await prefs.remove(_kPassword);
       await prefs.setBool(_kSignedIn, true);
       await _adoptIdentity(normalizedEmail);
-      await CloudAccount.instance.hydrateLocal();
+      await CloudAccount.instance.hydrateLocal(force: true);
       return null;
     }
     final account = await current();
@@ -262,7 +402,7 @@ class LocalAccountStore {
     // Mirror sign-in and pull the cloud lists back into the local stores.
     unawaited(
       CloudAccount.instance.signIn(email.trim(), password).then((ok) {
-        if (ok) unawaited(CloudAccount.instance.hydrateLocal());
+        if (ok) unawaited(CloudAccount.instance.hydrateLocal(force: true));
       }),
     );
     return null;
@@ -284,6 +424,25 @@ class LocalAccountStore {
     }
     final prefs = await SharedPreferences.getInstance();
     if (SubscriptionAccess.configured) {
+      // Pending registrations have no cloud password yet; rotate the keychain
+      // record only.
+      final account = await current();
+      final pendingRegistration = account == null
+          ? null
+          : await _pendingRegistration(account.email);
+      if (pendingRegistration != null) {
+        if (pendingRegistration.password != currentPassword) {
+          return 'كلمة المرور الحالية غير صحيحة';
+        }
+        await _holdPendingRegistration(
+          email: account!.email,
+          password: newPassword,
+          name: pendingRegistration.name,
+          avatarUrl: pendingRegistration.avatarUrl,
+          createdAt: pendingRegistration.createdAt,
+        );
+        return null;
+      }
       final updated = await CloudAccount.instance.changePassword(
         newPassword,
         currentPassword: currentPassword,
@@ -323,6 +482,34 @@ class LocalAccountStore {
     final mail = newEmail.trim().toLowerCase();
     if (!_emailOk(mail)) return 'البريد الإلكتروني غير صحيح';
     if (account.email.toLowerCase() == mail) return 'هذا هو بريدك الحالي';
+
+    // A pending account has no cloud identity yet: the change is purely
+    // local — verify against the keychain record, move the record and the
+    // data namespace, and leave Firebase untouched.
+    final pendingRegistration = await _pendingRegistration(account.email);
+    if (pendingRegistration != null) {
+      if (pendingRegistration.password != password) {
+        return 'كلمة المرور الحالية غير صحيحة';
+      }
+      await CloudAccount.instance.prepareForIdentityChange();
+      final prefs = await SharedPreferences.getInstance();
+      final updated = LocalAccount(
+        email: mail,
+        name: account.name,
+        createdAt: account.createdAt,
+        avatarUrl: account.avatarUrl,
+        activated: account.activated,
+      );
+      await prefs.setString(_kAccount, jsonEncode(updated.toJson()));
+      await _movePendingRegistration(account.email, mail);
+      await DownloadManager.prepareForAccountChange();
+      await AccountDataScope.moveOwner(account.email, mail);
+      DownloadManager.resumeCurrentAccount();
+      PlaybackSyncQueue.resetForAccountChange();
+      CloudAccount.instance.onIdentityChanged();
+      debugPrint('[LocalAccount] pending email changed to $mail');
+      return null;
+    }
 
     if (!SubscriptionAccess.configured) {
       final stored = await _password();
@@ -364,8 +551,16 @@ class LocalAccountStore {
   }
 
   /// Verifies through Firebase for cloud accounts; no local password is kept
-  /// for those accounts. Legacy local-only accounts use their local verifier.
+  /// for those accounts. Pending registrations verify against their keychain
+  /// record, and legacy local-only accounts use their local verifier.
   static Future<bool> verifyPassword(String password) async {
+    final account = await current();
+    if (account != null) {
+      final pendingRegistration = await _pendingRegistration(account.email);
+      if (pendingRegistration != null) {
+        return pendingRegistration.password == password;
+      }
+    }
     if (SubscriptionAccess.configured) {
       return CloudAccount.instance.verifyPassword(password);
     }
@@ -395,6 +590,7 @@ class LocalAccountStore {
       activated: true,
     );
     await prefs.setString(_kAccount, jsonEncode(updated.toJson()));
+    await _dropPendingRegistration(account.email);
     debugPrint('[LocalAccount] activated ${account.email}');
   }
 

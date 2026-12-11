@@ -70,6 +70,20 @@ class _SubscriptionActivationPageState
       _busy = true;
       _error = null;
     });
+
+    // Deferred cloud registration: the pending local account gets its
+    // Firebase identity (and its Firestore document) only when a real
+    // redemption is about to happen.
+    final cloudReady =
+        await LocalAccountStore.ensureCloudIdentityForPendingAccount();
+    if (!cloudReady) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = 'تعذّر تجهيز الحساب. تحقق من الاتصال وحاول مجددًا.';
+      });
+      return;
+    }
     final user = CloudAccount.instance.auth.currentUser;
     if (user == null) {
       setState(() {
@@ -115,6 +129,9 @@ class _SubscriptionActivationPageState
     setState(() => _busy = true);
     // The account becomes usable only after the server accepted the code.
     await LocalAccountStore.markActivated();
+    // Registration succeeded earlier in _activate: the deferred password
+    // holder is no longer needed once the account is activated.
+    await LocalAccountStore.discardPendingAccountPassword();
     final account = await LocalAccountStore.current();
     if (!mounted) return;
     if (account == null) {

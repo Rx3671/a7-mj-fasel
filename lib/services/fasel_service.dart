@@ -257,7 +257,10 @@ class FaselService extends BaseService {
         ),
       );
 
-      AppLogger.info('FaselService', 'Save Watch History Status: ${response.statusCode}');
+      AppLogger.info(
+        'FaselService',
+        'Save Watch History Status: ${response.statusCode}',
+      );
       if (response.statusCode == 200) {
         final data = response.data;
         if (data is Map && data['response'] == 'success') {
@@ -274,12 +277,15 @@ class FaselService extends BaseService {
   // WATCH PAGE DATA (In-App Player Pipeline)
   // ============================================================
 
-  Future<({
-    String? watchUrl,
-    String? subtitleHint,
-    int? seasonNumber,
-    int? episodeNumber,
-  })?> _resolveTitleWatchRedirect({
+  Future<
+    ({
+      String? watchUrl,
+      String? subtitleHint,
+      int? seasonNumber,
+      int? episodeNumber,
+    })?
+  >
+  _resolveTitleWatchRedirect({
     required String titleUrl,
     required ContentDetails details,
     bool? isSeriesHint,
@@ -420,7 +426,9 @@ class FaselService extends BaseService {
           if (data != null) {
             return data.copyWith(
               seasons: details.seasons,
-              episodes: details.episodes.isNotEmpty ? details.episodes : data.episodes,
+              episodes: details.episodes.isNotEmpty
+                  ? details.episodes
+                  : data.episodes,
               titlePageUrl: absUrl,
             );
           }
@@ -434,7 +442,10 @@ class FaselService extends BaseService {
     final playbackIdFromUrl = uri?.queryParameters['playback'];
     // 4. Request deduplication
     if (_inFlightRequests.containsKey(cacheKey)) {
-      AppLogger.debug('FaselService', 'Dedup: reusing in-flight request for: $cacheKey');
+      AppLogger.debug(
+        'FaselService',
+        'Dedup: reusing in-flight request for: $cacheKey',
+      );
       AppLogger.debug(
         'FaselService',
         'Watch Timing: source=in_flight_wait total=${totalWatch.elapsedMilliseconds}ms url=$cacheKey',
@@ -470,7 +481,11 @@ class FaselService extends BaseService {
       final speculativeWatch = Stopwatch();
 
       htmlFetchWatch.start();
-      final scrapedResult = await _fastScraper.fetch(absUrl, referer: absUrl, cookieJar: cookieJar);
+      final scrapedResult = await _fastScraper.fetch(
+        absUrl,
+        referer: absUrl,
+        cookieJar: cookieJar,
+      );
       htmlFetchWatch.stop();
 
       // Resolve the playable qualities from the mirror; the scraped result is
@@ -510,7 +525,9 @@ class FaselService extends BaseService {
         }
       }
 
-      if (finalResult != null && finalResult.streamUrl != null && finalResult.streamUrl!.isNotEmpty) {
+      if (finalResult != null &&
+          finalResult.streamUrl != null &&
+          finalResult.streamUrl!.isNotEmpty) {
         streamResolved = true;
         streamUrl = finalResult.streamUrl;
         if (onStreamReady != null && streamUrl != null) {
@@ -519,8 +536,13 @@ class FaselService extends BaseService {
       }
 
       // Speculative API Fetch only as fallback if HTML scraper didn't resolve the stream
-      if (!streamResolved && urlPlaybackId != null && urlPlaybackId.isNotEmpty) {
-        AppLogger.warning('FaselService', 'HTML didn\'t resolve stream. Launching fallback API fetch for ID: $urlPlaybackId');
+      if (!streamResolved &&
+          urlPlaybackId != null &&
+          urlPlaybackId.isNotEmpty) {
+        AppLogger.warning(
+          'FaselService',
+          'HTML didn\'t resolve stream. Launching fallback API fetch for ID: $urlPlaybackId',
+        );
         speculativeWatch.start();
         streamUrl = await _resolveStreamUrl(absUrl, warmPlayer: false);
         speculativeWatch.stop();
@@ -537,9 +559,9 @@ class FaselService extends BaseService {
         AppLogger.info(
           'FaselService',
           'Watch Timing: source=html_result total=${totalWatch.elapsedMilliseconds}ms '
-          'html_fetch=${htmlFetchWatch.elapsedMilliseconds}ms '
-          'speculative=${speculativeWatch.elapsedMilliseconds}ms '
-          'stream_resolved=$streamResolved url=$cacheKey',
+              'html_fetch=${htmlFetchWatch.elapsedMilliseconds}ms '
+              'speculative=${speculativeWatch.elapsedMilliseconds}ms '
+              'stream_resolved=$streamResolved url=$cacheKey',
         );
         completer.complete(updatedResult);
         return updatedResult;
@@ -547,9 +569,9 @@ class FaselService extends BaseService {
         AppLogger.info(
           'FaselService',
           'Watch Timing: source=speculative_only total=${totalWatch.elapsedMilliseconds}ms '
-          'html_fetch=${htmlFetchWatch.elapsedMilliseconds}ms '
-          'speculative=${speculativeWatch.elapsedMilliseconds}ms '
-          'url=$cacheKey',
+              'html_fetch=${htmlFetchWatch.elapsedMilliseconds}ms '
+              'speculative=${speculativeWatch.elapsedMilliseconds}ms '
+              'url=$cacheKey',
         );
         final fallbackData = WatchPageData(streamUrl: streamUrl, title: '');
         completer.complete(fallbackData);
@@ -605,7 +627,9 @@ class FaselService extends BaseService {
           if (data != null) {
             return data.copyWith(
               seasons: details.seasons,
-              episodes: details.episodes.isNotEmpty ? details.episodes : data.episodes,
+              episodes: details.episodes.isNotEmpty
+                  ? details.episodes
+                  : data.episodes,
               titlePageUrl: absUrl,
             );
           }
@@ -710,7 +734,12 @@ class FaselService extends BaseService {
       completer.complete(result);
       return result;
     } catch (e, stack) {
-      AppLogger.error('FaselService', 'FastScraper: Fallback to legacy path due to error', e, stack);
+      AppLogger.error(
+        'FaselService',
+        'FastScraper: Fallback to legacy path due to error',
+        e,
+        stack,
+      );
       completer.complete(null);
       return null;
     } finally {
@@ -766,10 +795,11 @@ class FaselService extends BaseService {
       return null;
     }
 
-    final future = _trySpeculativePlaybackApi(requestId, absUrl)
-        .whenComplete(() {
-          _inFlightStreamResolutions.remove(requestKey);
-        });
+    final future = _trySpeculativePlaybackApi(requestId, absUrl).whenComplete(
+      () {
+        _inFlightStreamResolutions.remove(requestKey);
+      },
+    );
 
     _inFlightStreamResolutions[requestKey] = future;
     return await future;
@@ -875,8 +905,10 @@ class FaselService extends BaseService {
 
   /// Headers the native player must send for a stream it is opening.
   ///
-  Future<Map<String, String>> streamRequestHeaders(Uri page, {String? referer}) =>
-      _mirror.streamRequestHeaders(page, referer: referer);
+  Future<Map<String, String>> streamRequestHeaders(
+    Uri page, {
+    String? referer,
+  }) => _mirror.streamRequestHeaders(page, referer: referer);
 
   /// Fresh signature for one item, without the search/series/episode chain.
   ///
@@ -902,9 +934,17 @@ class FaselService extends BaseService {
       seasonHint: seasonHint,
       episodeHint: episodeHint,
     );
-    final url = quality?.values.firstWhere((value) => value.isNotEmpty);
-    if (quality == null || url == null) return null;
-    final playerPage = await _mirror.mintPageFor(url);
+    if (quality == null || quality.isEmpty) return null;
+    final url =
+        quality['auto'] ??
+        quality['تلقائي'] ??
+        quality.values.where((value) => value.isNotEmpty).firstOrNull;
+    if (url == null || url.isEmpty) return null;
+    // Premium auto may be rewritten after the mint registry recorded the
+    // original master. Resolve provenance through that registered URL first.
+    final playerPage = await _mirror.mintPageFor(
+      quality['_official_master'] ?? url,
+    );
     return WatchPageData(
       title: title ?? '',
       subtitle: subtitle,

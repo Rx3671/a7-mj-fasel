@@ -77,7 +77,9 @@ class _ContentListPageState extends State<ContentListPage> {
     if (value != _selectedSegment) {
       setState(() {
         _selectedSegment = value;
-        _currentEndpoint = value == 0 ? '/watched?type=movies' : '/watched?type=tv';
+        _currentEndpoint = value == 0
+            ? '/watched?type=movies'
+            : '/watched?type=tv';
       });
       _loadContent();
     }
@@ -155,11 +157,15 @@ class _ContentListPageState extends State<ContentListPage> {
           physics: const NeverScrollableScrollPhysics(),
           items: _movies.map((movie) {
             Widget? removeButton;
-            final isWatchedOrContinue = widget.endpoint.startsWith('/watched') || widget.endpoint.startsWith('/continue-watching');
+            final isWatchedOrContinue =
+                widget.endpoint.startsWith('/watched') ||
+                widget.endpoint.startsWith('/continue-watching');
             if (isWatchedOrContinue) {
               removeButton = GestureDetector(
                 onTap: () async {
-                  final success = await widget.service.removeMovieFromHistory(movie);
+                  final success = await widget.service.removeMovieFromHistory(
+                    movie,
+                  );
                   if (success) {
                     setState(() {
                       _movies.remove(movie);
@@ -221,7 +227,9 @@ class _ContentListPageState extends State<ContentListPage> {
 
   @override
   Widget build(BuildContext context) {
-    final showTabs = widget.endpoint == '/watched' || widget.endpoint.startsWith('/watched?');
+    final showTabs =
+        widget.endpoint == '/watched' ||
+        widget.endpoint.startsWith('/watched?');
 
     return Directionality(
       textDirection: TextDirection.rtl,
@@ -245,7 +253,7 @@ class _ContentListPageState extends State<ContentListPage> {
               if (widget.endpoint == '/continue-watching') ...[
                 const SizedBox(height: 2),
                 const Text(
-                  '(يتم الاحتفاظ بسجل اخر 30 يوم فقط)',
+                  '(يُحفظ محليًا حتى الحذف اليدوي)',
                   style: TextStyle(
                     fontSize: 11,
                     color: Colors.white54,

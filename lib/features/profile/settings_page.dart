@@ -191,6 +191,7 @@ class _SettingsPageState extends State<SettingsPage> {
     required Color iconColor, // Keep parameter for compatibility but override
     required String title,
     required VoidCallback onTap,
+    String? subtitle,
     bool showDivider = true,
     Color? textColor,
   }) {
@@ -218,6 +219,16 @@ class _SettingsPageState extends State<SettingsPage> {
               fontFamily: 'ThmanyahSans',
             ),
           ),
+          subtitle: subtitle == null
+              ? null
+              : Text(
+                  subtitle,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 12,
+                    fontFamily: 'ThmanyahSans',
+                  ),
+                ),
           trailing: const Icon(
             CupertinoIcons.chevron_forward,
             color: Colors.white38,
@@ -405,12 +416,14 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
 
         _sectionLabel('الدعم'),
-        // Support Section
+        // Support Section — MJ TV's own support team on Telegram.
         _buildSettingsGroup([
           _buildSettingsTile(
-            icon: CupertinoIcons.chat_bubble_2,
+            icon: CupertinoIcons.paperplane_fill,
             iconColor: Colors.grey,
-            title: 'تواصل معنا',
+            title: 'فريق الدعم (@pzll0)',
+            subtitle: 'الدعم الفني على تلغرام',
+            showDivider: true,
             onTap: () {
               Navigator.push(
                 context,
@@ -552,6 +565,19 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ]),
 
+        const SizedBox(height: 24),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: AppSizes.paddingMedium),
+          child: Text(
+            'التطبيق من تطويري وليس من تطوير فاصل بلس',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontFamily: 'ThmanyahSans',
+              fontSize: 12,
+            ),
+          ),
+        ),
         const SizedBox(height: 32),
       ],
     );

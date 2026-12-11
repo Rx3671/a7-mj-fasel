@@ -44,9 +44,7 @@ class _SplashPageState extends State<SplashPage>
     // The transport bridge runs under the splash, in the background.
     final bridge = SilentSessionService.instance.run();
 
-    // Drop list entries past their retention window (finished 20 days,
-    // continue-watching 35) so local and cloud storage stay small.
-    unawaited(ResumeStore.purgeExpired());
+    // Local playback history is retained until the viewer explicitly removes it.
     // Protected local fallback when Firebase cannot be read/written at all.
     unawaited(LocalBackupService.instance.restoreIfEmpty());
 
