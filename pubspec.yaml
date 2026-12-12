@@ -95,6 +95,7 @@ flutter_launcher_icons:
   android: "launcher_icon"
   ios: true
   image_path: "assets/images/icon.png"
+  remove_alpha_ios: true
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec
@@ -103,6 +104,7 @@ flutter_launcher_icons:
 flutter:
   assets:
     - assets/images/
+    - assets/images/welcome/
 
   # The following line ensures that the Material Icons font is
   # included with your application, so that you can use the icons in

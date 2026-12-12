@@ -2,7 +2,6 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
-import 'package:fasel_plus/core/widgets/mj_fasel_logo.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/features/profile/sign_up_page.dart';
 import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
@@ -461,11 +460,19 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildLogo() => MjFaselLogo(
-    width: AppSizes.responsiveValue(context, 174, 200, 240),
-    markRadius: 12,
-    creativeMark: true,
-  );
+  Widget _buildLogo() {
+    final size = AppSizes.responsiveValue(context, 174, 200, 240);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(size * 0.2),
+      child: Image.asset(
+        'assets/images/icon.png',
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        filterQuality: FilterQuality.high,
+      ),
+    );
+  }
 
   Widget _buildForm() {
     return Column(

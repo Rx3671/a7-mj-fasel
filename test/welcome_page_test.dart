@@ -31,10 +31,10 @@ void main() {
     expect(await WelcomePage.hasBeenSeen(), isTrue);
   });
 
-  testWidgets('shows the lists and finishes with متابعة', (tester) async {
-    // Tall phone surface so the whole page (including the four lists) is laid
-    // out in one scroll view, exactly like a 6.7" screen.
-    tester.view.physicalSize = const Size(1170, 3900);
+  testWidgets('shows image slides and reveals skip on the last slide', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1170, 2532);
     tester.view.devicePixelRatio = 3.0;
     addTearDown(() {
       tester.view.resetPhysicalSize();
@@ -62,18 +62,20 @@ void main() {
     await tester.tap(find.text('intro'));
     await tester.pumpAndSettle();
 
-    expect(find.text('مميزات MJ TV'), findsOneWidget);
-    expect(
-      find.text('احفظ ما تريد مشاهدته، وتابع حلقاتك من حيث توقّفت.'),
-      findsOneWidget,
-    );
-    expect(find.text('قائمتي'), findsOneWidget);
-    expect(find.text('متابعة المشاهدة'), findsOneWidget);
-    expect(find.text('سجل المشاهدة'), findsOneWidget);
-    expect(find.text('التنزيلات'), findsOneWidget);
-    expect(find.text('المحتوى من MJ TV'), findsOneWidget);
+    expect(find.text('1 / 6'), findsOneWidget);
+    expect(find.text('التالي'), findsOneWidget);
+    expect(find.text('تخطي'), findsNothing);
 
-    await tester.tap(find.text('متابعة'));
+    for (var page = 1; page < WelcomePage.featureImages.length; page++) {
+      await tester.tap(find.text('التالي'));
+      await tester.pumpAndSettle();
+    }
+
+    expect(find.text('6 / 6'), findsOneWidget);
+    expect(find.text('تخطي'), findsOneWidget);
+    expect(find.text('التالي'), findsNothing);
+
+    await tester.tap(find.text('تخطي'));
     await tester.pumpAndSettle();
 
     expect(await WelcomePage.hasBeenSeen(), isTrue);

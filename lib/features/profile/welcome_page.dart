@@ -3,13 +3,21 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fasel_plus/core/theme/design_system.dart';
-import 'package:fasel_plus/core/widgets/mj_fasel_logo.dart';
 
-/// First-run introduction to the app's features and storage behavior.
-class WelcomePage extends StatelessWidget {
+/// First-run visual introduction to MJ TV's main features.
+class WelcomePage extends StatefulWidget {
   const WelcomePage({super.key});
 
   static const String seenKey = 'welcome_seen';
+
+  static const List<String> featureImages = [
+    'assets/images/welcome/welcome_01_intro.png',
+    'assets/images/welcome/welcome_02_continue.png',
+    'assets/images/welcome/welcome_03_features.png',
+    'assets/images/welcome/welcome_04_backup.png',
+    'assets/images/welcome/welcome_05_library.png',
+    'assets/images/welcome/welcome_06_profile.png',
+  ];
 
   static Future<bool> hasBeenSeen() async {
     try {
@@ -30,160 +38,76 @@ class WelcomePage extends StatelessWidget {
     }
   }
 
-  static const List<({IconData icon, String title, String body})> _features = [
-    (
-      icon: CupertinoIcons.bookmark,
-      title: 'قائمتي',
-      body: 'كل ما تحفظه لمشاهدته لاحقًا في مكان واحد.',
-    ),
-    (
-      icon: CupertinoIcons.play_circle,
-      title: 'متابعة المشاهدة',
-      body: 'الحلقات التي بدأتها، مع الموضع الذي توقفت عنده.',
-    ),
-    (
-      icon: CupertinoIcons.clock,
-      title: 'سجل المشاهدة',
-      body: 'يعرض ما شاهدته مؤخرًا ووقت كل مشاهدة.',
-    ),
-    (
-      icon: CupertinoIcons.cloud_download,
-      title: 'التنزيلات',
-      body: 'نزّل الحلقات والأفلام لمشاهدتها دون اتصال بالإنترنت.',
-    ),
-  ];
+  @override
+  State<WelcomePage> createState() => _WelcomePageState();
+}
+
+class _WelcomePageState extends State<WelcomePage> {
+  late final PageController _pageController;
+  int _currentPage = 0;
+  bool _finishing = false;
+
+  bool get _isLastPage => _currentPage == WelcomePage.featureImages.length - 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _pageController = PageController();
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _nextPage() {
+    if (_isLastPage) {
+      _finish();
+      return;
+    }
+    _pageController.nextPage(
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  Future<void> _finish() async {
+    if (_finishing) return;
+    setState(() => _finishing = true);
+    await WelcomePage.markSeen();
+    if (mounted) Navigator.of(context).pop();
+  }
 
   @override
   Widget build(BuildContext context) {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: AppColors.background,
-        bottomNavigationBar: const _WelcomeAction(),
+        backgroundColor: Colors.black,
         body: SafeArea(
           bottom: false,
-          child: LayoutBuilder(
-            builder: (context, constraints) => SingleChildScrollView(
-              physics: const BouncingScrollPhysics(),
-              padding: EdgeInsets.symmetric(
-                horizontal: constraints.maxWidth < 400 ? 20 : 32,
-                vertical: 24,
-              ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const MjFaselLogo(width: 128, markRadius: 8),
-                      const SizedBox(height: 32),
-                      const _WelcomeText(
-                        'مميزات MJ TV',
-                        size: 32,
-                        emphasis: true,
-                      ),
-                      const SizedBox(height: 12),
-                      const _WelcomeText(
-                        'احفظ ما تريد مشاهدته، وتابع حلقاتك من حيث توقّفت.',
-                        size: 15,
-                        color: AppColors.textSecondary,
-                      ),
-                      const SizedBox(height: 32),
-                      ..._features.map(
-                        (feature) => _FeatureRow(
-                          icon: feature.icon,
-                          title: feature.title,
-                          body: feature.body,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      const _WelcomeText(
-                        'حفظ بياناتك',
-                        size: 18,
-                        emphasis: true,
-                      ),
-                      const SizedBox(height: 12),
-                      const _StorageCard(),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _WelcomeAction extends StatelessWidget {
-  const _WelcomeAction();
-
-  @override
-  Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        color: AppColors.background,
-        border: Border(top: BorderSide(color: AppColors.border)),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          child: Stack(
             children: [
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
-                child: const _WelcomeText(
-                  'بعد هذه الشاشة: تسجيل الدخول أو إنشاء حساب. '
-                  'تتطلب المشاهدة اشتراكًا ساريًا.',
-                  size: 12,
-                  color: AppColors.textSecondary,
-                  align: TextAlign.center,
+              PageView.builder(
+                controller: _pageController,
+                itemCount: WelcomePage.featureImages.length,
+                onPageChanged: (page) => setState(() => _currentPage = page),
+                itemBuilder: (context, index) => _WelcomeFeatureImage(
+                  assetPath: WelcomePage.featureImages[index],
                 ),
               ),
-              const SizedBox(height: 12),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 480),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () async {
-                      await WelcomePage.markSeen();
-                      if (context.mounted) {
-                        Navigator.of(context).pop();
-                      }
-                    },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: AppColors.background,
-                      elevation: 0,
-                      minimumSize: const Size(0, 52),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 24,
-                        vertical: 12,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                    ),
-                    child: const _WelcomeText(
-                      'متابعة',
-                      size: 16,
-                      emphasis: true,
-                      color: AppColors.background,
-                      align: TextAlign.center,
-                    ),
-                  ),
+              Positioned(
+                left: 20,
+                right: 20,
+                bottom: 18,
+                child: _WelcomeControls(
+                  currentPage: _currentPage,
+                  pageCount: WelcomePage.featureImages.length,
+                  isLastPage: _isLastPage,
+                  finishing: _finishing,
+                  onNext: _nextPage,
                 ),
-              ),
-              const SizedBox(height: 8),
-              const _WelcomeText(
-                'المحتوى من MJ TV',
-                size: 12,
-                color: AppColors.textSecondary,
-                align: TextAlign.center,
               ),
             ],
           ),
@@ -193,126 +117,107 @@ class _WelcomeAction extends StatelessWidget {
   }
 }
 
-class _StorageCard extends StatelessWidget {
-  const _StorageCard();
+class _WelcomeFeatureImage extends StatelessWidget {
+  const _WelcomeFeatureImage({required this.assetPath});
+
+  final String assetPath;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: AppColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: const Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _DataRow(
-            title: 'على جهازك',
-            body: 'تبقى قائمتك ومتابعتك على جهازك بعد إغلاق التطبيق.',
+    return ColoredBox(
+      color: Colors.black,
+      child: Center(
+        child: Image.asset(
+          assetPath,
+          width: double.infinity,
+          height: double.infinity,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.high,
+          errorBuilder: (context, error, stackTrace) => const Center(
+            child: Icon(
+              CupertinoIcons.photo,
+              color: AppColors.textSecondary,
+              size: 42,
+            ),
           ),
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: 16),
-            child: Divider(height: 1, color: AppColors.border),
-          ),
-          _DataRow(
-            title: 'في حسابك',
-            body:
-                'عند المزامنة، تُحفظ نسخة من بياناتك في حسابك لتتمكّن من استعادتها لاحقًا.',
-          ),
-          SizedBox(height: 16),
-          _WelcomeText(
-            'تظل بياناتك محفوظة محليًا عند انقطاع الاتصال. '
-            'تتطلب المزامنة اتصالًا بالخدمة وتفعيلها.',
-            size: 12,
-            color: AppColors.textSecondary,
-          ),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _FeatureRow extends StatelessWidget {
-  const _FeatureRow({
-    required this.icon,
-    required this.title,
-    required this.body,
+class _WelcomeControls extends StatelessWidget {
+  const _WelcomeControls({
+    required this.currentPage,
+    required this.pageCount,
+    required this.isLastPage,
+    required this.finishing,
+    required this.onNext,
   });
 
-  final IconData icon;
-  final String title;
-  final String body;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 24),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Icon(icon, size: 18, color: AppColors.primary),
-          ),
-          const SizedBox(width: 16),
-          Expanded(
-            child: _DataRow(title: title, body: body),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DataRow extends StatelessWidget {
-  const _DataRow({required this.title, required this.body});
-
-  final String title;
-  final String body;
+  final int currentPage;
+  final int pageCount;
+  final bool isLastPage;
+  final bool finishing;
+  final VoidCallback onNext;
 
   @override
   Widget build(BuildContext context) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
       children: [
-        _WelcomeText(title, size: 15, emphasis: true),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: List.generate(
+            pageCount,
+            (index) => AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              margin: const EdgeInsets.symmetric(horizontal: 4),
+              width: index == currentPage ? 24 : 7,
+              height: 7,
+              decoration: BoxDecoration(
+                color: index == currentPage
+                    ? AppColors.primary
+                    : Colors.white38,
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 14),
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton(
+            onPressed: finishing ? null : onNext,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: Colors.black,
+              disabledBackgroundColor: AppColors.primary.withValues(alpha: 0.5),
+              minimumSize: const Size.fromHeight(52),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            child: Text(
+              isLastPage ? 'تخطي' : 'التالي',
+              style: const TextStyle(
+                fontFamily: 'ThmanyahSans',
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ),
         const SizedBox(height: 4),
-        _WelcomeText(body, size: 14, color: AppColors.textSecondary),
+        Text(
+          '${currentPage + 1} / $pageCount',
+          style: const TextStyle(
+            color: Colors.white70,
+            fontFamily: 'ThmanyahSans',
+            fontSize: 12,
+          ),
+        ),
       ],
-    );
-  }
-}
-
-class _WelcomeText extends StatelessWidget {
-  const _WelcomeText(
-    this.text, {
-    required this.size,
-    this.color = AppColors.textPrimary,
-    this.emphasis = false,
-    this.align,
-  });
-
-  final String text;
-  final double size;
-  final Color color;
-  final bool emphasis;
-  final TextAlign? align;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      text,
-      textAlign: align,
-      style: TextStyle(
-        fontFamily: 'ThmanyahSans',
-        fontSize: size,
-        fontWeight: emphasis ? FontWeight.w500 : FontWeight.w400,
-        height: 1.65,
-        color: color,
-      ),
     );
   }
 }

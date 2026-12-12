@@ -114,7 +114,7 @@ class LocalBackupService {
         RegExp(r'[:.]'),
         '-',
       );
-      final file = File('${dir.path}/mj_fasel_backup_$stamp.mjbackup');
+      final file = File('${dir.path}/mj_tv_backup_$stamp.mjbackup');
       await file.writeAsString('$_fileHeader\n$sealed', flush: true);
       return file.path;
     } catch (e) {
