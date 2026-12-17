@@ -100,7 +100,7 @@ class _WelcomePageState extends State<WelcomePage> {
               Positioned(
                 left: 20,
                 right: 20,
-                bottom: 18,
+                bottom: 18 + MediaQuery.paddingOf(context).bottom,
                 child: _WelcomeControls(
                   currentPage: _currentPage,
                   pageCount: WelcomePage.featureImages.length,
@@ -127,17 +127,25 @@ class _WelcomeFeatureImage extends StatelessWidget {
     return ColoredBox(
       color: Colors.black,
       child: Center(
-        child: Image.asset(
-          assetPath,
-          width: double.infinity,
-          height: double.infinity,
-          fit: BoxFit.contain,
-          filterQuality: FilterQuality.high,
-          errorBuilder: (context, error, stackTrace) => const Center(
-            child: Icon(
-              CupertinoIcons.photo,
-              color: AppColors.textSecondary,
-              size: 42,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1200),
+          child: AspectRatio(
+            // Marketing slides use a consistent widescreen frame while the
+            // source artwork remains fully visible instead of being cropped.
+            aspectRatio: 16 / 9,
+            child: Image.asset(
+              assetPath,
+              width: double.infinity,
+              height: double.infinity,
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.high,
+              errorBuilder: (context, error, stackTrace) => const Center(
+                child: Icon(
+                  CupertinoIcons.photo,
+                  color: AppColors.textSecondary,
+                  size: 42,
+                ),
+              ),
             ),
           ),
         ),

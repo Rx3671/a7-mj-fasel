@@ -628,14 +628,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                             ? Icons.cast_connected
                             : Icons.cast,
                         _showCastDeviceSelector,
-                        label: 'اختيار جهاز البث',
+                        label: 'البث على التلفاز أو AirPlay',
                       ),
-                      if (Platform.isIOS)
-                        const SizedBox(
-                          width: 44,
-                          height: 44,
-                          child: AirPlayRoutePicker(),
-                        ),
                       if (_playbackSpeed != 1.0)
                         _PlayerFocusAction(
                           onPressed: _showSpeedSelector,
@@ -3101,6 +3095,38 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                           ],
                         ),
                         const SizedBox(height: 16),
+                        if (Platform.isIOS)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.06),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: ListTile(
+                                leading: const SizedBox(
+                                  width: 36,
+                                  height: 36,
+                                  child: AirPlayRoutePicker(),
+                                ),
+                                title: const Text(
+                                  'AirPlay',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                subtitle: const Text(
+                                  'البث بملء الشاشة مع الصوت على Apple TV أو التلفاز المتوافق',
+                                  style: TextStyle(
+                                    color: Colors.white60,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (Platform.isIOS) const SizedBox(height: 12),
                         if (castService.isCasting &&
                             castService.connectedDevice != null) ...[
                           ListTile(

@@ -55,7 +55,8 @@ class CastService extends ChangeNotifier {
       _socket!.multicastLoopback = false;
 
       // SSDP Discovery Multicast Request for MediaRenderer devices
-      const String ssdpRequest = 'M-SEARCH * HTTP/1.1\r\n'
+      const String ssdpRequest =
+          'M-SEARCH * HTTP/1.1\r\n'
           'HOST: 239.255.255.250:1900\r\n'
           'MAN: "ssdp:discover"\r\n'
           'MX: 3\r\n'
@@ -63,7 +64,9 @@ class CastService extends ChangeNotifier {
           'USER-AGENT: Dart/UPnP-Casting\r\n\r\n';
 
       final List<int> data = utf8.encode(ssdpRequest);
-      final InternetAddress multicastAddress = InternetAddress('239.255.255.250');
+      final InternetAddress multicastAddress = InternetAddress(
+        '239.255.255.250',
+      );
 
       // Send search multicast packet
       _socket!.send(data, multicastAddress, 1900);
@@ -114,20 +117,28 @@ class CastService extends ChangeNotifier {
     try {
       // Fetch UPnP description XML
       final uri = Uri.parse(locationUrl);
-      final xmlResponse = await http.get(uri).timeout(const Duration(seconds: 3));
+      final xmlResponse = await http
+          .get(uri)
+          .timeout(const Duration(seconds: 3));
       if (xmlResponse.statusCode != 200) return;
 
       final xml = xmlResponse.body;
 
       // Extract device friendly name
-      final friendlyNameMatch = RegExp(r'<friendlyName>(.*?)</friendlyName>', caseSensitive: false).firstMatch(xml);
+      final friendlyNameMatch = RegExp(
+        r'<friendlyName>(.*?)</friendlyName>',
+        caseSensitive: false,
+      ).firstMatch(xml);
       final name = friendlyNameMatch?.group(1) ?? 'Smart TV';
 
       // Find AVTransport service to extract controlURL
       final serviceListStart = xml.indexOf('<serviceList>');
       if (serviceListStart == -1) return;
 
-      final avTransportIndex = xml.indexOf('urn:schemas-upnp-org:service:AVTransport:1', serviceListStart);
+      final avTransportIndex = xml.indexOf(
+        'urn:schemas-upnp-org:service:AVTransport:1',
+        serviceListStart,
+      );
       if (avTransportIndex == -1) return;
 
       final controlUrlMatch = RegExp(
@@ -145,7 +156,8 @@ class CastService extends ChangeNotifier {
       } else {
         final port = uri.port == 80 || uri.port == 0 ? '' : ':${uri.port}';
         final base = '${uri.scheme}://${uri.host}$port';
-        controlUrl = '$base${controlPath.startsWith('/') ? '' : '/'}$controlPath';
+        controlUrl =
+            '$base${controlPath.startsWith('/') ? '' : '/'}$controlPath';
       }
 
       final device = CastDevice(
@@ -158,7 +170,9 @@ class CastService extends ChangeNotifier {
       if (!_devices.any((d) => d.id == device.id)) {
         _devices.add(device);
         notifyListeners();
-        debugPrint('[CastService] Discovered device: ${device.name} at ${device.id}');
+        debugPrint(
+          '[CastService] Discovered device: ${device.name} at ${device.id}',
+        );
       }
     } catch (e) {
       // Fail silently for unresponsive devices
@@ -210,23 +224,41 @@ class CastService extends ChangeNotifier {
   Future<bool> seek(Duration position) async {
     if (!_isCasting || _connectedDevice == null) return false;
     final timeStr = _formatTime(position);
-    final actionXml = '<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>$timeStr</Target>';
+    final actionXml =
+        '<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>$timeStr</Target>';
     return _sendSoapAction('Seek', actionXml);
   }
 
   Future<bool> _setAVTransportUri(String videoUrl) async {
     if (_connectedDevice == null) return false;
     final escapedUrl = xmlEscape(videoUrl);
-    final actionXml = '<InstanceID>0</InstanceID>'
+    final isHls = videoUrl.toLowerCase().contains('.m3u8');
+    final mimeType = isHls ? 'application/vnd.apple.mpegurl' : 'video/mp4';
+    // Supplying DIDL-Lite metadata helps UPnP renderers select their video
+    // surface and audio pipeline instead of treating the URL as an unknown
+    // resource. The renderer owns fullscreen and sound once playback starts.
+    final metadata = xmlEscape(
+      '<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" '
+      'xmlns:dc="http://purl.org/dc/elements/1.1/" '
+      'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
+      '<item id="0" parentID="-1" restricted="1">'
+      '<dc:title>MJ TV</dc:title>'
+      '<upnp:class>object.item.videoItem</upnp:class>'
+      '<res protocolInfo="http-get:*:$mimeType:*">$videoUrl</res>'
+      '</item></DIDL-Lite>',
+    );
+    final actionXml =
+        '<InstanceID>0</InstanceID>'
         '<CurrentURI>$escapedUrl</CurrentURI>'
-        '<CurrentURIMetaData></CurrentURIMetaData>';
+        '<CurrentURIMetaData>$metadata</CurrentURIMetaData>';
     return _sendSoapAction('SetAVTransportURI', actionXml);
   }
 
   Future<bool> _sendSoapAction(String action, String actionXml) async {
     if (_connectedDevice == null) return false;
 
-    final soapPayload = '<?xml version="1.0" encoding="utf-8"?>\r\n'
+    final soapPayload =
+        '<?xml version="1.0" encoding="utf-8"?>\r\n'
         '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">\r\n'
         '  <s:Body>\r\n'
         '    <u:$action xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">\r\n'
@@ -236,14 +268,17 @@ class CastService extends ChangeNotifier {
         '</s:Envelope>\r\n';
 
     try {
-      final response = await http.post(
-        Uri.parse(_connectedDevice!.controlUrl),
-        headers: {
-          'Content-Type': 'text/xml; charset="utf-8"',
-          'SOAPACTION': '"urn:schemas-upnp-org:service:AVTransport:1#$action"',
-        },
-        body: soapPayload,
-      ).timeout(const Duration(seconds: 4));
+      final response = await http
+          .post(
+            Uri.parse(_connectedDevice!.controlUrl),
+            headers: {
+              'Content-Type': 'text/xml; charset="utf-8"',
+              'SOAPACTION':
+                  '"urn:schemas-upnp-org:service:AVTransport:1#$action"',
+            },
+            body: soapPayload,
+          )
+          .timeout(const Duration(seconds: 4));
 
       return response.statusCode == 200;
     } catch (e) {

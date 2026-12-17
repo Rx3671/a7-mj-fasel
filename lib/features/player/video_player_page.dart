@@ -246,11 +246,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // layout was awkward. Landscape is locked only once playback may start.
     // Do not rotate large displays/TVs to portrait during access checks.
     final platformViews = WidgetsBinding.instance.platformDispatcher.views;
-    if (platformViews.isNotEmpty &&
-        platformViews.first.physicalSize.shortestSide /
-                platformViews.first.devicePixelRatio <=
-            600) {
-      SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    if (platformViews.isNotEmpty) {
+      final shortestSide =
+          platformViews.first.physicalSize.shortestSide /
+          platformViews.first.devicePixelRatio;
+      _restoreAllOrientations = shortestSide > 600;
+      if (!_restoreAllOrientations) {
+        SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+      }
     }
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
 
@@ -323,12 +326,18 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _loadVideo();
   }
 
-  /// Locks the player to landscape and hides the system UI.
+  /// Enters the immersive player presentation.
   ///
-  /// The page starts in portrait (subscription check + code card). The short
-  /// wait lets iOS finish the rotation before the first video frame is laid out,
-  /// so the stream does not start on a portrait-sized surface and jump.
+  /// Phones still lock to landscape so the video gets a consistent fullscreen
+  /// surface. iPads and TVs keep the user's current orientation: forcing an
+  /// iPad to rotate breaks portrait playback and can dismiss Split View.
   Future<void> _enterPlayerLandscape() async {
+    if (_restoreAllOrientations) {
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+      if (mounted && !_isDisposed) setState(() {});
+      return;
+    }
+
     await SystemChrome.setPreferredOrientations([
       DeviceOrientation.landscapeLeft,
       DeviceOrientation.landscapeRight,
