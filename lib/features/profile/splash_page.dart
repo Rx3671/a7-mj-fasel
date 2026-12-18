@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:fasel_plus/core/widgets/mj_fasel_logo.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
 import 'package:fasel_plus/features/profile/welcome_page.dart';
@@ -136,7 +135,14 @@ class _SplashPageState extends State<SplashPage>
       body: Center(
         child: FadeTransition(
           opacity: _opacityAnimation,
-          child: const MjFaselLogo(),
+          child: Image.asset(
+            'assets/images/icon.png',
+            width: 184,
+            height: 184,
+            fit: BoxFit.contain,
+            filterQuality: FilterQuality.high,
+            semanticLabel: 'MJ TV',
+          ),
         ),
       ),
     );

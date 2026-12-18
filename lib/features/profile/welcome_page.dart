@@ -130,14 +130,14 @@ class _WelcomeFeatureImage extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 1200),
           child: AspectRatio(
-            // Marketing slides use a consistent widescreen frame while the
-            // source artwork remains fully visible instead of being cropped.
+            // Fill a widescreen frame so portrait/square-ish slide artwork
+            // does not appear as a small inset image on the welcome screen.
             aspectRatio: 16 / 9,
             child: Image.asset(
               assetPath,
               width: double.infinity,
               height: double.infinity,
-              fit: BoxFit.contain,
+              fit: BoxFit.cover,
               filterQuality: FilterQuality.high,
               errorBuilder: (context, error, stackTrace) => const Center(
                 child: Icon(
