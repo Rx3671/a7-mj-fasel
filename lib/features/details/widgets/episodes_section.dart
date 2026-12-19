@@ -9,6 +9,7 @@ import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/features/profile/downloads_page.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
+import 'package:fasel_plus/features/player/shooflive_player_page.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
 import 'package:fasel_plus/core/extensions/layout_extension.dart';
@@ -77,8 +78,7 @@ class _EpisodesSectionState extends State<EpisodesSection> {
       _scheduleScrollToHighlight();
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {});
   }
 
   @override
@@ -169,7 +169,9 @@ class _EpisodesSectionState extends State<EpisodesSection> {
       // 2. Extra delay for the ListView to layout its children correctly
       await Future.delayed(const Duration(milliseconds: 200));
 
-      if (!mounted || !_scrollController.hasClients || _currentEpisodes.isEmpty) {
+      if (!mounted ||
+          !_scrollController.hasClients ||
+          _currentEpisodes.isEmpty) {
         return;
       }
 
@@ -215,7 +217,6 @@ class _EpisodesSectionState extends State<EpisodesSection> {
     _scheduleScrollToHighlight();
   }
 
-
   /// Season number of the season currently selected in the list.
   ///
   /// Falls back to the option position when a label carries no digit, so a
@@ -234,6 +235,22 @@ class _EpisodesSectionState extends State<EpisodesSection> {
   }
 
   void _openWatchLink(String url, {String? episodeTitle}) {
+    final uri = Uri.tryParse(url);
+    if (widget.details.source == ContentSource.shooflive ||
+        (uri != null && ShoofliveService.isShoofliveUrl(uri))) {
+      Navigator.push(
+        context,
+        CupertinoPageRoute(
+          builder: (_) => ShooflivePlayerPage(
+            service: widget.service,
+            episodeUrl: url,
+            title: widget.details.title,
+            episodeTitle: episodeTitle ?? 'الحلقة',
+          ),
+        ),
+      );
+      return;
+    }
     // The episode number comes from the episode label or the watch URL, and is
     // handed to the player so the mirror is asked for this episode and the
     // header can show «الموسم X • الحلقة Y».
@@ -339,7 +356,8 @@ class _EpisodesSectionState extends State<EpisodesSection> {
     List<DownloadOption> options,
     WatchPageData data,
   ) {
-    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    final isLandscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
 
     Navigator.push(
       context,
@@ -356,11 +374,14 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                 filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
                 child: Center(
                   child: GestureDetector(
-                    onTap: () {}, // Stop propagation to prevent closing card on inner taps
+                    onTap:
+                        () {}, // Stop propagation to prevent closing card on inner taps
                     child: Container(
                       margin: const EdgeInsets.symmetric(horizontal: 24),
                       constraints: BoxConstraints(
-                        maxWidth: isLandscape ? 340.0 : (context.isPhone ? 340.0 : 460.0),
+                        maxWidth: isLandscape
+                            ? 340.0
+                            : (context.isPhone ? 340.0 : 460.0),
                         maxHeight: MediaQuery.of(context).size.height * 0.75,
                       ),
                       decoration: BoxDecoration(
@@ -384,7 +405,9 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                           children: [
                             // Content
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -408,128 +431,244 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                                           ...options.map((opt) {
                                             return Container(
                                               width: double.infinity,
-                                              margin: const EdgeInsets.symmetric(
-                                                vertical: 3.5,
-                                              ),
+                                              margin:
+                                                  const EdgeInsets.symmetric(
+                                                    vertical: 3.5,
+                                                  ),
                                               child: InkWell(
-                                                borderRadius: BorderRadius.circular(10),
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
                                                 onTap: () {
                                                   Navigator.pop(context);
-                                                  _enqueueDownload(ep, opt, data);
+                                                  _enqueueDownload(
+                                                    ep,
+                                                    opt,
+                                                    data,
+                                                  );
                                                 },
-                                                child: Builder(builder: (context) {
-                                                  var displayLabel = opt.qualityLabel;
-                                                  String? displaySize = opt.fileSizeText;
+                                                child: Builder(
+                                                  builder: (context) {
+                                                    var displayLabel =
+                                                        opt.qualityLabel;
+                                                    String? displaySize =
+                                                        opt.fileSizeText;
 
-                                                  if (displaySize == null) {
-                                                    final sizeMatch = RegExp(
-                                                      r'''(?:KB|MB|GB|TB)\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:KB|MB|GB|TB)''',
-                                                      caseSensitive: false,
-                                                    ).firstMatch(displayLabel);
-                                                    
-                                                    if (sizeMatch != null) {
-                                                      displaySize = sizeMatch.group(0);
-                                                      displayLabel = displayLabel.replaceFirst(sizeMatch.group(0)!, '').trim();
-                                                      displayLabel = displayLabel.replaceAll(RegExp(r'\(\s*\)'), '').trim();
-                                                      displayLabel = displayLabel.replaceAll(RegExp(r'\[\s*\]'), '').trim();
-                                                      displayLabel = displayLabel.replaceAll(RegExp(r'\s*-\s*$'), '').trim();
+                                                    if (displaySize == null) {
+                                                      final sizeMatch = RegExp(
+                                                        r'''(?:KB|MB|GB|TB)\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:KB|MB|GB|TB)''',
+                                                        caseSensitive: false,
+                                                      ).firstMatch(displayLabel);
+
+                                                      if (sizeMatch != null) {
+                                                        displaySize = sizeMatch
+                                                            .group(0);
+                                                        displayLabel =
+                                                            displayLabel
+                                                                .replaceFirst(
+                                                                  sizeMatch
+                                                                      .group(
+                                                                        0,
+                                                                      )!,
+                                                                  '',
+                                                                )
+                                                                .trim();
+                                                        displayLabel =
+                                                            displayLabel
+                                                                .replaceAll(
+                                                                  RegExp(
+                                                                    r'\(\s*\)',
+                                                                  ),
+                                                                  '',
+                                                                )
+                                                                .trim();
+                                                        displayLabel =
+                                                            displayLabel
+                                                                .replaceAll(
+                                                                  RegExp(
+                                                                    r'\[\s*\]',
+                                                                  ),
+                                                                  '',
+                                                                )
+                                                                .trim();
+                                                        displayLabel =
+                                                            displayLabel
+                                                                .replaceAll(
+                                                                  RegExp(
+                                                                    r'\s*-\s*$',
+                                                                  ),
+                                                                  '',
+                                                                )
+                                                                .trim();
+                                                      }
                                                     }
-                                                  }
 
-                                                  if (displaySize != null) {
-                                                    final trimmed = displaySize.trim();
-                                                    final numMatch = RegExp(r'(\d+(?:\.\d+)?)').firstMatch(trimmed);
-                                                    final unitMatch = RegExp(r'(KB|MB|GB|TB)', caseSensitive: false).firstMatch(trimmed);
-                                                    
-                                                    if (numMatch != null && unitMatch != null) {
-                                                      final numVal = double.tryParse(numMatch.group(1)!);
-                                                      final unit = unitMatch.group(1)!.toUpperCase();
-                                                      if (numVal != null) {
-                                                        if (unit == 'GB' || unit == 'TB') {
-                                                          displaySize = '${numVal.toStringAsFixed(1)} $unit';
-                                                        } else {
-                                                          displaySize = '${numVal.round()} $unit';
+                                                    if (displaySize != null) {
+                                                      final trimmed =
+                                                          displaySize.trim();
+                                                      final numMatch = RegExp(
+                                                        r'(\d+(?:\.\d+)?)',
+                                                      ).firstMatch(trimmed);
+                                                      final unitMatch = RegExp(
+                                                        r'(KB|MB|GB|TB)',
+                                                        caseSensitive: false,
+                                                      ).firstMatch(trimmed);
+
+                                                      if (numMatch != null &&
+                                                          unitMatch != null) {
+                                                        final numVal =
+                                                            double.tryParse(
+                                                              numMatch.group(
+                                                                1,
+                                                              )!,
+                                                            );
+                                                        final unit = unitMatch
+                                                            .group(1)!
+                                                            .toUpperCase();
+                                                        if (numVal != null) {
+                                                          if (unit == 'GB' ||
+                                                              unit == 'TB') {
+                                                            displaySize =
+                                                                '${numVal.toStringAsFixed(1)} $unit';
+                                                          } else {
+                                                            displaySize =
+                                                                '${numVal.round()} $unit';
+                                                          }
                                                         }
                                                       }
                                                     }
-                                                  }
 
-                                                  return Container(
-                                                    padding: const EdgeInsets.symmetric(
-                                                      vertical: 7.5,
-                                                      horizontal: 12,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      color: Colors.white.withValues(alpha: 0.05),
-                                                      borderRadius: BorderRadius.circular(10),
-                                                      border: Border.all(
-                                                        color: Colors.white.withValues(alpha: 0.08),
-                                                      ),
-                                                    ),
-                                                    child: Row(
-                                                      crossAxisAlignment: CrossAxisAlignment.center,
-                                                      children: [
-                                                        const Icon(
-                                                          CupertinoIcons.cloud_download,
-                                                          color: Colors.white70,
-                                                          size: 16,
-                                                        ),
-                                                        const SizedBox(width: 8),
-                                                        Expanded(
-                                                          child: Text(
-                                                            displayLabel,
-                                                            textAlign: TextAlign.right,
-                                                            style: const TextStyle(
-                                                              color: Colors.white,
-                                                              fontSize: 14.5,
-                                                              fontWeight: FontWeight.w600,
-                                                              fontFamily: 'ThmanyahSans',
-                                                            ),
+                                                    return Container(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            vertical: 7.5,
+                                                            horizontal: 12,
                                                           ),
-                                                        ),
-                                                        if (displaySize != null) ...[
-                                                          const SizedBox(width: 8),
-                                                          Container(
-                                                            padding: const EdgeInsets.symmetric(
-                                                              horizontal: 8,
-                                                              vertical: 3,
+                                                      decoration: BoxDecoration(
+                                                        color: Colors.white
+                                                            .withValues(
+                                                              alpha: 0.05,
                                                             ),
-                                                            decoration: BoxDecoration(
-                                                              color: Colors.white.withValues(alpha: 0.08),
-                                                              borderRadius: BorderRadius.circular(99),
-                                                              border: Border.all(
-                                                                color: Colors.white.withValues(alpha: 0.15),
-                                                                width: 1.0,
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              10,
+                                                            ),
+                                                        border: Border.all(
+                                                          color: Colors.white
+                                                              .withValues(
+                                                                alpha: 0.08,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                      child: Row(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .center,
+                                                        children: [
+                                                          const Icon(
+                                                            CupertinoIcons
+                                                                .cloud_download,
+                                                            color:
+                                                                Colors.white70,
+                                                            size: 16,
+                                                          ),
+                                                          const SizedBox(
+                                                            width: 8,
+                                                          ),
+                                                          Expanded(
+                                                            child: Text(
+                                                              displayLabel,
+                                                              textAlign:
+                                                                  TextAlign
+                                                                      .right,
+                                                              style: const TextStyle(
+                                                                color: Colors
+                                                                    .white,
+                                                                fontSize: 14.5,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                                fontFamily:
+                                                                    'ThmanyahSans',
                                                               ),
                                                             ),
-                                                            child: Row(
-                                                              mainAxisSize: MainAxisSize.min,
-                                                              textDirection: TextDirection.ltr,
-                                                              children: [
-                                                                const Icon(
-                                                                  CupertinoIcons.arrow_down_to_line_alt,
-                                                                  color: Colors.white70,
-                                                                  size: 11,
-                                                                ),
-                                                                const SizedBox(width: 4),
-                                                                Text(
-                                                                  displaySize,
-                                                                  textDirection: TextDirection.ltr,
-                                                                  style: const TextStyle(
-                                                                    color: Colors.white70,
-                                                                    fontSize: 9.5,
-                                                                    fontWeight: FontWeight.bold,
-                                                                    fontFamily: 'ThmanyahSans',
-                                                                  ),
-                                                                ),
-                                                              ],
-                                                            ),
                                                           ),
+                                                          if (displaySize !=
+                                                              null) ...[
+                                                            const SizedBox(
+                                                              width: 8,
+                                                            ),
+                                                            Container(
+                                                              padding:
+                                                                  const EdgeInsets.symmetric(
+                                                                    horizontal:
+                                                                        8,
+                                                                    vertical: 3,
+                                                                  ),
+                                                              decoration: BoxDecoration(
+                                                                color: Colors
+                                                                    .white
+                                                                    .withValues(
+                                                                      alpha:
+                                                                          0.08,
+                                                                    ),
+                                                                borderRadius:
+                                                                    BorderRadius.circular(
+                                                                      99,
+                                                                    ),
+                                                                border: Border.all(
+                                                                  color: Colors
+                                                                      .white
+                                                                      .withValues(
+                                                                        alpha:
+                                                                            0.15,
+                                                                      ),
+                                                                  width: 1.0,
+                                                                ),
+                                                              ),
+                                                              child: Row(
+                                                                mainAxisSize:
+                                                                    MainAxisSize
+                                                                        .min,
+                                                                textDirection:
+                                                                    TextDirection
+                                                                        .ltr,
+                                                                children: [
+                                                                  const Icon(
+                                                                    CupertinoIcons
+                                                                        .arrow_down_to_line_alt,
+                                                                    color: Colors
+                                                                        .white70,
+                                                                    size: 11,
+                                                                  ),
+                                                                  const SizedBox(
+                                                                    width: 4,
+                                                                  ),
+                                                                  Text(
+                                                                    displaySize,
+                                                                    textDirection:
+                                                                        TextDirection
+                                                                            .ltr,
+                                                                    style: const TextStyle(
+                                                                      color: Colors
+                                                                          .white70,
+                                                                      fontSize:
+                                                                          9.5,
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .bold,
+                                                                      fontFamily:
+                                                                          'ThmanyahSans',
+                                                                    ),
+                                                                  ),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                          ],
                                                         ],
-                                                      ],
-                                                    ),
-                                                  );
-                                                }),
+                                                      ),
+                                                    );
+                                                  },
+                                                ),
                                               ),
                                             );
                                           }),
@@ -572,10 +711,8 @@ class _EpisodesSectionState extends State<EpisodesSection> {
             ),
           ),
         ),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) => FadeTransition(
-          opacity: animation,
-          child: child,
-        ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+            FadeTransition(opacity: animation, child: child),
       ),
     );
   }
@@ -590,7 +727,8 @@ class _EpisodesSectionState extends State<EpisodesSection> {
   }
 
   void _showSeasonPicker(BuildContext context) {
-    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+    final isLandscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
 
     Navigator.push(
       context,
@@ -611,7 +749,9 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                     child: Container(
                       margin: const EdgeInsets.symmetric(horizontal: 24),
                       constraints: BoxConstraints(
-                        maxWidth: isLandscape ? 340.0 : (context.isPhone ? 340.0 : 460.0),
+                        maxWidth: isLandscape
+                            ? 340.0
+                            : (context.isPhone ? 340.0 : 460.0),
                         maxHeight: MediaQuery.of(context).size.height * 0.75,
                       ),
                       decoration: BoxDecoration(
@@ -635,7 +775,9 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                           children: [
                             // Content
                             Padding(
-                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                              ),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -656,33 +798,54 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                                       child: Column(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
-                                          ...widget.details.seasons.map((season) {
-                                            final isSelected = _selectedSeasonId == season.id;
+                                          ...widget.details.seasons.map((
+                                            season,
+                                          ) {
+                                            final isSelected =
+                                                _selectedSeasonId == season.id;
                                             return Container(
                                               width: double.infinity,
-                                              margin: const EdgeInsets.symmetric(
-                                                vertical: 3.5,
-                                              ),
+                                              margin:
+                                                  const EdgeInsets.symmetric(
+                                                    vertical: 3.5,
+                                                  ),
                                               child: InkWell(
-                                                borderRadius: BorderRadius.circular(10),
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
                                                 onTap: () {
                                                   Navigator.pop(context);
                                                   _onSeasonChanged(season.id);
                                                 },
                                                 child: Container(
-                                                  padding: const EdgeInsets.symmetric(
-                                                    vertical: 12.0,
-                                                    horizontal: 14,
-                                                  ),
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        vertical: 12.0,
+                                                        horizontal: 14,
+                                                      ),
                                                   decoration: BoxDecoration(
                                                     color: isSelected
-                                                        ? Colors.white.withValues(alpha: 0.1)
-                                                        : Colors.white.withValues(alpha: 0.03),
-                                                    borderRadius: BorderRadius.circular(10),
+                                                        ? Colors.white
+                                                              .withValues(
+                                                                alpha: 0.1,
+                                                              )
+                                                        : Colors.white
+                                                              .withValues(
+                                                                alpha: 0.03,
+                                                              ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          10,
+                                                        ),
                                                     border: Border.all(
                                                       color: isSelected
-                                                          ? Colors.white.withValues(alpha: 0.25)
-                                                          : Colors.white.withValues(alpha: 0.06),
+                                                          ? Colors.white
+                                                                .withValues(
+                                                                  alpha: 0.25,
+                                                                )
+                                                          : Colors.white
+                                                                .withValues(
+                                                                  alpha: 0.06,
+                                                                ),
                                                     ),
                                                   ),
                                                   child: Row(
@@ -690,19 +853,32 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                                                       Expanded(
                                                         child: Text(
                                                           season.name,
-                                                          textAlign: TextAlign.right,
+                                                          textAlign:
+                                                              TextAlign.right,
                                                           style: TextStyle(
-                                                            color: isSelected ? Colors.white : Colors.white70,
+                                                            color: isSelected
+                                                                ? Colors.white
+                                                                : Colors
+                                                                      .white70,
                                                             fontSize: 14.5,
-                                                            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                                            fontFamily: 'ThmanyahSans',
+                                                            fontWeight:
+                                                                isSelected
+                                                                ? FontWeight
+                                                                      .bold
+                                                                : FontWeight
+                                                                      .normal,
+                                                            fontFamily:
+                                                                'ThmanyahSans',
                                                           ),
                                                         ),
                                                       ),
                                                       if (isSelected) ...[
-                                                        const SizedBox(width: 8),
+                                                        const SizedBox(
+                                                          width: 8,
+                                                        ),
                                                         const Icon(
-                                                          CupertinoIcons.checkmark_alt_circle_fill,
+                                                          CupertinoIcons
+                                                              .checkmark_alt_circle_fill,
                                                           color: Colors.white,
                                                           size: 17,
                                                         ),
@@ -752,10 +928,8 @@ class _EpisodesSectionState extends State<EpisodesSection> {
             ),
           ),
         ),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) => FadeTransition(
-          opacity: animation,
-          child: child,
-        ),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) =>
+            FadeTransition(opacity: animation, child: child),
       ),
     );
   }
@@ -771,7 +945,8 @@ class _EpisodesSectionState extends State<EpisodesSection> {
         if (widget.details.seasons.isNotEmpty)
           Builder(
             builder: (context) {
-              final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
+              final isLandscape =
+                  MediaQuery.of(context).orientation == Orientation.landscape;
               return Align(
                 alignment: Alignment.centerRight,
                 child: Padding(
@@ -813,7 +988,7 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                   ),
                 ),
               );
-            }
+            },
           )
         else
           // Fallback label when no seasons detected
@@ -846,7 +1021,10 @@ class _EpisodesSectionState extends State<EpisodesSection> {
         const SizedBox(height: 12),
         // Episodes List - Apple TV Style (in scrollable container)
         if (_isLoadingEpisodes)
-          const SizedBox(height: 250, child: Center(child: AppLoader(size: AppLoader.medium)))
+          const SizedBox(
+            height: 250,
+            child: Center(child: AppLoader(size: AppLoader.medium)),
+          )
         else if (_currentEpisodes.isEmpty)
           const SizedBox(
             height: 100,
@@ -868,7 +1046,12 @@ class _EpisodesSectionState extends State<EpisodesSection> {
               final rowExtent =
                   AppSizes.responsiveValue(context, 78.0, 92.0, 104.0) + 16;
               final desired = _currentEpisodes.length * rowExtent + 20;
-              final cap = AppSizes.responsiveValue(context, 470.0, 560.0, 640.0);
+              final cap = AppSizes.responsiveValue(
+                context,
+                470.0,
+                560.0,
+                640.0,
+              );
               return Container(
                 height: desired.clamp(160.0, cap),
                 decoration: BoxDecoration(

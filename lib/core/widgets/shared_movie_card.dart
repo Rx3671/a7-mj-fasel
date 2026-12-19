@@ -110,7 +110,10 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
   }
 
   Future<void> _resolvePoster() async {
-    if (!_isPlaceholder(_imageUrl)) return;
+    if (!_isPlaceholder(_imageUrl) ||
+        widget.movie.source == ContentSource.shooflive) {
+      return;
+    }
 
     final cleanTitle = SharedMovieCard.cleanSeriesTitle(widget.movie.title);
 
