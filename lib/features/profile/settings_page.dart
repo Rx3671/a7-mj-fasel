@@ -606,7 +606,7 @@ class _SettingsPageState extends State<SettingsPage> {
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: AppSizes.paddingMedium),
           child: Text(
-            'التطبيق من تطويري وليس من تطوير فاصل بلس',
+            'مصدر المحتوى من فاصل',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: AppColors.textSecondary,
