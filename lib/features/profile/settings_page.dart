@@ -84,9 +84,10 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _openLogin() {
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(builder: (_) => const LoginPage()),
-      (route) => false,
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => LoginPage(service: widget.service, allowBack: true),
+      ),
     );
   }
 

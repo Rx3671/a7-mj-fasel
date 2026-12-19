@@ -15,7 +15,9 @@ class ShoofliveService {
     : _dio = dio ?? _createDio(),
       _browserLoader = browserLoader ?? _loadBrowserHtml;
 
-  static const String baseUrl = 'https://s1.shooflive.cyou';
+  // Canonical site origin. It currently redirects public pages to the
+  // d2.shooflive.cfd worker; the old s1 host resets native TLS connections.
+  static const String baseUrl = 'https://shooflive.watch';
   static const Duration _timeout = Duration(seconds: 18);
 
   final Dio _dio;
@@ -42,26 +44,53 @@ class ShoofliveService {
     return document!.html;
   }
 
-  Future<String?> _readHtml(Uri uri, {String? referer}) async {
+  Future<({String body, Uri uri})?> _readHtml(Uri uri) async {
     if (!isShoofliveUrl(uri)) return null;
-    try {
-      final response = await _dio.get<String>(
-        uri.toString(),
-        options: Options(
-          headers: {'Referer': referer ?? '$baseUrl/turkish-series/'},
-          responseType: ResponseType.plain,
-        ),
-      );
-      return response.statusCode == 200 ? response.data : null;
-    } on DioException catch (error) {
-      if (error.type != DioExceptionType.connectionError &&
-          error.type != DioExceptionType.unknown) {
-        rethrow;
+    // Old saved cards still point at s1; request the same path through the
+    // verified canonical origin instead of retrying its broken TLS endpoint.
+    var current = uri.host == 's1.shooflive.cyou'
+        ? uri.replace(host: Uri.parse(baseUrl).host)
+        : uri;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      try {
+        final response = await _dio.get<String>(
+          current.toString(),
+          options: Options(
+            headers: {'Referer': '$baseUrl/turkish-series/'},
+            responseType: ResponseType.plain,
+            followRedirects: false,
+          ),
+        );
+        if (response.statusCode == 200) {
+          final body = response.data;
+          return body == null || body.isEmpty
+              ? null
+              : (body: body, uri: current);
+        }
+        final location = response.headers.value('location');
+        if (response.statusCode != null &&
+            response.statusCode! >= 300 &&
+            response.statusCode! < 400 &&
+            location != null) {
+          final redirected = current.resolve(location);
+          if (!isShoofliveUrl(redirected)) {
+            throw StateError('Shooflive redirected to an untrusted host');
+          }
+          current = redirected;
+          continue;
+        }
+        return null;
+      } on DioException catch (error) {
+        if (error.type != DioExceptionType.connectionError &&
+            error.type != DioExceptionType.unknown) {
+          rethrow;
+        }
+        final html = await _browserLoader(current);
+        if (html == null || html.isEmpty) rethrow;
+        return (body: html, uri: current);
       }
-      final html = await _browserLoader(uri);
-      if (html == null || html.isEmpty) rethrow;
-      return html;
     }
+    throw StateError('Shooflive redirected too many times');
   }
 
   static Dio _createDio() => Dio(
@@ -87,18 +116,18 @@ class ShoofliveService {
     if (page < 1) return const [];
     final path = page == 1 ? '/turkish-series/' : '/turkish-series/page/$page/';
     final uri = Uri.parse('$baseUrl$path');
-    final body = await _readHtml(uri);
-    if (body == null || body.isEmpty) return const [];
-    return parseTurkishSeriesPage(body, pageUri: uri);
+    final fetched = await _readHtml(uri);
+    if (fetched == null) return const [];
+    return parseTurkishSeriesPage(fetched.body, pageUri: fetched.uri);
   }
 
   /// Loads a Shooflive series page and keeps only explicitly translated episodes.
   Future<ContentDetails?> fetchSeriesDetails(String url) async {
     final uri = Uri.tryParse(url);
     if (uri == null || !isShoofliveUrl(uri)) return null;
-    final body = await _readHtml(uri);
-    if (body == null || body.isEmpty) return null;
-    return parseSeriesDetails(body, pageUri: uri);
+    final page = await _readHtml(uri);
+    if (page == null) return null;
+    return parseSeriesDetails(page.body, pageUri: page.uri);
   }
 
   static List<Movie> parseTurkishSeriesPage(
@@ -256,7 +285,10 @@ class ShoofliveService {
 
   static bool isShoofliveUrl(Uri uri) {
     if (uri.scheme != 'https' || (uri.hasPort && uri.port != 443)) return false;
-    return uri.host.toLowerCase() == 's1.shooflive.cyou';
+    final host = uri.host.toLowerCase();
+    return host == 'shooflive.watch' ||
+        host == 'd2.shooflive.cfd' ||
+        host == 's1.shooflive.cyou';
   }
 
   static bool _isTranslated(String text) =>

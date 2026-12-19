@@ -1,4 +1,7 @@
+import 'package:dio/dio.dart';
+import 'package:html/parser.dart' as html_parser;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fasel_plus/features/player/shooflive_player_page.dart';
 import 'package:fasel_plus/services/shooflive_service.dart';
 
 /// Opt-in network smoke test. Run with:
@@ -21,14 +24,42 @@ void main() {
       );
       final first = series.first;
       expect(first.imageUrl, startsWith('https://'));
+      final transport = Dio(
+        BaseOptions(connectTimeout: const Duration(seconds: 8)),
+      );
+      final poster = await transport.get<List<int>>(
+        first.imageUrl,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      expect(poster.statusCode, 200);
+      expect(poster.data?.length ?? 0, greaterThan(1000));
+
       final details = await service.fetchSeriesDetails(first.contentUrl);
       expect(details, isNotNull, reason: 'Series HTML did not match parser');
       expect(details!.title, isNotEmpty);
       expect(details.imageUrl, startsWith('https://'));
-      for (final episode in details.episodes) {
-        expect(episode.watchUrl, contains('/servers/'));
-        expect(episode.title, contains('مترجم'));
-      }
+      expect(details.episodes, isNotEmpty, reason: 'No translated episode');
+      final episode = details.episodes.first;
+      expect(episode.watchUrl, contains('/servers/'));
+      expect(episode.title, contains('مترجم'));
+      final servers = await transport.get<String>(
+        episode.watchUrl,
+        options: Options(responseType: ResponseType.plain),
+      );
+      expect(servers.statusCode, 200);
+      final frame = html_parser
+          .parse(servers.data)
+          .querySelector('iframe[src]');
+      final frameUri = Uri.tryParse(frame?.attributes['src'] ?? '');
+      expect(frameUri, isNotNull, reason: 'No embedded playback frame');
+      expect(
+        ShooflivePlayerPage.allowsNavigation(
+          frameUri,
+          episodeUri: Uri.parse(episode.watchUrl),
+          isMainFrame: false,
+        ),
+        isTrue,
+      );
     },
     skip: !live,
   );

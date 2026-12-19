@@ -17,7 +17,11 @@ import 'package:url_launcher/url_launcher.dart';
 
 class LoginPage extends StatefulWidget {
   final FaselService? service;
-  const LoginPage({super.key, this.service});
+
+  /// Settings can open login above the guest home; keep that route as the
+  /// return destination instead of clearing it from the navigator stack.
+  final bool allowBack;
+  const LoginPage({super.key, this.service, this.allowBack = false});
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -259,7 +263,14 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           result.status == SubscriptionStatus.invalidCode ||
           result.status == SubscriptionStatus.otherDevice) {
         await LocalAccountStore.signOut(releaseSession: false);
-        return 'تعذّر بدء الجلسة مع خادم الاشتراك. تحقق من الاتصال وحاول مرة أخرى.';
+        return switch (result.status) {
+          SubscriptionStatus.invalidCode =>
+            'كود الاشتراك المرتبط بالحساب غير صالح. أعد تفعيل الاشتراك ثم حاول تسجيل الدخول.',
+          SubscriptionStatus.otherDevice =>
+            'هذا الحساب مرتبط بجهاز آخر. سجّل الخروج من الجهاز الآخر ثم حاول مجددًا.',
+          _ =>
+            'تعذّر الاتصال بخادم الاشتراك أو كانت استجابته غير صالحة. تحقق من الإنترنت وحاول مرة أخرى.',
+        };
       }
       if (result.otherDeviceSignedOut && mounted) {
         TopNotification.show(
@@ -317,42 +328,62 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
 
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: GestureDetector(
-        onTap: () => FocusScope.of(context).unfocus(),
-        child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final wide = constraints.maxWidth >= 820;
-              return SingleChildScrollView(
-                padding: EdgeInsets.symmetric(
-                  horizontal: wide ? 64 : 24,
-                  vertical: wide ? 44 : 28,
-                ),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minHeight: constraints.maxHeight - 72,
-                  ),
-                  child: wide
-                      ? Row(
-                          textDirection: TextDirection.ltr,
-                          children: [
-                            Expanded(child: _buildBrandPanel()),
-                            const SizedBox(width: 72),
-                            SizedBox(width: 420, child: _buildLoginPanel()),
-                          ],
-                        )
-                      : Column(
-                          children: [
-                            _buildCompactBrand(),
-                            const SizedBox(height: 28),
-                            _buildLoginPanel(),
-                          ],
-                        ),
-                ),
-              );
-            },
+      body: Stack(
+        children: [
+          GestureDetector(
+            onTap: () => FocusScope.of(context).unfocus(),
+            child: SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final wide = constraints.maxWidth >= 820;
+                  return SingleChildScrollView(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: wide ? 64 : 24,
+                      vertical: wide ? 44 : 28,
+                    ),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: constraints.maxHeight - 72,
+                      ),
+                      child: wide
+                          ? Row(
+                              textDirection: TextDirection.ltr,
+                              children: [
+                                Expanded(child: _buildBrandPanel()),
+                                const SizedBox(width: 72),
+                                SizedBox(width: 420, child: _buildLoginPanel()),
+                              ],
+                            )
+                          : Column(
+                              children: [
+                                _buildCompactBrand(),
+                                const SizedBox(height: 28),
+                                _buildLoginPanel(),
+                              ],
+                            ),
+                    ),
+                  );
+                },
+              ),
+            ),
           ),
-        ),
+          if (widget.allowBack && Navigator.of(context).canPop())
+            PositionedDirectional(
+              top: 8,
+              start: 8,
+              child: SafeArea(
+                child: IconButton(
+                  tooltip: 'رجوع',
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(CupertinoIcons.chevron_back),
+                  color: AppColors.textPrimary,
+                  style: IconButton.styleFrom(
+                    backgroundColor: AppColors.surface.withValues(alpha: 0.9),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

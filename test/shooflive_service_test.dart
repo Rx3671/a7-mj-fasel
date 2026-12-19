@@ -8,6 +8,80 @@ void main() {
   const base = 'https://s1.shooflive.cyou';
 
   group('Shooflive catalogue transport', () {
+    test('follows only verified canonical worker and loads legacy cards', () async {
+      final requested = <Uri>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            requested.add(request.uri);
+            if (request.uri.host == 'shooflive.watch') {
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: 302,
+                  headers: Headers.fromMap({
+                    'location': ['https://d2.shooflive.cfd${request.uri.path}'],
+                  }),
+                ),
+              );
+            } else {
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: 200,
+                  data: request.uri.path.contains('/series/')
+                      ? '<main><div class="info"><h1>مسلسل مترجم</h1></div></main>'
+                      : '<article class="postEp"><a href="/series/active/" '
+                            'title="مسلسل مترجم"><img data-src="/poster.webp"></a></article>',
+                ),
+              );
+            }
+          },
+        ),
+      );
+      final service = ShoofliveService(dio: dio);
+      final cards = await service.fetchTurkishSeries();
+      expect(
+        cards.single.contentUrl,
+        'https://d2.shooflive.cfd/series/active/',
+      );
+      expect(cards.single.imageUrl, 'https://d2.shooflive.cfd/poster.webp');
+      final details = await service.fetchSeriesDetails(
+        'https://s1.shooflive.cyou/series/legacy/',
+      );
+      expect(details?.title, 'مسلسل مترجم');
+      expect(requested.map((uri) => uri.host), [
+        'shooflive.watch',
+        'd2.shooflive.cfd',
+        'shooflive.watch',
+        'd2.shooflive.cfd',
+      ]);
+    });
+
+    test('rejects redirects to outside the verified hosts', () async {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            handler.resolve(
+              Response<String>(
+                requestOptions: request,
+                statusCode: 302,
+                headers: Headers.fromMap({
+                  'location': ['https://untrusted.example/turkish-series/'],
+                }),
+              ),
+            );
+          },
+        ),
+      );
+      await expectLater(
+        ShoofliveService(dio: dio).fetchTurkishSeries(),
+        throwsStateError,
+      );
+    });
+
     test(
       'falls back to browser HTML only on a native connection failure',
       () async {
@@ -238,6 +312,22 @@ void main() {
       );
       expect(
         ShooflivePlayerPage.allowsNavigation(
+          Uri.parse('https://cdnplus.org/embed-episode.html'),
+          episodeUri: episode,
+          isMainFrame: false,
+        ),
+        isTrue,
+      );
+      expect(
+        ShooflivePlayerPage.allowsNavigation(
+          Uri.parse('https://d2.shooflive.cfd/episode/sea-43/servers/'),
+          episodeUri: episode,
+          isMainFrame: true,
+        ),
+        isTrue,
+      );
+      expect(
+        ShooflivePlayerPage.allowsNavigation(
           Uri.parse('https://attacker-shooof.online.example.org/'),
           episodeUri: episode,
           isMainFrame: false,
@@ -260,6 +350,22 @@ void main() {
         ),
         isTrue,
       );
+      for (final host in [
+        'anafast.cyou',
+        'mp4plus.cyou',
+        'vidspeeds.org',
+        'vk.com',
+      ]) {
+        expect(
+          ShooflivePlayerPage.allowsNavigation(
+            Uri.parse('https://$host/embed/test'),
+            episodeUri: episode,
+            isMainFrame: false,
+          ),
+          isTrue,
+          reason: 'Expected observed dynamic server origin $host',
+        );
+      }
       expect(
         ShooflivePlayerPage.allowsNavigation(
           Uri.parse('https://unknown-player.invalid/video'),

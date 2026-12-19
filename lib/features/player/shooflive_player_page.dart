@@ -27,8 +27,8 @@ class ShooflivePlayerPage extends StatefulWidget {
     required this.episodeTitle,
   });
 
-  /// URL policy for the source player. Only its first-party pages and the two
-  /// provider hosts observed in the player flow may become frames.
+  /// URL policy for the source player. Allow only its first-party origins and
+  /// the exact embedded provider hosts observed in the player flow.
   static bool allowsNavigation(
     Uri? target, {
     required Uri episodeUri,
@@ -48,7 +48,12 @@ class ShooflivePlayerPage extends StatefulWidget {
     return ShoofliveService.isShoofliveUrl(target) ||
         host == 'shooof.online' ||
         host == 'cdnplus.sbs' ||
-        host == 'voe.sx';
+        host == 'cdnplus.org' ||
+        host == 'voe.sx' ||
+        host == 'anafast.cyou' ||
+        host == 'mp4plus.cyou' ||
+        host == 'vidspeeds.org' ||
+        host == 'vk.com';
   }
 
   final FaselService service;
