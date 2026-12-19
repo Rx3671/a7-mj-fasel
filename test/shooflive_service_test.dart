@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/shooflive_service.dart';
@@ -5,6 +6,82 @@ import 'package:fasel_plus/features/player/shooflive_player_page.dart';
 
 void main() {
   const base = 'https://s1.shooflive.cyou';
+
+  group('Shooflive catalogue transport', () {
+    test(
+      'falls back to browser HTML only on a native connection failure',
+      () async {
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.connectionError,
+                ),
+              );
+            },
+          ),
+        );
+        final seen = <Uri>[];
+        final service = ShoofliveService(
+          dio: dio,
+          browserLoader: (uri) async {
+            seen.add(uri);
+            if (uri.path == '/turkish-series/') {
+              return '<article class="postEp"><a href="/series/active/" '
+                  'title="مسلسل أشرف تيك"><img src="/poster.webp"></a></article>';
+            }
+            return '<main><div class="info"><h1>مسلسل أشرف تيك</h1>'
+                '<div class="story">قصة مترجمة</div></div>'
+                '<a href="/episode/one/" title="الحلقة 1 مترجمة">'
+                'الحلقة 1 مترجمة</a></main>';
+          },
+        );
+        final cards = await service.fetchTurkishSeries();
+        expect(cards, hasLength(1));
+        final details = await service.fetchSeriesDetails(
+          cards.single.contentUrl,
+        );
+        expect(details?.episodes, hasLength(1));
+        expect(seen.map((uri) => uri.path), [
+          '/turkish-series/',
+          '/series/active/',
+        ]);
+      },
+    );
+
+    test('does not use browser fallback for HTTP errors', () async {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            handler.reject(
+              DioException(
+                requestOptions: request,
+                type: DioExceptionType.badResponse,
+                response: Response(requestOptions: request, statusCode: 403),
+              ),
+            );
+          },
+        ),
+      );
+      var usedBrowser = false;
+      final service = ShoofliveService(
+        dio: dio,
+        browserLoader: (_) async {
+          usedBrowser = true;
+          return '<html></html>';
+        },
+      );
+      await expectLater(
+        service.fetchTurkishSeries(),
+        throwsA(isA<DioException>()),
+      );
+      expect(usedBrowser, isFalse);
+    });
+  });
 
   group('Shooflive catalogue parser', () {
     test('keeps category series and excludes cards marked dubbed', () {

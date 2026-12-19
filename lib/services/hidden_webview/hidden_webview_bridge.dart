@@ -420,7 +420,8 @@ class HiddenWebViewBridge {
         // subresource (CSS, fonts, images, media) is blocked, so a challenge
         // page loads as a light document instead of pulling megabytes that
         // are never used.
-        contentBlockers: [
+        // WebView2 does not support the BLOCK enum; avoid instantiating it.
+        contentBlockers: defaultTargetPlatform == TargetPlatform.windows ? [] : [
           ContentBlocker(
             trigger: ContentBlockerTrigger(
               urlFilter: '.*',

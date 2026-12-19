@@ -3,6 +3,7 @@ import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/base_service.dart';
+import 'package:fasel_plus/services/hidden_webview/hidden_webview_bridge.dart';
 
 /// Public catalogue adapter for Shooflive's Turkish series pages.
 ///
@@ -10,12 +11,58 @@ import 'package:fasel_plus/services/base_service.dart';
 /// was observed. Playback remains on the site's embedded player rather than
 /// extracting its short-lived media segment URLs.
 class ShoofliveService {
-  ShoofliveService({Dio? dio}) : _dio = dio ?? _createDio();
+  ShoofliveService({Dio? dio, Future<String?> Function(Uri)? browserLoader})
+    : _dio = dio ?? _createDio(),
+      _browserLoader = browserLoader ?? _loadBrowserHtml;
 
   static const String baseUrl = 'https://s1.shooflive.cyou';
   static const Duration _timeout = Duration(seconds: 18);
 
   final Dio _dio;
+  final Future<String?> Function(Uri) _browserLoader;
+
+  /// The native HTTP handshake can be reset even when the same public page
+  /// opens in a browser. Reuse the app's single headless browser for catalogue
+  /// HTML only; never copy browser cookies or disable TLS verification.
+  static Future<String?> _loadBrowserHtml(Uri requested) async {
+    if (!isShoofliveUrl(requested) || !HiddenWebViewBridge.isSupported) {
+      return null;
+    }
+    final document = await HiddenWebViewBridge.instance.grabDocument(
+      requested.toString(),
+      timeout: const Duration(seconds: 30),
+    );
+    final landed = document?.url;
+    if (landed == null ||
+        !isShoofliveUrl(landed) ||
+        landed.path.replaceAll(RegExp(r'/$'), '') !=
+            requested.path.replaceAll(RegExp(r'/$'), '')) {
+      return null;
+    }
+    return document!.html;
+  }
+
+  Future<String?> _readHtml(Uri uri, {String? referer}) async {
+    if (!isShoofliveUrl(uri)) return null;
+    try {
+      final response = await _dio.get<String>(
+        uri.toString(),
+        options: Options(
+          headers: {'Referer': referer ?? '$baseUrl/turkish-series/'},
+          responseType: ResponseType.plain,
+        ),
+      );
+      return response.statusCode == 200 ? response.data : null;
+    } on DioException catch (error) {
+      if (error.type != DioExceptionType.connectionError &&
+          error.type != DioExceptionType.unknown) {
+        rethrow;
+      }
+      final html = await _browserLoader(uri);
+      if (html == null || html.isEmpty) rethrow;
+      return html;
+    }
+  }
 
   static Dio _createDio() => Dio(
     BaseOptions(
@@ -39,35 +86,18 @@ class ShoofliveService {
   Future<List<Movie>> fetchTurkishSeries({int page = 1}) async {
     if (page < 1) return const [];
     final path = page == 1 ? '/turkish-series/' : '/turkish-series/page/$page/';
-    final response = await _dio.get<String>(
-      path,
-      options: Options(
-        headers: {'Referer': '$baseUrl/turkish-series/'},
-        responseType: ResponseType.plain,
-      ),
-    );
-    final body = response.data;
-    if (response.statusCode != 200 || body == null || body.isEmpty) {
-      return const [];
-    }
-    return parseTurkishSeriesPage(body, pageUri: Uri.parse('$baseUrl$path'));
+    final uri = Uri.parse('$baseUrl$path');
+    final body = await _readHtml(uri);
+    if (body == null || body.isEmpty) return const [];
+    return parseTurkishSeriesPage(body, pageUri: uri);
   }
 
   /// Loads a Shooflive series page and keeps only explicitly translated episodes.
   Future<ContentDetails?> fetchSeriesDetails(String url) async {
     final uri = Uri.tryParse(url);
     if (uri == null || !isShoofliveUrl(uri)) return null;
-    final response = await _dio.get<String>(
-      uri.toString(),
-      options: Options(
-        headers: {'Referer': '$baseUrl/turkish-series/'},
-        responseType: ResponseType.plain,
-      ),
-    );
-    final body = response.data;
-    if (response.statusCode != 200 || body == null || body.isEmpty) {
-      return null;
-    }
+    final body = await _readHtml(uri);
+    if (body == null || body.isEmpty) return null;
     return parseSeriesDetails(body, pageUri: uri);
   }
 
