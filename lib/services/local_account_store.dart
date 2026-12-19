@@ -600,6 +600,23 @@ class LocalAccountStore {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_kSignedIn, false);
     await CloudAccount.instance.signOut(releaseSession: releaseSession);
+    await enterGuestScope();
+  }
+
+  /// Keep guest browsing data separate from a signed-out account's lists,
+  /// playback history and downloads. The account's data remains available
+  /// when that viewer signs in again.
+  static Future<void> enterGuestScope() async {
+    await AccountDataScope.initialize();
+    if (AccountDataScope.owner == null) return;
+    await DownloadManager.prepareForAccountChange();
+    await ResumeStore.flushPendingWrites();
+    await WatchlistStore.flushPendingWrites();
+    await PlaybackSyncQueue.instance.flush();
+    await AccountDataScope.activate(null);
+    DownloadManager.resumeCurrentAccount();
+    PlaybackSyncQueue.resetForAccountChange();
+    CloudAccount.instance.onIdentityChanged();
   }
 
   /// Selects the account namespace for local lists and the pending upload queue.

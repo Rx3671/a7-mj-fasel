@@ -11,7 +11,6 @@ import 'package:fasel_plus/core/widgets/app_loader.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/features/search/search_page.dart';
 import 'package:fasel_plus/services/services.dart';
-import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
@@ -61,7 +60,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    if (!SubscriptionAccess.configured) return;
+    if (!SubscriptionAccess.configured || widget.profile.uuid == 'guest') return;
     WidgetsBinding.instance.addObserver(this);
     _sessionTimer = Timer.periodic(
       const Duration(seconds: 15),
@@ -95,8 +94,19 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _sessionTimer?.cancel();
         await LocalAccountStore.signOut(releaseSession: false);
         if (!mounted) return;
+        final guestProfile = UserProfile(
+          uuid: 'guest',
+          name: 'زائر',
+          avatarUrl: '',
+        );
+        widget.service.auth.setCurrentProfile(null);
         Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (_) => LoginPage(service: widget.service)),
+          MaterialPageRoute(
+            builder: (_) => HomePage(
+              service: widget.service,
+              profile: guestProfile,
+            ),
+          ),
           (_) => false,
         );
         return;

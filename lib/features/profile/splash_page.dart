@@ -1,8 +1,5 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:fasel_plus/features/profile/login_page.dart';
-import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
-import 'package:fasel_plus/features/profile/welcome_page.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
@@ -43,53 +40,20 @@ class _SplashPageState extends State<SplashPage>
     // The transport bridge runs under the splash, in the background.
     final bridge = SilentSessionService.instance.run();
 
-    // Local playback history is retained until the viewer explicitly removes it.
-    // Protected local fallback when Firebase cannot be read/written at all.
-    unawaited(LocalBackupService.instance.restoreIfEmpty());
-
     await Future.delayed(const Duration(milliseconds: 2000));
     if (!mounted) return;
 
-    // First run: explain what the app does and that storage is local today.
-    // Shown before the auth gate so a new install sees it before signing in.
-    if (!await WelcomePage.hasBeenSeen()) {
-      if (!mounted) return;
-      await Navigator.of(
-        context,
-      ).push(MaterialPageRoute(builder: (context) => const WelcomePage()));
-      if (!mounted) return;
+    // Browsing is available without an account. Authentication and activation
+    // are requested only when the viewer starts a network stream.
+    final signedIn = await LocalAccountStore.isSignedIn();
+    final account = signedIn ? await LocalAccountStore.current() : null;
+    if (account == null || !account.activated) {
+      await LocalAccountStore.enterGuestScope();
     }
-
-    // Local account is the gate. No account or a closed session → local login.
-    final canEnter = await LocalAuthPath.canEnter();
     if (!mounted) return;
 
-    if (!canEnter) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (context) => const LoginPage()),
-      );
-      return;
-    }
-
-    final account = await LocalAccountStore.current();
-    if (!mounted) return;
-    if (account == null) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (context) => const LoginPage()),
-      );
-      return;
-    }
-
-    // A sign-up that was abandoned before the code was redeemed must finish the
-    // activation step; the account never opens the content without it.
-    if (!account.activated) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (context) => const SubscriptionActivationPage(),
-        ),
-      );
-      return;
-    }
+    // Restore local history only after selecting the correct account namespace.
+    unawaited(LocalBackupService.instance.restoreIfEmpty());
 
     // The content APIs share the bridge transport session. Wait for bounded
     // initialization rather than opening Home while metadata requests race it.
@@ -99,21 +63,25 @@ class _SplashPageState extends State<SplashPage>
     // viewers still need their saved lists and downloads while offline; Home's
     // content service retries the bridge before issuing metadata requests.
 
-    // Keep the admin page's device list current on every launch.
-    unawaited(
-      CloudAccount.instance.publishDevice(
-        email: account.email,
-        name: account.name,
-      ),
-    );
+    // Cloud device registration is only meaningful for an activated account.
+    if (account != null && account.activated) {
+      unawaited(
+        CloudAccount.instance.publishDevice(
+          email: account.email,
+          name: account.name,
+        ),
+      );
+    }
 
     final service = FaselService();
     final profile = UserProfile(
-      uuid: 'local',
-      name: account.name,
-      avatarUrl: account.avatarUrl,
+      uuid: account != null && account.activated ? 'local' : 'guest',
+      name: account != null && account.activated ? account.name : 'زائر',
+      avatarUrl: account != null && account.activated ? account.avatarUrl : '',
     );
-    service.auth.setCurrentProfile(profile);
+    service.auth.setCurrentProfile(
+      account != null && account.activated ? profile : null,
+    );
 
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(

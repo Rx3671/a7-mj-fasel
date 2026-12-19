@@ -18,6 +18,9 @@ import 'package:fasel_plus/core/utils/video_logger.dart';
 import 'package:fasel_plus/core/utils/html_parser.dart';
 import 'package:fasel_plus/core/widgets/app_back_button.dart';
 import 'package:fasel_plus/features/profile/downloads_page.dart';
+import 'package:fasel_plus/features/profile/login_page.dart';
+import 'package:fasel_plus/features/profile/sign_up_page.dart';
+import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
 import 'package:fasel_plus/features/player/playback_recovery.dart';
 import 'package:fasel_plus/features/player/episode_display_label.dart';
 import 'package:fasel_plus/features/player/video_fit_mode.dart';
@@ -292,9 +295,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _beginPlayback();
   }
 
-  /// Browsing and downloaded files need no check. A network stream asks the
-  /// subscription server once at start and once when the granted time runs out;
-  /// a refusal is shown in place instead of leaving the page.
+  /// Downloaded files bypass both gates. Network playback first requires the
+  /// viewer's local account, then asks the subscription server for permission.
   Future<void> _beginPlayback() async {
     if (_isLocalPlayback) {
       await _enterPlayerLandscape();
@@ -305,12 +307,52 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (!mounted) return;
     setState(() {
       _accessChecking = true;
+      _needsSignIn = false;
+      _needsActivation = false;
       _accessKind = null;
     });
+    // The silent content transport has its own identity. Only the viewer's
+    // local session grants permission to attempt a network stream.
+    final signedIn = await LocalAccountStore.isSignedIn();
+    if (!mounted || _isDisposed) return;
+    if (!signedIn) {
+      setState(() {
+        _accessChecking = false;
+        _needsSignIn = true;
+      });
+      return;
+    }
+    final account = await LocalAccountStore.current();
+    if (!mounted || _isDisposed) return;
+    if (account == null || !account.activated) {
+      setState(() {
+        _accessChecking = false;
+        _needsActivation = true;
+      });
+      return;
+    }
     final access = StreamingAccess();
     final result = await access.check();
     access.close();
     if (!mounted || _isDisposed) return;
+    if (!await LocalAccountStore.isSignedIn()) {
+      if (!mounted || _isDisposed) return;
+      setState(() {
+        _accessChecking = false;
+        _needsSignIn = true;
+      });
+      return;
+    }
+    if (!mounted || _isDisposed) return;
+    final currentAccount = await LocalAccountStore.current();
+    if (!mounted || _isDisposed) return;
+    if (currentAccount == null || !currentAccount.activated) {
+      setState(() {
+        _accessChecking = false;
+        _needsActivation = true;
+      });
+      return;
+    }
     if (!result.isAllowed) {
       _stopAccessWatchers();
       setState(() {
@@ -373,7 +415,40 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// Pauses and blocks when the server no longer allows the stream. Used on a
   /// timer (clock tampering / late revocation) and when the app comes back.
   Future<void> _refreshAccessSilently() async {
-    if (!mounted || _isDisposed || _isLocalPlayback) return;
+    if (!mounted ||
+        _isDisposed ||
+        _isLocalPlayback ||
+        _accessChecking ||
+        _needsSignIn ||
+        _needsActivation) {
+      return;
+    }
+    if (!await LocalAccountStore.isSignedIn()) {
+      if (!mounted || _isDisposed) return;
+      _stopAccessWatchers();
+      await _controller?.pause();
+      if (!mounted || _isDisposed) return;
+      unawaited(_saveAndSyncProgress(forced: true, localOnly: true));
+      setState(() {
+        _accessKind = null;
+        _needsSignIn = true;
+      });
+      return;
+    }
+    if (!mounted || _isDisposed) return;
+    final account = await LocalAccountStore.current();
+    if (!mounted || _isDisposed) return;
+    if (account == null || !account.activated) {
+      _stopAccessWatchers();
+      await _controller?.pause();
+      if (!mounted || _isDisposed) return;
+      unawaited(_saveAndSyncProgress(forced: true, localOnly: true));
+      setState(() {
+        _accessKind = null;
+        _needsActivation = true;
+      });
+      return;
+    }
     final access = StreamingAccess();
     StreamingAccessResult result;
     try {
@@ -466,6 +541,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
   /// Network playback waits for a subscription answer; local files never do.
   bool _accessChecking = false;
+  bool _needsSignIn = false;
+  bool _needsActivation = false;
   StreamingAccessKind? _accessKind;
   Timer? _accessExpiryTimer;
   Timer? _accessRecheckTimer;
@@ -2490,8 +2567,100 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   // BUILD
   // ==============================================================
 
+  /// Replace only the guest player: cancellation returns to browsing, while
+  /// authentication screens own their successful Home navigation.
+  void _openGuestAuth({required bool signUp}) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => signUp
+            ? const SignUpPage()
+            : LoginPage(service: widget.service),
+      ),
+    );
+  }
+
+  void _openGuestActivation() {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(
+        builder: (_) => const SubscriptionActivationPage(),
+      ),
+    );
+  }
+
+  Widget _buildGuestAuthPrompt() => Directionality(
+    textDirection: TextDirection.rtl,
+    child: Scaffold(
+      backgroundColor: AppColors.background,
+      appBar: AppBar(
+        backgroundColor: AppColors.background,
+        leading: IconButton(
+          icon: const Icon(CupertinoIcons.chevron_back),
+          tooltip: 'رجوع',
+          onPressed: _safeExitPlayer,
+        ),
+      ),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(28),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Icon(CupertinoIcons.play_circle, size: 64,
+                    color: AppColors.primary),
+                const SizedBox(height: 20),
+                Text(
+                  _needsActivation
+                      ? 'فعّل اشتراكك لبدء المشاهدة'
+                      : 'سجّل الدخول لبدء المشاهدة',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 21,
+                    fontWeight: FontWeight.w700,
+                    fontFamily: 'ThmanyahSans',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  _needsActivation
+                      ? 'هذا الحساب لم يُفعّل بعد. أدخل كود الاشتراك للمتابعة. '
+                        'يمكنك تصفح المحتوى ومشاهدة الملفات المنزّلة الآن.'
+                      : 'يتطلب تشغيل الفيديو عبر الإنترنت حسابًا. يمكنك تصفح المحتوى '
+                        'ومشاهدة الملفات المنزّلة دون تسجيل الدخول. بعد الدخول، اختر الفيديو مجددًا.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: AppColors.textSecondary,
+                    fontSize: 14,
+                    height: 1.6,
+                    fontFamily: 'ThmanyahSans',
+                  ),
+                ),
+                const SizedBox(height: 24),
+                ElevatedButton(
+                  onPressed: _needsActivation
+                      ? _openGuestActivation
+                      : () => _openGuestAuth(signUp: false),
+                  child: Text(_needsActivation ? 'تفعيل الاشتراك' : 'تسجيل الدخول'),
+                ),
+                if (!_needsActivation)
+                  TextButton(
+                    onPressed: () => _openGuestAuth(signUp: true),
+                    child: const Text('إنشاء حساب'),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
+    if (_needsSignIn || _needsActivation) return _buildGuestAuthPrompt();
     // A refused stream keeps the page open: the viewer sees why, can renew, or
     // leaves without losing anything (browsing and downloads stay available).
     if (_accessKind != null) {

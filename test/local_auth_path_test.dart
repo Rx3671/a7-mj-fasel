@@ -97,6 +97,10 @@ void main() {
         );
         await ResumeStore.markFinished(title: 'A finished', isSeries: false);
         await LocalAuthPath.signOut();
+        expect(AccountDataScope.owner, isNull);
+        expect(await WatchlistStore.all(), isEmpty);
+        expect(await ResumeStore.forSync(), isEmpty);
+        expect(await ResumeStore.finished(), isEmpty);
         await localAccSignUp(email: 'b@b.com', name: 'Viewer B');
         expect(await WatchlistStore.all(), isEmpty);
         expect(await ResumeStore.forSync(), isEmpty);

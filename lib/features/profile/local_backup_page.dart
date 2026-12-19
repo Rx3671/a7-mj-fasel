@@ -9,6 +9,7 @@ import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/services/admin_sync_mode.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/local_backup_service.dart';
 import 'package:fasel_plus/services/resume_store.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
@@ -28,6 +29,7 @@ class LocalBackupPage extends StatefulWidget {
 
 class _LocalBackupPageState extends State<LocalBackupPage> {
   bool _busy = false;
+  bool _accountAvailable = false;
   bool _serverUp = false;
   bool _checkingServer = true;
   bool _syncAllowed = true;
@@ -40,8 +42,19 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     super.initState();
     AdminSyncMode.instance.accountSync.addListener(_onSyncPermissionChanged);
     AdminSyncMode.instance.enabled.addListener(_onSyncPermissionChanged);
-    _probeServer();
-    _loadLastSuccessfulSync();
+    _loadAccountAvailability();
+  }
+
+  Future<void> _loadAccountAvailability() async {
+    final signedIn = await LocalAccountStore.isSignedIn();
+    final account = signedIn ? await LocalAccountStore.current() : null;
+    if (!mounted) return;
+    final available = account?.activated == true;
+    setState(() => _accountAvailable = available);
+    if (available) {
+      _probeServer();
+      _loadLastSuccessfulSync();
+    }
   }
 
   Future<void> _loadLastSuccessfulSync() async {
@@ -107,7 +120,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
   }
 
   Future<void> _syncCloud() async {
-    if (_busy || !_serverUp) return;
+    if (_busy || !_serverUp || !_accountAvailable) return;
     if (!_syncCurrentlyAllowed) {
       _notify(
         AdminSyncMode.instance.enabled.value
@@ -234,6 +247,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
 
   Future<_PlaybackClearLocation?> _pickClearLocation() {
     final cloudAvailable =
+        _accountAvailable &&
         CloudAccount.instance.enabled &&
         CloudAccount.instance.auth.currentUser != null;
     return showDialog<_PlaybackClearLocation>(
@@ -388,35 +402,37 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
               subtitle: 'اختر سجل المشاهدة أو متابعة المشاهدة ومكان المسح',
               onTap: _busy ? null : _clearPlaybackRecords,
             ),
-            _actionTile(
-              icon: CupertinoIcons.cloud,
-              title: _checkingServer
-                  ? 'جارٍ التحقق من خدمة الحساب…'
-                  : 'مزامنة مع الحساب',
-              subtitle: _checkingServer
-                  ? 'جارٍ التحقق من خدمة الحساب…'
-                  : !_serverUp
-                  ? 'غير متاح الآن — خدمة الحساب لا تستجيب'
-                  : !_syncAllowed
-                  ? (AdminSyncMode.instance.enabled.value
-                        ? 'موقوفة: التطبيق في وضع الحفظ المحلي'
-                        : 'موقوفة من لوحة المطور')
-                  : _checkingChanges
-                  ? 'جارٍ التحقق من التغييرات…'
-                  : !_hasChanges
-                  ? 'لا توجد بيانات جديدة للمزامنة'
-                  : 'يرفع الأحدث ويحافظ على أحدث نسخة في كل مكان',
-              onTap:
-                  (_busy ||
-                      !_serverUp ||
-                      !_syncAllowed ||
-                      _checkingChanges ||
-                      !_hasChanges)
-                  ? null
-                  : _syncCloud,
-            ),
-            const SizedBox(height: 8),
-            _lastSyncSummary(),
+            if (_accountAvailable) ...[
+              _actionTile(
+                icon: CupertinoIcons.cloud,
+                title: _checkingServer
+                    ? 'جارٍ التحقق من خدمة الحساب…'
+                    : 'مزامنة مع الحساب',
+                subtitle: _checkingServer
+                    ? 'جارٍ التحقق من خدمة الحساب…'
+                    : !_serverUp
+                    ? 'غير متاح الآن — خدمة الحساب لا تستجيب'
+                    : !_syncAllowed
+                    ? (AdminSyncMode.instance.enabled.value
+                          ? 'موقوفة: التطبيق في وضع الحفظ المحلي'
+                          : 'موقوفة من لوحة المطور')
+                    : _checkingChanges
+                    ? 'جارٍ التحقق من التغييرات…'
+                    : !_hasChanges
+                    ? 'لا توجد بيانات جديدة للمزامنة'
+                    : 'يرفع الأحدث ويحافظ على أحدث نسخة في كل مكان',
+                onTap:
+                    (_busy ||
+                        !_serverUp ||
+                        !_syncAllowed ||
+                        _checkingChanges ||
+                        !_hasChanges)
+                    ? null
+                    : _syncCloud,
+              ),
+              const SizedBox(height: 8),
+              _lastSyncSummary(),
+            ],
             const SizedBox(height: 24),
           ],
         ),

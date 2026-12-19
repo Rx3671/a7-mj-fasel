@@ -8,6 +8,7 @@ import 'package:fasel_plus/features/profile/account_settings_page.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
 import 'package:fasel_plus/features/profile/downloads_page.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
+import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/features/profile/profile_settings_page.dart';
 import 'package:fasel_plus/services/services.dart';
@@ -37,11 +38,14 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   late UserProfile? _currentProfile;
+  bool _isGuest = false;
+  bool _accountReady = false;
 
   @override
   void initState() {
     super.initState();
     _currentProfile = widget.profile;
+    _isGuest = widget.profile?.uuid == 'guest';
     _loadResumeFlag();
     _loadLocalAccount();
   }
@@ -53,17 +57,18 @@ class _SettingsPageState extends State<SettingsPage> {
     if (mounted) setState(() => _resumeEnabled = on);
   }
 
-  /// The header shows the local account (name + avatar), never the transport
-  /// one.
+  /// The header shows only the signed-in local account, never the transport
+  /// account or a stored account whose session is closed.
   Future<void> _loadLocalAccount() async {
-    final account = await LocalAccountStore.current();
-    if (!mounted || account == null) return;
+    final signedIn = await LocalAccountStore.isSignedIn();
+    final account = signedIn ? await LocalAccountStore.current() : null;
+    if (!mounted) return;
     setState(() {
-      _currentProfile = UserProfile(
-        uuid: 'local',
-        name: account.name,
-        avatarUrl: account.avatarUrl,
-      );
+      _isGuest = widget.profile?.uuid == 'guest' || account?.activated != true;
+      _accountReady = true;
+      _currentProfile = _isGuest
+          ? UserProfile(uuid: 'guest', name: 'زائر', avatarUrl: '')
+          : localProfileOf(account!);
     });
   }
 
@@ -71,10 +76,18 @@ class _SettingsPageState extends State<SettingsPage> {
   void didUpdateWidget(SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.profile != widget.profile) {
-      setState(() {
-        _currentProfile = widget.profile;
-      });
+      _currentProfile = widget.profile;
+      _isGuest = widget.profile?.uuid == 'guest';
+      _accountReady = false;
+      _loadLocalAccount();
     }
+  }
+
+  void _openLogin() {
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const LoginPage()),
+      (route) => false,
+    );
   }
 
   void _openLocalList(LocalListMode mode) {
@@ -298,10 +311,13 @@ class _SettingsPageState extends State<SettingsPage> {
                     border: Border.all(color: AppColors.primary, width: 2),
                   ),
                   child: CircleAvatar(
-                    backgroundImage: CachedNetworkImageProvider(
-                      _currentProfile!.avatarUrl,
-                    ),
+                    backgroundImage: _currentProfile!.avatarUrl.isEmpty
+                        ? null
+                        : CachedNetworkImageProvider(_currentProfile!.avatarUrl),
                     radius: 35,
+                    child: _currentProfile!.avatarUrl.isEmpty
+                        ? const Icon(CupertinoIcons.person, color: Colors.white70)
+                        : null,
                   ),
                 ),
                 const SizedBox(width: AppSizes.paddingMedium),
@@ -320,19 +336,20 @@ class _SettingsPageState extends State<SettingsPage> {
                     ],
                   ),
                 ),
-                Container(
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
-                  ),
-                  child: IconButton(
-                    icon: const Icon(
-                      CupertinoIcons.pencil,
-                      color: Colors.white,
+                if (_accountReady && !_isGuest)
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
                     ),
-                    onPressed: _openManageProfiles,
+                    child: IconButton(
+                      icon: const Icon(
+                        CupertinoIcons.pencil,
+                        color: Colors.white,
+                      ),
+                      onPressed: _openManageProfiles,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -376,26 +393,38 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
 
         _sectionLabel('الحساب'),
-        // Profile Section
+        // A guest can still use local viewing settings; only account controls
+        // require an activated viewer identity.
         _buildSettingsGroup([
-          _buildSettingsTile(
-            icon: CupertinoIcons.person_crop_circle_badge_plus,
-            iconColor: Colors.grey,
-            title: 'الملف الشخصي',
-            onTap: _openManageProfiles,
-          ),
-          _buildSettingsTile(
-            icon: CupertinoIcons.gear,
-            iconColor: Colors.grey,
-            title: 'إعدادات الحساب',
-            onTap: () {
-              Navigator.push(
-                context,
-                CupertinoPageRoute(builder: (_) => const AccountSettingsPage()),
-              );
-            },
-            showDivider: false,
-          ),
+          if (_accountReady && _isGuest)
+            _buildSettingsTile(
+              icon: CupertinoIcons.person_crop_circle_badge_plus,
+              iconColor: Colors.grey,
+              title: 'تسجيل الدخول',
+              subtitle: 'سجّل الدخول لإدارة الملف الشخصي والحساب',
+              onTap: _openLogin,
+              showDivider: false,
+            ),
+          if (_accountReady && !_isGuest) ...[
+            _buildSettingsTile(
+              icon: CupertinoIcons.person_crop_circle_badge_plus,
+              iconColor: Colors.grey,
+              title: 'الملف الشخصي',
+              onTap: _openManageProfiles,
+            ),
+            _buildSettingsTile(
+              icon: CupertinoIcons.gear,
+              iconColor: Colors.grey,
+              title: 'إعدادات الحساب',
+              onTap: () {
+                Navigator.push(
+                  context,
+                  CupertinoPageRoute(builder: (_) => const AccountSettingsPage()),
+                );
+              },
+              showDivider: false,
+            ),
+          ],
         ]),
 
         _sectionLabel('البيانات'),
@@ -445,8 +474,8 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ]),
 
-        // Sign Out Section
-        _buildSettingsGroup([
+        // Only a signed-in account has a session to end.
+        if (_accountReady && !_isGuest) _buildSettingsGroup([
           _buildSettingsTile(
             icon: CupertinoIcons.square_arrow_right,
             iconColor: Colors.grey,
@@ -555,8 +584,16 @@ class _SettingsPageState extends State<SettingsPage> {
 
               if (mounted) {
                 navigator.pop(); // Close loading
+                final guest = UserProfile(
+                  uuid: 'guest',
+                  name: 'زائر',
+                  avatarUrl: '',
+                );
+                widget.service.auth.setCurrentProfile(guest);
                 navigator.pushAndRemoveUntil(
-                  MaterialPageRoute(builder: (_) => const LoginPage()),
+                  MaterialPageRoute(
+                    builder: (_) => HomePage(service: widget.service, profile: guest),
+                  ),
                   (route) => false,
                 );
               }
