@@ -17,8 +17,8 @@ class ShoofliveService {
   }) : _dio = dio ?? _createDio(),
        _browserLoader = browserLoader ?? _loadBrowserHtml;
 
-  // Canonical site origin. It currently redirects public pages to the
-  // d2.shooflive.cfd worker; the old s1 host resets native TLS connections.
+  // Canonical site origin. Its public pages redirect to rotating Shooflive
+  // worker subdomains; the old s1 host resets native TLS connections.
   static const String baseUrl = 'https://shooflive.watch';
   static const Duration _timeout = Duration(seconds: 18);
 
@@ -295,13 +295,19 @@ class ShoofliveService {
     return query < 0 ? withoutFragment : withoutFragment.substring(0, query);
   }
 
+  static final RegExp _shoofWorkerHost = RegExp(
+    r'^[a-z0-9-]+\.shooflive\.(?:cfd|buzz)$',
+  );
+
   static bool isShoofliveUrl(Uri uri) {
     if (uri.scheme != 'https' || (uri.hasPort && uri.port != 443)) return false;
     final host = uri.host.toLowerCase();
+    // The site rotates its one-label worker host (currently p1.shooflive.cfd;
+    // iPhone traffic has also landed on m4.shooflive.buzz). Trust only HTTPS
+    // subdomains directly under these observed Shooflive worker zones.
     return host == 'shooflive.watch' ||
-        host == 'd2.shooflive.cfd' ||
-        host == 'm4.shooflive.buzz' ||
-        host == 's1.shooflive.cyou';
+        host == 's1.shooflive.cyou' ||
+        _shoofWorkerHost.hasMatch(host);
   }
 
   static bool _isTranslated(String text) =>

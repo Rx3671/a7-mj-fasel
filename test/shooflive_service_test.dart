@@ -106,6 +106,66 @@ void main() {
       expect(cards.single.imageUrl, 'https://m4.shooflive.buzz/poster.webp');
     });
 
+    test(
+      'follows rotating p1 worker redirect and its canonical path hop',
+      () async {
+        final requested = <Uri>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              requested.add(request.uri);
+              if (request.uri.host == 'shooflive.watch') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 302,
+                    headers: Headers.fromMap({
+                      'location': ['https://p1.shooflive.cfd//turkish-series/'],
+                    }),
+                  ),
+                );
+              } else if (request.uri.path == '//turkish-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 301,
+                    headers: Headers.fromMap({
+                      'location': [
+                        'https://p1.shooflive.cfd/turkish-series/?worker=1',
+                      ],
+                    }),
+                  ),
+                );
+              } else {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data:
+                        '<article class="postEp"><a href="/series/active/" '
+                        'title="مسلسل مترجم"><img src="/poster.webp"></a></article>',
+                  ),
+                );
+              }
+            },
+          ),
+        );
+
+        final cards = await ShoofliveService(dio: dio).fetchTurkishSeries();
+
+        expect(requested.map((uri) => uri.host), [
+          'shooflive.watch',
+          'p1.shooflive.cfd',
+          'p1.shooflive.cfd',
+        ]);
+        expect(
+          cards.single.contentUrl,
+          'https://p1.shooflive.cfd/series/active/',
+        );
+      },
+    );
+
     test('rejects redirects to outside the verified hosts', () async {
       final dio = Dio();
       dio.interceptors.add(
