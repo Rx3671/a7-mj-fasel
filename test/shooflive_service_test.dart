@@ -69,6 +69,37 @@ void main() {
       expect(details.episodes.last.watchUrl, '$base/episode/sea-42/servers/');
     });
 
+    test('filters live-style upcoming shows and episode trailers', () {
+      final catalogue = ShoofliveService.parseTurkishSeriesPage('''
+        <article class="postEp"><a href="/series/active/" title="مسلسل أشرف تيك">
+          <img src="https://s1.shooflive.cyou/wp-content/uploads/cover.webp">
+          مسلسل أشرف تيك
+        </a></article>
+        <article class="postEp"><a href="/series/future/" title="مسلسل إيجدرهان">
+          قريباً مسلسل إيجدرهان
+        </a></article>
+      ''', pageUri: Uri.parse('$base/turkish-series/'));
+      expect(catalogue, hasLength(1));
+      expect(catalogue.single.imageUrl, '$base/wp-content/uploads/cover.webp');
+
+      final details = ShoofliveService.parseSeriesDetails('''
+        <main><div class="info"><h1>مسلسل أشرف تيك</h1>
+          <div class="story">قصة المسلسل</div></div>
+          <article><a href="/episode/trailer/" title="الحلقة 2 مترجمة">
+            إعلان حلقة 2 مسلسل أشرف تيك الحلقة 2 مترجمة
+          </a></article>
+          <article><a href="/episode/first/" title="الحلقة 1 مترجمة">
+            <img data-src="/posters/first.webp"
+                 src="data:image/gif;base64,placeholder">
+            حلقة 1 مسلسل أشرف تيك الحلقة 1 مترجمة
+          </a></article>
+        </main>
+      ''', pageUri: Uri.parse('$base/series/active/'));
+      expect(details?.episodes, hasLength(1));
+      expect(details?.episodes.single.imageUrl, '$base/posters/first.webp');
+      expect(details?.episodes.single.watchUrl, '$base/episode/first/servers/');
+    });
+
     test('rejects non-Shooflive URL hosts and non-HTTPS URLs', () {
       expect(
         ShoofliveService.isShoofliveUrl(

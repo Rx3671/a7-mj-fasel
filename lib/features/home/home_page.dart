@@ -24,6 +24,7 @@ import 'package:fasel_plus/services/streaming_access.dart';
 import 'package:fasel_plus/features/home/explore_page.dart';
 import 'package:fasel_plus/features/home/movies_page.dart';
 import 'package:fasel_plus/features/home/series_page.dart';
+import 'package:fasel_plus/features/home/turkish_series_page.dart';
 import 'package:fasel_plus/features/home/anime_page.dart';
 import 'package:fasel_plus/features/home/shows_page.dart';
 import 'package:fasel_plus/features/home/widgets/series_hero_slider.dart';
@@ -209,6 +210,7 @@ class _HomeContentState extends State<_HomeContent>
   List<FeaturedContent> _featuredContent = [];
   List<Movie> _turkishSeries = const [];
   bool _turkishSeriesLoaded = false;
+  bool _turkishSeriesFailed = false;
   int _homeLoadId = 0;
   StreamSubscription<void>? _resumeSubscription;
 
@@ -433,6 +435,14 @@ class _HomeContentState extends State<_HomeContent>
               );
             },
           ),
+          _MoreMenuItem(
+            icon: CupertinoIcons.tv,
+            label: 'مسلسلات تركية مترجمة',
+            onTap: () {
+              _closeMoreMenu();
+              _openTurkishSeries();
+            },
+          ),
         ],
       ),
     );
@@ -455,6 +465,18 @@ class _HomeContentState extends State<_HomeContent>
     }
   }
 
+  void _openTurkishSeries() {
+    Navigator.push(
+      context,
+      CupertinoPageRoute(
+        builder: (_) => TurkishSeriesPage(
+          service: widget.service,
+          profile: _currentProfile,
+        ),
+      ),
+    );
+  }
+
   // ─── Data Loading ─────────────────────────────────────────────────
   Future<void> _initializeData() async {
     final int id = ++_homeLoadId;
@@ -472,15 +494,17 @@ class _HomeContentState extends State<_HomeContent>
       });
     }
     List<Movie> series = const [];
+    var failed = false;
     try {
       series = await widget.service.fetchTurkishSeries();
     } catch (_) {
-      // This external source is optional; keep the rest of Home usable.
+      failed = true;
     }
     if (!mounted || loadId != _homeLoadId) return;
     setState(() {
       _turkishSeries = series;
       _turkishSeriesLoaded = true;
+      _turkishSeriesFailed = failed;
     });
   }
 
@@ -647,54 +671,104 @@ class _HomeContentState extends State<_HomeContent>
   }
 
   Widget _buildTurkishSeriesSection() {
-    if (_turkishSeriesLoaded && _turkishSeries.isEmpty) {
-      return const SizedBox.shrink();
-    }
-
     final width = AppSizes.rowPosterWidth(context);
     final height = AppSizes.rowPosterHeight(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SectionHeader(title: 'مسلسلات تركية مترجمة'),
-        SizedBox(
-          height: AppSizes.posterSectionHeight(context),
-          child: !_turkishSeriesLoaded
-              ? ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  physics: const NeverScrollableScrollPhysics(),
-                  padding: EdgeInsetsDirectional.only(
-                    start: context.dp(16.0),
-                    end: context.dp(8.0),
-                  ),
-                  itemCount: 4,
-                  itemBuilder: (context, index) =>
-                      _buildSkeletonCard(width, height),
-                )
-              : ListView.builder(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  padding: EdgeInsetsDirectional.only(
-                    start: context.dp(16.0),
-                    end: context.dp(8.0),
-                  ),
-                  itemCount: _turkishSeries.length,
-                  itemBuilder: (context, index) => Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: context.posterRowSpacing / 2,
-                    ),
-                    child: SharedMovieCard(
-                      movie: _turkishSeries[index],
-                      service: widget.service,
-                      profile: _currentProfile,
-                      showTitleOverlay: true,
-                      customWidth: width,
-                      customHeight: height,
-                      ratio: AppSizes.rowPosterAspectRatio,
-                    ),
+        Semantics(
+          button: true,
+          label: 'عرض جميع المسلسلات التركية المترجمة',
+          child: InkWell(
+            onTap: _openTurkishSeries,
+            child: Stack(
+              alignment: AlignmentDirectional.centerEnd,
+              children: [
+                const SectionHeader(title: 'مسلسلات تركية مترجمة'),
+                Padding(
+                  padding: EdgeInsetsDirectional.only(end: context.dp(16)),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'عرض الكل',
+                        style: TextStyle(
+                          color: Colors.white70,
+                          fontFamily: 'ThmanyahSans',
+                          fontSize: 12,
+                        ),
+                      ),
+                      SizedBox(width: 4),
+                      Icon(
+                        CupertinoIcons.chevron_left,
+                        size: 12,
+                        color: Colors.white70,
+                      ),
+                    ],
                   ),
                 ),
+              ],
+            ),
+          ),
         ),
+        if (!_turkishSeriesLoaded || _turkishSeries.isNotEmpty)
+          SizedBox(
+            height: AppSizes.posterSectionHeight(context),
+            child: !_turkishSeriesLoaded
+                ? ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    physics: const NeverScrollableScrollPhysics(),
+                    padding: EdgeInsetsDirectional.only(
+                      start: context.dp(16.0),
+                      end: context.dp(8.0),
+                    ),
+                    itemCount: 4,
+                    itemBuilder: (context, index) =>
+                        _buildSkeletonCard(width, height),
+                  )
+                : ListView.builder(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    padding: EdgeInsetsDirectional.only(
+                      start: context.dp(16.0),
+                      end: context.dp(8.0),
+                    ),
+                    itemCount: _turkishSeries.length,
+                    itemBuilder: (context, index) => Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: context.posterRowSpacing / 2,
+                      ),
+                      child: SharedMovieCard(
+                        movie: _turkishSeries[index],
+                        service: widget.service,
+                        profile: _currentProfile,
+                        showTitleOverlay: true,
+                        customWidth: width,
+                        customHeight: height,
+                        ratio: AppSizes.rowPosterAspectRatio,
+                      ),
+                    ),
+                  ),
+          )
+        else
+          Padding(
+            padding: EdgeInsetsDirectional.fromSTEB(
+              context.dp(20),
+              4,
+              context.dp(16),
+              20,
+            ),
+            child: Text(
+              _turkishSeriesFailed
+                  ? 'تعذّر تحميل المسلسلات الآن. اضغط عرض الكل لإعادة المحاولة.'
+                  : 'لا توجد مسلسلات للعرض حاليًا. اضغط عرض الكل لتحديث القائمة.',
+              style: const TextStyle(
+                color: Colors.white60,
+                fontFamily: 'ThmanyahSans',
+                fontSize: 13,
+              ),
+            ),
+          ),
       ],
     );
   }
@@ -885,75 +959,10 @@ class _HomeContentState extends State<_HomeContent>
 
     final hasResume = _localResume.isNotEmpty;
     final fallbackResume = hasResume && !_homeSections.any(_isContinueWatching);
-    if (_isHomeLoading && !hasResume) {
-      return Padding(
-        padding: EdgeInsets.only(top: topPad),
-        child: const Center(child: AppLoader()),
-      );
-    }
-    if (_homeError != null &&
-        !hasResume &&
-        _turkishSeries.isEmpty &&
-        _turkishSeriesLoaded) {
-      return Padding(
-        padding: EdgeInsets.only(top: topPad),
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.error_outline, color: Colors.red, size: 48),
-              const SizedBox(height: 16),
-              Text(_homeError!, style: const TextStyle(color: Colors.white70)),
-              const SizedBox(height: 24),
-              ElevatedButton(
-                onPressed: _initializeData,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.white,
-                  foregroundColor: Colors.black,
-                ),
-                child: const Text('إعادة المحاولة'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    if (_homeSections.isEmpty &&
-        _featuredContent.isEmpty &&
-        _turkishSeries.isEmpty &&
-        _turkishSeriesLoaded &&
-        !hasResume) {
-      return Padding(
-        padding: EdgeInsets.only(top: topPad),
-        child: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(
-                CupertinoIcons.exclamationmark_circle,
-                size: 48,
-                color: Colors.white38,
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'لا يوجد محتوى',
-                style: TextStyle(color: Colors.white60),
-              ),
-              const SizedBox(height: 24),
-              ElevatedButton(
-                onPressed: _initializeData,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.white,
-                  foregroundColor: Colors.black,
-                ),
-                child: const Text('إعادة المحاولة'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
+    final showHomeStatus =
+        _homeSections.isEmpty && _featuredContent.isEmpty && !hasResume;
+    // Do not block the independent Turkish catalogue behind the Fasel home
+    // request: its header and loading state must always remain discoverable.
     return RefreshIndicator(
       color: Colors.white,
       backgroundColor: Colors.black54,
@@ -969,7 +978,10 @@ class _HomeContentState extends State<_HomeContent>
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
-        itemCount: _homeSections.length + (fallbackResume ? 3 : 2),
+        itemCount:
+            _homeSections.length +
+            (fallbackResume ? 3 : 2) +
+            (showHomeStatus ? 1 : 0),
         itemBuilder: (context, index) {
           if (index == 0) {
             if (_featuredContent.isEmpty) {
@@ -995,6 +1007,29 @@ class _HomeContentState extends State<_HomeContent>
                 requestKey: 'continue-local',
               ),
               const [],
+            );
+          }
+          if (showHomeStatus) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 36),
+              child: Center(
+                child: _isHomeLoading
+                    ? const AppLoader()
+                    : Column(
+                        children: [
+                          Text(
+                            _homeError ?? 'لا يوجد محتوى آخر حاليًا',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(color: Colors.white60),
+                          ),
+                          const SizedBox(height: 8),
+                          CupertinoButton(
+                            onPressed: _initializeData,
+                            child: const Text('إعادة المحاولة'),
+                          ),
+                        ],
+                      ),
+              ),
             );
           }
           return _buildSection(_homeSections[index - (fallbackResume ? 3 : 2)]);

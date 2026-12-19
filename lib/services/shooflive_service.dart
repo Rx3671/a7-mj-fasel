@@ -90,7 +90,12 @@ class ShoofliveService {
         article.querySelector('h2, h3, .title, .post-title')?.text,
         link.text,
       ]);
-      if (title == null || _isDubbed(title) || _isDubbed(href)) continue;
+      if (title == null ||
+          _isDubbed(title) ||
+          _isDubbed(href) ||
+          _isUpcoming(article.text)) {
+        continue;
+      }
 
       final contentUri = pageUri.resolve(href);
       if (!isShoofliveUrl(contentUri) ||
@@ -165,6 +170,7 @@ class ShoofliveService {
       if (episodeTitle == null ||
           !_isTranslated(episodeTitle) ||
           _isDubbed(episodeTitle) ||
+          _isTrailer(card?.text ?? link.text) ||
           _isUnavailable(card?.text ?? link.text)) {
         continue;
       }
@@ -228,6 +234,16 @@ class ShoofliveService {
 
   static bool _isDubbed(String text) =>
       text.contains('مدبلج') || text.contains('مدبلجة');
+
+  // The live category includes announced shows without episodes, and series
+  // pages may advertise a future episode in place of a playable one.
+  static bool _isUpcoming(String text) =>
+      text.contains('قريباً') || text.contains('قريبا');
+
+  static bool _isTrailer(String text) =>
+      text.contains('إعلان حلقة') ||
+      text.contains('اعلان حلقة') ||
+      text.contains('برومو');
 
   static bool _isUnavailable(String text) =>
       text.contains('سيتم اضافة الحلقة') ||
