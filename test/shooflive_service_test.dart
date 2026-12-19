@@ -151,13 +151,21 @@ void main() {
           browserLoader: (uri) async {
             seen.add(uri);
             if (uri.path == '/turkish-series/') {
-              return '<article class="postEp"><a href="/series/active/" '
-                  'title="مسلسل أشرف تيك"><img src="/poster.webp"></a></article>';
+              return (
+                body:
+                    '<article class="postEp"><a href="/series/active/" '
+                    'title="مسلسل أشرف تيك"><img src="/poster.webp"></a></article>',
+                uri: uri,
+              );
             }
-            return '<main><div class="info"><h1>مسلسل أشرف تيك</h1>'
-                '<div class="story">قصة مترجمة</div></div>'
-                '<a href="/episode/one/" title="الحلقة 1 مترجمة">'
-                'الحلقة 1 مترجمة</a></main>';
+            return (
+              body:
+                  '<main><div class="info"><h1>مسلسل أشرف تيك</h1>'
+                  '<div class="story">قصة مترجمة</div></div>'
+                  '<a href="/episode/one/" title="الحلقة 1 مترجمة">'
+                  'الحلقة 1 مترجمة</a></main>',
+              uri: uri,
+            );
           },
         );
         final cards = await service.fetchTurkishSeries();
@@ -170,6 +178,43 @@ void main() {
           '/turkish-series/',
           '/series/active/',
         ]);
+      },
+    );
+
+    test(
+      'resolves relative links from the browser final redirect URL',
+      () async {
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) => handler.reject(
+              DioException(
+                requestOptions: request,
+                type: DioExceptionType.connectionError,
+              ),
+            ),
+          ),
+        );
+        final finalUrl = Uri.parse('https://m4.shooflive.buzz/series/final/');
+        final service = ShoofliveService(
+          dio: dio,
+          browserLoader: (_) async => (
+            body:
+                '<main><div class="info"><h1>مسلسل مترجم</h1></div>'
+                '<a href="episode/ep-1/" title="الحلقة 1 مترجمة">'
+                'الحلقة 1 مترجمة</a></main>',
+            uri: finalUrl,
+          ),
+        );
+
+        final details = await service.fetchSeriesDetails(
+          'https://d2.shooflive.cfd/series/original/',
+        );
+
+        expect(
+          details?.episodes.single.watchUrl,
+          'https://m4.shooflive.buzz/series/final/episode/ep-1/servers/',
+        );
       },
     );
 
@@ -193,7 +238,10 @@ void main() {
         dio: dio,
         browserLoader: (_) async {
           usedBrowser = true;
-          return '<html></html>';
+          return (
+            body: '<html></html>',
+            uri: Uri.parse('https://shooflive.watch/turkish-series/'),
+          );
         },
       );
       await expectLater(
@@ -372,6 +420,15 @@ void main() {
           isMainFrame: true,
         ),
         isTrue,
+      );
+      expect(
+        ShooflivePlayerPage.allowsNavigation(
+          Uri.parse('https://m4.shooflive.buzz/episode/sea-43/servers/'),
+          episodeUri: episode,
+          isMainFrame: true,
+        ),
+        isTrue,
+        reason: 'Shooflive final redirect destinations must be allowed',
       );
       expect(
         ShooflivePlayerPage.allowsNavigation(

@@ -11,9 +11,11 @@ import 'package:fasel_plus/services/hidden_webview/hidden_webview_bridge.dart';
 /// was observed. Playback remains on the site's embedded player rather than
 /// extracting its short-lived media segment URLs.
 class ShoofliveService {
-  ShoofliveService({Dio? dio, Future<String?> Function(Uri)? browserLoader})
-    : _dio = dio ?? _createDio(),
-      _browserLoader = browserLoader ?? _loadBrowserHtml;
+  ShoofliveService({
+    Dio? dio,
+    Future<({String body, Uri uri})?> Function(Uri)? browserLoader,
+  }) : _dio = dio ?? _createDio(),
+       _browserLoader = browserLoader ?? _loadBrowserHtml;
 
   // Canonical site origin. It currently redirects public pages to the
   // d2.shooflive.cfd worker; the old s1 host resets native TLS connections.
@@ -21,12 +23,14 @@ class ShoofliveService {
   static const Duration _timeout = Duration(seconds: 18);
 
   final Dio _dio;
-  final Future<String?> Function(Uri) _browserLoader;
+  final Future<({String body, Uri uri})?> Function(Uri) _browserLoader;
 
   /// The native HTTP handshake can be reset even when the same public page
   /// opens in a browser. Reuse the app's single headless browser for catalogue
   /// HTML only; never copy browser cookies or disable TLS verification.
-  static Future<String?> _loadBrowserHtml(Uri requested) async {
+  static Future<({String body, Uri uri})?> _loadBrowserHtml(
+    Uri requested,
+  ) async {
     if (!isShoofliveUrl(requested) || !HiddenWebViewBridge.isSupported) {
       return null;
     }
@@ -35,13 +39,17 @@ class ShoofliveService {
       timeout: const Duration(seconds: 30),
     );
     final landed = document?.url;
+    final body = document?.html;
     if (landed == null ||
         !isShoofliveUrl(landed) ||
-        landed.path.replaceAll(RegExp(r'/$'), '') !=
-            requested.path.replaceAll(RegExp(r'/$'), '')) {
+        body == null ||
+        body.isEmpty) {
       return null;
     }
-    return document!.html;
+    // Keep the browser's final URL as the document base. Shooflive may change
+    // both host and path while redirecting; relative episode/poster links must
+    // resolve against the destination page rather than the original request.
+    return (body: body, uri: landed);
   }
 
   Future<({String body, Uri uri})?> _readHtml(Uri uri) async {
@@ -85,9 +93,11 @@ class ShoofliveService {
             error.type != DioExceptionType.unknown) {
           rethrow;
         }
-        final html = await _browserLoader(current);
-        if (html == null || html.isEmpty) rethrow;
-        return (body: html, uri: current);
+        final page = await _browserLoader(current);
+        if (page == null || page.body.isEmpty || !isShoofliveUrl(page.uri)) {
+          rethrow;
+        }
+        return page;
       }
     }
     throw StateError('Shooflive redirected too many times');
@@ -211,7 +221,9 @@ class ShoofliveService {
 
     final episodes = <Episode>[];
     final seen = <String>{};
-    for (final link in document.querySelectorAll('a[href*="/episode/"]')) {
+    for (final link in document.querySelectorAll(
+      'a[href*="/episode/"], a[href^="episode/"]',
+    )) {
       final href = link.attributes['href']?.trim();
       if (href == null || href.isEmpty) continue;
       final episodeUri = pageUri.resolve(href);
