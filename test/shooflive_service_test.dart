@@ -59,6 +59,53 @@ void main() {
       ]);
     });
 
+    test('follows the reported iPhone m4 Shooflive redirect', () async {
+      final requested = <Uri>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            requested.add(request.uri);
+            if (request.uri.host == 'shooflive.watch') {
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: 302,
+                  headers: Headers.fromMap({
+                    'location': [
+                      'https://m4.shooflive.buzz${request.uri.path}',
+                    ],
+                  }),
+                ),
+              );
+            } else {
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: 200,
+                  data:
+                      '<article class="postEp"><a href="/series/active/" '
+                      'title="مسلسل مترجم"><img src="/poster.webp"></a></article>',
+                ),
+              );
+            }
+          },
+        ),
+      );
+
+      final cards = await ShoofliveService(dio: dio).fetchTurkishSeries();
+
+      expect(requested.map((uri) => uri.host), [
+        'shooflive.watch',
+        'm4.shooflive.buzz',
+      ]);
+      expect(
+        cards.single.contentUrl,
+        'https://m4.shooflive.buzz/series/active/',
+      );
+      expect(cards.single.imageUrl, 'https://m4.shooflive.buzz/poster.webp');
+    });
+
     test('rejects redirects to outside the verified hosts', () async {
       final dio = Dio();
       dio.interceptors.add(

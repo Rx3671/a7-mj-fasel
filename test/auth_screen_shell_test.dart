@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:fasel_plus/features/profile/widgets/auth_screen_shell.dart';
+import 'package:fasel_plus/core/theme/design_system.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -156,29 +157,27 @@ class _LoginFixture extends StatelessWidget {
           alignment: AlignmentDirectional.centerEnd,
           child: TextButton(
             onPressed: () {},
-            style: TextButton.styleFrom(
-              foregroundColor: const Color(0xFF34229B),
-            ),
+            style: TextButton.styleFrom(foregroundColor: AppColors.primary),
             child: const Text('نسيت كلمة المرور؟'),
           ),
         ),
         AuthPrimaryButton(label: 'تسجيل الدخول', onPressed: () {}),
         TextButton(
           onPressed: () {},
-          style: TextButton.styleFrom(foregroundColor: const Color(0xFF34229B)),
+          style: TextButton.styleFrom(foregroundColor: AppColors.primary),
           child: const Text('ليس لديك حساب؟ إنشاء حساب'),
         ),
-        const Divider(color: Color(0xFFB6D9D2), height: 12),
+        const Divider(color: AppColors.border, height: 12),
         const Text(
           'تحتاج مساعدة؟ تواصل مع الدعم',
           textAlign: TextAlign.center,
-          style: TextStyle(color: Color(0xFF526D71), fontSize: 13),
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
         ),
         const SizedBox(height: 4),
         const Text(
           'بتسجيل الدخول، أنت توافق على شروط الاستخدام',
           textAlign: TextAlign.center,
-          style: TextStyle(color: Color(0xFF668184), fontSize: 11),
+          style: TextStyle(color: AppColors.textMuted, fontSize: 11),
         ),
       ],
     );
@@ -225,7 +224,7 @@ class _SignUpFixture extends StatelessWidget {
         AuthPrimaryButton(label: 'إنشاء الحساب', onPressed: () {}),
         TextButton(
           onPressed: () {},
-          style: TextButton.styleFrom(foregroundColor: const Color(0xFF34229B)),
+          style: TextButton.styleFrom(foregroundColor: AppColors.primary),
           child: const Text('لديك حساب؟ تسجيل الدخول'),
         ),
       ],

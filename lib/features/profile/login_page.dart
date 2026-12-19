@@ -300,7 +300,7 @@ class _LoginPageState extends State<LoginPage> {
     subtitle: 'لحظات ونفتح لك صفحة الدخول.',
     child: const Padding(
       padding: EdgeInsets.symmetric(vertical: 26),
-      child: Center(child: CircularProgressIndicator(color: Color(0xFF5141DD))),
+      child: Center(child: CircularProgressIndicator(color: AppColors.primary)),
     ),
   );
 
@@ -383,7 +383,7 @@ class _LoginPageState extends State<LoginPage> {
                 TextSpan(
                   text: 'إنشاء حساب',
                   style: TextStyle(
-                    color: Color(0xFF34229B),
+                    color: AppColors.primary,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -391,7 +391,7 @@ class _LoginPageState extends State<LoginPage> {
             ),
           ),
         ),
-        const Divider(color: Color(0xFFB6D9D2), height: 16),
+        const Divider(color: AppColors.border, height: 16),
         Center(
           child: Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -423,7 +423,7 @@ class _LoginPageState extends State<LoginPage> {
           'بتسجيل الدخول، أنت توافق على شروط الاستخدام',
           textAlign: TextAlign.center,
           style: TextStyle(
-            color: Color(0xFF668184),
+            color: AppColors.textMuted,
             fontSize: 11,
             fontFamily: 'ThmanyahSans',
           ),

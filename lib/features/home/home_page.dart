@@ -758,14 +758,48 @@ class _HomeContentState extends State<_HomeContent>
               context.dp(16),
               20,
             ),
-            child: Text(
-              _turkishSeriesFailed
-                  ? 'تعذّر تحميل المسلسلات الآن. اضغط عرض الكل لإعادة المحاولة.'
-                  : 'لا توجد مسلسلات للعرض حاليًا. اضغط عرض الكل لتحديث القائمة.',
-              style: const TextStyle(
-                color: Colors.white60,
-                fontFamily: 'ThmanyahSans',
-                fontSize: 13,
+            child: Center(
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                runSpacing: 0,
+                children: [
+                  Text(
+                    _turkishSeriesFailed
+                        ? 'تعذّر تحميل المسلسلات الآن.'
+                        : 'لا توجد مسلسلات للعرض حاليًا.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white60,
+                      fontFamily: 'ThmanyahSans',
+                      fontSize: 13,
+                    ),
+                  ),
+                  if (_turkishSeriesFailed)
+                    TextButton.icon(
+                      onPressed: () => _loadTurkishSeries(_homeLoadId),
+                      icon: const Icon(CupertinoIcons.refresh, size: 14),
+                      label: const Text('إعادة المحاولة'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    )
+                  else
+                    TextButton(
+                      onPressed: _openTurkishSeries,
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text('تصفح المسلسلات'),
+                    ),
+                ],
               ),
             ),
           ),

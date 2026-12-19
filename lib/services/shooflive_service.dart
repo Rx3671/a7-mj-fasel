@@ -288,6 +288,7 @@ class ShoofliveService {
     final host = uri.host.toLowerCase();
     return host == 'shooflive.watch' ||
         host == 'd2.shooflive.cfd' ||
+        host == 'm4.shooflive.buzz' ||
         host == 's1.shooflive.cyou';
   }
 

@@ -207,7 +207,7 @@ class _SignUpPageState extends State<SignUpPage> {
           onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
           icon: Icon(
             _obscurePassword ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
-            color: const Color(0xFF638083),
+            color: AppColors.textSecondary,
             size: 19,
           ),
         ),

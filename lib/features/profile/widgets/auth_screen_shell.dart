@@ -65,102 +65,113 @@ class AuthScreenShell extends StatelessWidget {
                   child: _GlowOrb(color: Color(0x332C2C35), size: 390),
                 ),
                 SafeArea(
-                  child: SingleChildScrollView(
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: maxWidth),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (allowBack)
-                              Align(
-                                alignment: AlignmentDirectional.centerStart,
-                                child: IconButton(
-                                  tooltip: 'رجوع',
-                                  onPressed:
-                                      onBack ??
-                                      () => Navigator.of(context).maybePop(),
-                                  icon: const Icon(
-                                    CupertinoIcons.chevron_forward,
-                                  ),
-                                  color: Colors.white,
-                                  style: IconButton.styleFrom(
-                                    backgroundColor: Colors.white.withValues(
-                                      alpha: 0.09,
+                  child: LayoutBuilder(
+                    builder: (context, viewportConstraints) {
+                      final contentHeight = (viewportConstraints.maxHeight - 40)
+                          .clamp(0.0, double.infinity);
+                      return SingleChildScrollView(
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(minHeight: contentHeight),
+                          child: Center(
+                            child: ConstrainedBox(
+                              constraints: BoxConstraints(maxWidth: maxWidth),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (allowBack)
+                                    Align(
+                                      alignment:
+                                          AlignmentDirectional.centerStart,
+                                      child: IconButton(
+                                        tooltip: 'رجوع',
+                                        onPressed:
+                                            onBack ??
+                                            () => Navigator.of(
+                                              context,
+                                            ).maybePop(),
+                                        icon: const Icon(
+                                          CupertinoIcons.chevron_forward,
+                                        ),
+                                        color: Colors.white,
+                                        style: IconButton.styleFrom(
+                                          backgroundColor: Colors.white
+                                              .withValues(alpha: 0.09),
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    const SizedBox(height: 8),
+                                  const SizedBox(height: 8),
+                                  Semantics(
+                                    image: true,
+                                    label: 'شعار MJ TV',
+                                    child: Image.asset(
+                                      'assets/images/icon.png',
+                                      width: 78,
+                                      height: 78,
+                                      fit: BoxFit.contain,
                                     ),
                                   ),
-                                ),
-                              )
-                            else
-                              const SizedBox(height: 8),
-                            const SizedBox(height: 8),
-                            Semantics(
-                              image: true,
-                              label: 'شعار MJ TV',
-                              child: Image.asset(
-                                'assets/images/icon.png',
-                                width: 78,
-                                height: 78,
-                                fit: BoxFit.contain,
-                              ),
-                            ),
-                            const SizedBox(height: 20),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(28),
-                              child: Container(
-                                width: double.infinity,
-                                decoration: const BoxDecoration(
-                                  color: _panel,
-                                  borderRadius: BorderRadius.vertical(
-                                    top: Radius.circular(28),
-                                    bottom: Radius.circular(28),
-                                  ),
-                                ),
-                                padding: const EdgeInsets.fromLTRB(
-                                  24,
-                                  26,
-                                  24,
-                                  24,
-                                ),
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    Text(
-                                      title,
-                                      textAlign: TextAlign.start,
-                                      style: const TextStyle(
-                                        color: _ink,
-                                        fontFamily: 'ThmanyahSans',
-                                        fontSize: 24,
-                                        fontWeight: FontWeight.w700,
-                                        height: 1.2,
+                                  const SizedBox(height: 20),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(28),
+                                    child: Container(
+                                      width: double.infinity,
+                                      decoration: const BoxDecoration(
+                                        color: _panel,
+                                        borderRadius: BorderRadius.vertical(
+                                          top: Radius.circular(28),
+                                          bottom: Radius.circular(28),
+                                        ),
+                                      ),
+                                      padding: const EdgeInsets.fromLTRB(
+                                        24,
+                                        26,
+                                        24,
+                                        24,
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          Text(
+                                            title,
+                                            textAlign: TextAlign.start,
+                                            style: const TextStyle(
+                                              color: _ink,
+                                              fontFamily: 'ThmanyahSans',
+                                              fontSize: 24,
+                                              fontWeight: FontWeight.w700,
+                                              height: 1.2,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 5),
+                                          Text(
+                                            subtitle,
+                                            textAlign: TextAlign.start,
+                                            style: const TextStyle(
+                                              color: _mutedInk,
+                                              fontFamily: 'ThmanyahSans',
+                                              fontSize: 13,
+                                              height: 1.45,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 22),
+                                          child,
+                                        ],
                                       ),
                                     ),
-                                    const SizedBox(height: 5),
-                                    Text(
-                                      subtitle,
-                                      textAlign: TextAlign.start,
-                                      style: const TextStyle(
-                                        color: _mutedInk,
-                                        fontFamily: 'ThmanyahSans',
-                                        fontSize: 13,
-                                        height: 1.45,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 22),
-                                    child,
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ),
               ],
