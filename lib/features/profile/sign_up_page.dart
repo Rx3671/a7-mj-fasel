@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
-import 'package:fasel_plus/core/widgets/app_loader.dart';
-import 'package:fasel_plus/core/widgets/tv_text_field.dart';
+import 'package:fasel_plus/features/profile/widgets/auth_screen_shell.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/features/profile/avatar_picker_page.dart';
@@ -12,17 +11,8 @@ import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
 import 'package:fasel_plus/services/services.dart';
 
-/// Native port of `faselplus.ac/signup`, matching its five wizard steps:
-///
-/// 1. name + last name + optional phone
-/// 2. e-mail + password + optional parental PIN
-/// 3. e-mail verification code (two API calls)
-/// 4. license key + subscription confirmation + reCAPTCHA → `POST /api/register`
-/// 5. done
-///
-/// reCAPTCHA is the only step plain HTTP cannot do, so it is solved inside a
-/// small embedded WebView that loads the same page; the token it produces is
-/// submitted with the native registration request.
+/// Creates the app's local viewer account and then follows the existing
+/// subscription activation flow when that service is configured.
 class SignUpPage extends StatefulWidget {
   const SignUpPage({super.key});
 
@@ -34,9 +24,6 @@ class _SignUpPageState extends State<SignUpPage> {
   static final RegExp _emailPattern = RegExp(
     r'^[a-zA-Z0-9_\-.]+@[a-zA-Z0-9\-]+\.[a-zA-Z0-9\-.]+$',
   );
-
-  /// One local step; the transport account is never part of sign-up.
-  List<String> get _stepLabels => const ['البيانات'];
 
   final _email = TextEditingController();
   final _name = TextEditingController();
@@ -130,95 +117,32 @@ class _SignUpPageState extends State<SignUpPage> {
     }
   }
 
-  // ── Step 3: OTP ──────────────────────────────────────────────────────────
-  // ── Step 4: subscription ─────────────────────────────────────────────────
   // ── UI ───────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppColors.background,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(CupertinoIcons.back, color: AppColors.textPrimary),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: const Text(
-          'إنشاء حساب',
-          style: TextStyle(
-            color: AppColors.textPrimary,
-            fontSize: 17,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-        centerTitle: true,
-      ),
-      body: SafeArea(
-        child: GestureDetector(
-          onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
-          child: _step == 4
-              ? _buildSuccess()
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
-                  children: [
-                    _buildProgress(),
-                    const SizedBox(height: 24),
-                    if (_error != null) _buildError(),
-                    ...switch (_step) {
-                      0 => _buildNamesStep(),
-                      _ => _buildNamesStep(),
-                    },
-                  ],
-                ),
-        ),
-      ),
-    );
-  }
-
-  /// Wraps every field so Arabic input is always right-to-left.
-  Widget _field(Widget child) {
-    return Directionality(textDirection: TextDirection.rtl, child: child);
-  }
-
-  Widget _buildProgress() {
-    return Column(
-      children: [
-        Row(
+    final success = _step == 4;
+    return AuthScreenShell(
+      title: success ? 'تم إنشاء حسابك' : 'انضم إلى MJ TV',
+      subtitle: success
+          ? 'أصبح حسابك جاهزًا. ابدأ متابعة ما تحب.'
+          : 'أنشئ حسابًا لمتابعة أفلامك ومسلسلاتك المفضلة.',
+      allowBack: !success,
+      onBack: () => Navigator.of(context).maybePop(_email.text.trim()),
+      child: GestureDetector(
+        onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (var i = 0; i < _stepLabels.length; i++) ...[
-              if (i > 0) const SizedBox(width: 8),
-              Expanded(
-                child: Container(
-                  height: 3,
-                  decoration: BoxDecoration(
-                    color: i <= _step ? AppColors.primary : AppColors.border,
-                    borderRadius: BorderRadius.circular(AppRadius.xs),
-                  ),
-                ),
-              ),
+            if (success)
+              _buildSuccess()
+            else ...[
+              if (_error != null) _buildError(),
+              ..._buildNamesStep(),
             ],
           ],
         ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            for (var i = 0; i < _stepLabels.length; i++)
-              Text(
-                _stepLabels[i],
-                style: TextStyle(
-                  color: i <= _step
-                      ? AppColors.textSecondary
-                      : AppColors.textMuted,
-                  fontSize: 12,
-                  fontWeight: i == _step ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-          ],
-        ),
-      ],
+      ),
     );
   }
 
@@ -242,10 +166,7 @@ class _SignUpPageState extends State<SignUpPage> {
           Expanded(
             child: Text(
               _error!,
-              style: const TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: 13,
-              ),
+              style: const TextStyle(color: Color(0xFF5A2930), fontSize: 13),
             ),
           ),
         ],
@@ -256,48 +177,59 @@ class _SignUpPageState extends State<SignUpPage> {
   /// Single step: the local account is only e-mail, profile name and password.
   List<Widget> _buildNamesStep() {
     return [
-      const Text(
-        'بياناتك',
-        style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
-      ),
-      const SizedBox(height: 20),
-      _field(
-        TVTextField(
-          controller: _email,
-          placeholder: 'البريد الإلكتروني',
-          icon: CupertinoIcons.mail,
-          keyboardType: TextInputType.emailAddress,
-        ),
+      AuthTextField(
+        controller: _email,
+        placeholder: 'البريد الإلكتروني',
+        icon: CupertinoIcons.mail,
+        keyboardType: TextInputType.emailAddress,
+        textDirection: TextDirection.ltr,
+        autofillHints: const [AutofillHints.email, AutofillHints.username],
       ),
       const SizedBox(height: 12),
-      _field(
-        TVTextField(
-          controller: _name,
-          placeholder: 'اسم الملف الشخصي',
-          icon: CupertinoIcons.person,
-        ),
+      AuthTextField(
+        controller: _name,
+        placeholder: 'اسم الملف الشخصي',
+        icon: CupertinoIcons.person,
+        textDirection: TextDirection.rtl,
+        autofillHints: const [AutofillHints.name],
       ),
       const SizedBox(height: 12),
-      _field(
-        TVTextField(
-          controller: _password,
-          placeholder: 'كلمة المرور (8 أحرف على الأقل)',
-          icon: CupertinoIcons.lock,
-          obscureText: _obscurePassword,
-          suffixIcon: GestureDetector(
-            onTap: () => setState(() => _obscurePassword = !_obscurePassword),
-            child: Icon(
-              _obscurePassword ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
-              color: AppColors.textMuted,
-              size: 20,
-            ),
+      AuthTextField(
+        controller: _password,
+        placeholder: 'كلمة المرور (8 أحرف على الأقل)',
+        icon: CupertinoIcons.lock,
+        obscureText: _obscurePassword,
+        textDirection: TextDirection.ltr,
+        textInputAction: TextInputAction.done,
+        autofillHints: const [AutofillHints.newPassword],
+        suffix: IconButton(
+          tooltip: _obscurePassword ? 'إظهار كلمة المرور' : 'إخفاء كلمة المرور',
+          onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+          icon: Icon(
+            _obscurePassword ? CupertinoIcons.eye : CupertinoIcons.eye_slash,
+            color: const Color(0xFF638083),
+            size: 19,
           ),
         ),
       ),
-      const SizedBox(height: 28),
+      const SizedBox(height: 22),
       _buildPrimaryButton(
         'إنشاء الحساب',
         _busy ? null : () => _validateAccountStep(),
+      ),
+      const SizedBox(height: 8),
+      TextButton(
+        onPressed: _busy
+            ? null
+            : () => Navigator.of(context).maybePop(_email.text.trim()),
+        style: TextButton.styleFrom(foregroundColor: AppColors.primary),
+        child: const Text(
+          'لديك حساب؟ تسجيل الدخول',
+          style: TextStyle(
+            fontFamily: 'ThmanyahSans',
+            color: AppColors.primary,
+          ),
+        ),
       ),
     ];
   }
@@ -311,19 +243,10 @@ class _SignUpPageState extends State<SignUpPage> {
           children: [
             const Icon(
               CupertinoIcons.checkmark_seal_fill,
-              color: AppColors.primary,
+              color: Color(0xFF298471),
               size: 56,
             ),
             const SizedBox(height: 16),
-            const Text(
-              'تم إنشاء الحساب',
-              style: TextStyle(
-                color: AppColors.textPrimary,
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 8),
             Text(
               'اكتمل إعداد حسابك بنجاح.',
               textAlign: TextAlign.center,
@@ -377,34 +300,8 @@ class _SignUpPageState extends State<SignUpPage> {
     );
   }
 
-  Widget _buildPrimaryButton(String label, VoidCallback? onTap) {
-    return SizedBox(
-      width: double.infinity,
-      height: 52,
-      child: ElevatedButton(
-        onPressed: onTap,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.white,
-          foregroundColor: Colors.black,
-          disabledBackgroundColor: Colors.white.withValues(alpha: 0.08),
-          disabledForegroundColor: AppColors.textMuted,
-          shape: const StadiumBorder(),
-          elevation: 0,
-        ),
-        child: _busy
-            ? const AppLoader(size: 24, color: Colors.black)
-            : Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: 'ThmanyahSans',
-                  color: Colors.black,
-                ),
-              ),
-      ),
-    );
-  }
+  Widget _buildPrimaryButton(String label, VoidCallback? onTap) =>
+      AuthPrimaryButton(label: label, onPressed: onTap, busy: _busy);
 }
 
 /// Embedded reCAPTCHA solver: loads the website's signup page, lets the user

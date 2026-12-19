@@ -24,7 +24,8 @@ void main() {
 
   for (final fixture in [
     (name: 'compact', size: const Size(390, 844), scale: 1.0),
-    (name: 'wide', size: const Size(1100, 900), scale: 1.0),
+    (name: 'tablet-portrait', size: const Size(834, 1194), scale: 1.0),
+    (name: 'tablet-landscape', size: const Size(1194, 834), scale: 1.0),
     (name: 'large-text', size: const Size(360, 800), scale: 1.6),
   ]) {
     testWidgets('welcome ${fixture.name} stays readable and actionable', (
@@ -50,20 +51,17 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.text('مميزات MJ TV'), findsOneWidget);
-      expect(find.text('معاينة توضيحية للواجهة'), findsNothing);
-      expect(find.text('رحلة إلى الشمال'), findsNothing);
-      expect(find.text('أيام المدينة'), findsNothing);
-      expect(find.text('أيام المدينة · الحلقة ٣'), findsNothing);
-      for (final title in [
-        'قائمتي',
-        'متابعة المشاهدة',
-        'سجل المشاهدة',
-        'التنزيلات',
-      ]) {
-        expect(find.text(title), findsOneWidget);
-      }
-      expect(find.text('متابعة').hitTestable(), findsOneWidget);
+      expect(find.text('1 / 6'), findsOneWidget);
+      final nextButton = find.ancestor(
+        of: find.text('التالي'),
+        matching: find.byType(ElevatedButton),
+      );
+      expect(nextButton, findsOneWidget);
+      expect(nextButton.hitTestable(), findsOneWidget);
+      expect(
+        tester.getSize(nextButton).width,
+        lessThanOrEqualTo(fixture.size.width - 40),
+      );
       if (const bool.fromEnvironment('EXPORT_WELCOME_ARTWORK')) {
         await tester.runAsync(() async {
           final boundary =
@@ -81,21 +79,11 @@ void main() {
       }
       final semantics = tester.ensureSemantics();
       try {
-        for (final title in [
-          'قائمتي',
-          'متابعة المشاهدة',
-          'سجل المشاهدة',
-          'التنزيلات',
-        ]) {
-          await tester.ensureVisible(find.text(title));
-          await tester.pumpAndSettle();
-          expect(find.text(title).hitTestable(), findsOneWidget);
-          expect(tester.getSemantics(find.text(title)).label, contains(title));
-        }
+        expect(tester.getSemantics(nextButton).label, contains('التالي'));
       } finally {
         semantics.dispose();
       }
-      expect(find.text('متابعة').hitTestable(), findsOneWidget);
+      expect(nextButton.hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }

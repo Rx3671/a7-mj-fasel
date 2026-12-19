@@ -9,6 +9,12 @@ import 'package:fasel_plus/features/player/video_player_page.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/premium_watch_button.dart';
 
+double heroHeightForViewport(Size size) {
+  if (size.width < 600) return size.height * 0.72;
+  final tabletRatio = size.width > size.height ? 0.68 : 0.56;
+  return (size.height * tabletRatio).clamp(380.0, 680.0);
+}
+
 class SeriesHeroSlider extends StatefulWidget {
   final List<FeaturedContent> featuredContent;
   final FaselService service;
@@ -56,8 +62,6 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
     _stopAutoScroll();
     _startAutoScroll();
   }
-
-
 
   @override
   void dispose() {
@@ -118,8 +122,8 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
     final size = MediaQuery.sizeOf(context);
     final topPadding = MediaQuery.paddingOf(context).top;
 
-    // Full-screen hero height — fills to the natural content boundary
-    final heroHeight = size.height * 0.72;
+    // Keep the cinematic phone hero while freeing vertical space on tablets.
+    final heroHeight = heroHeightForViewport(size);
 
     return SizedBox(
       height: heroHeight,
@@ -291,8 +295,7 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
                 const SizedBox(height: 14),
 
                 // Watch Now button
-                if (content.watchUrl != null)
-                  _buildPlayButton(content),
+                if (content.watchUrl != null) _buildPlayButton(content),
 
                 const SizedBox(height: 12),
 

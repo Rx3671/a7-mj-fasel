@@ -175,66 +175,69 @@ class _ManageProfilesPageState extends State<ManageProfilesPage> {
                     fontFamily: 'ThmanyahSans',
                   ),
                 ),
-              const SizedBox(height: 20),
-              Expanded(
-                child: GridView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 4,
-                    crossAxisSpacing: 14,
-                    mainAxisSpacing: 14,
-                    childAspectRatio: 1,
+                const SizedBox(height: 20),
+                Expanded(
+                  child: GridView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 4,
+                          crossAxisSpacing: 14,
+                          mainAxisSpacing: 14,
+                          childAspectRatio: 1,
+                        ),
+                    itemCount: _avatarPaths.length,
+                    itemBuilder: (context, index) {
+                      final avatarPath = _avatarPaths[index];
+                      final isSelected = avatarPath == _selectedAvatarPath;
+                      return GestureDetector(
+                        onTap: () {
+                          setState(() => _selectedAvatarPath = avatarPath);
+                          Navigator.pop(context);
+                        },
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 200),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: isSelected
+                                  ? Colors.white
+                                  : Colors.transparent,
+                              width: 3,
+                            ),
+                            boxShadow: isSelected
+                                ? [
+                                    BoxShadow(
+                                      color: Colors.white.withValues(
+                                        alpha: 0.25,
+                                      ),
+                                      blurRadius: 12,
+                                      spreadRadius: 2,
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(13),
+                            child: AppCachedImage(
+                              imageUrl: '${BaseService.baseUrl}$avatarPath',
+                              fit: BoxFit.cover,
+                              alignment: Alignment.topCenter,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                  itemCount: _avatarPaths.length,
-                  itemBuilder: (context, index) {
-                    final avatarPath = _avatarPaths[index];
-                    final isSelected = avatarPath == _selectedAvatarPath;
-                    return GestureDetector(
-                      onTap: () {
-                        setState(() => _selectedAvatarPath = avatarPath);
-                        Navigator.pop(context);
-                      },
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: isSelected
-                                ? Colors.white
-                                : Colors.transparent,
-                            width: 3,
-                          ),
-                          boxShadow: isSelected
-                              ? [
-                                  BoxShadow(
-                                    color: Colors.white.withValues(alpha: 0.25),
-                                    blurRadius: 12,
-                                    spreadRadius: 2,
-                                  ),
-                                ]
-                              : null,
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(13),
-                          child: AppCachedImage(
-                            imageUrl: '${BaseService.baseUrl}$avatarPath',
-                            fit: BoxFit.cover,
-                            alignment: Alignment.topCenter,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
                 ),
-              ),
-              const SizedBox(height: 20),
-            ],
+                const SizedBox(height: 20),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
-}
+    );
+  }
 
   Future<void> _saveProfile() async {
     if (_editingProfile == null) return;
@@ -317,9 +320,14 @@ class _ManageProfilesPageState extends State<ManageProfilesPage> {
         ),
         body: _isLoading
             ? const Center(child: AppLoader())
-            : _editingProfile != null
-            ? _buildEditForm()
-            : _buildProfilesList(),
+            : Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 760),
+                  child: _editingProfile != null
+                      ? _buildEditForm()
+                      : _buildProfilesList(),
+                ),
+              ),
       ),
     );
   }
@@ -488,10 +496,7 @@ class _ManageProfilesPageState extends State<ManageProfilesPage> {
             ),
             child: Row(
               children: [
-                const Icon(
-                  CupertinoIcons.person,
-                  color: Colors.white38,
-                ),
+                const Icon(CupertinoIcons.person, color: Colors.white38),
                 const SizedBox(width: 12),
                 Expanded(
                   child: TextField(
@@ -507,9 +512,7 @@ class _ManageProfilesPageState extends State<ManageProfilesPage> {
                       hintText: 'أدخل الاسم',
                       hintStyle: TextStyle(color: Colors.white38),
                       border: InputBorder.none,
-                      contentPadding: EdgeInsets.symmetric(
-                        vertical: 16,
-                      ),
+                      contentPadding: EdgeInsets.symmetric(vertical: 16),
                     ),
                   ),
                 ),
@@ -600,7 +603,8 @@ class _ManageProfilesPageState extends State<ManageProfilesPage> {
                   activeTrackColor: const Color(0xFF34C759),
                   inactiveTrackColor: const Color(0xFF2C2C2E),
                   thumbColor: Colors.black,
-                  onChanged: (value) => setState(() => _autoplayEpisodes = value),
+                  onChanged: (value) =>
+                      setState(() => _autoplayEpisodes = value),
                 ),
               ],
             ),

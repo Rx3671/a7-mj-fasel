@@ -31,6 +31,29 @@ void main() {
     expect(await WelcomePage.hasBeenSeen(), isTrue);
   });
 
+  testWidgets('welcome controls stay readable on tablet orientations', (
+    tester,
+  ) async {
+    for (final size in [const Size(834, 1112), const Size(1194, 834)]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      await tester.pumpWidget(const MaterialApp(home: WelcomePage()));
+      await tester.pumpAndSettle();
+
+      final nextButton = find.ancestor(
+        of: find.text('التالي'),
+        matching: find.byType(ElevatedButton),
+      );
+      expect(nextButton, findsOneWidget);
+      expect(tester.getSize(nextButton).width, lessThanOrEqualTo(560));
+      expect(tester.takeException(), isNull);
+    }
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+  });
+
   testWidgets('shows image slides and reveals skip on the last slide', (
     tester,
   ) async {

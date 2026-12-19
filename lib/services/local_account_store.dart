@@ -154,9 +154,10 @@ class LocalAccountStore {
   ///
   /// Returns an error message, or null on success.
   ///
-  /// The record is stored as **not activated** while the subscription server is
-  /// configured: the account exists (the cloud user is created here) but the
-  /// app refuses to open it until [markActivated] runs from the activation page.
+  /// When subscription codes are enforced, this stores only a pending local
+  /// registration and keeps its password in secure storage. No Firebase user is
+  /// created until a code is submitted; the app stays locked until redemption
+  /// succeeds and [markActivated] is called from the activation page.
   static Future<String?> register({
     required String email,
     required String password,
@@ -197,11 +198,11 @@ class LocalAccountStore {
       avatarUrl: avatarUrl,
       activated: !SubscriptionAccess.configured,
     );
-    // Pending-until-activation: when subscription codes are enforced, the
-    // Firebase account is NOT created here. The local record waits activated =
-    // false and the cloud mirror (and its free-tier footprint) is only born
-    // when the subscription server accepts a code. The full registration —
-    // password included — rests in the OS keychain until then.
+    // Pending-until-activation: when subscription codes are enforced, this
+    // saves only an inactive local record and keeps the password in the OS
+    // keychain. The Firebase identity is deferred until the viewer submits a
+    // well-formed code on the activation page; app access remains blocked until
+    // the subscription server accepts it.
     await prefs.setString(_kAccount, jsonEncode(account.toJson()));
     if (SubscriptionAccess.configured) {
       await _holdPendingRegistration(

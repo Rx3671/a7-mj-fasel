@@ -236,6 +236,9 @@ class SubscriptionAccess {
         if (response.statusCode == 422 && result?['status'] == 'invalid_code') {
           return const SubscriptionCheck(SubscriptionStatus.invalidCode);
         }
+        if (response.statusCode == 409 && result?['status'] == 'other_device') {
+          return const SubscriptionCheck(SubscriptionStatus.otherDevice);
+        }
         if (response.statusCode != 200) return unavailable;
         final token = result?['sessionToken'];
         final subscription = result?['subscription'];

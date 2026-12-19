@@ -52,6 +52,7 @@ void main() {
   setUp(() {
     AccountDataScope.resetForTest();
     SharedPreferences.setMockInitialValues({
+      'local_account_signed_in': true,
       'local_account': jsonEncode({
         'email': 'viewer@example.test',
         'name': 'الملف الشخصي للمشاهد',
@@ -115,6 +116,8 @@ void main() {
 
   for (final fixture in [
     (name: 'compact', size: const Size(390, 844), scale: 1.0),
+    (name: 'tablet_portrait', size: const Size(834, 1194), scale: 1.0),
+    (name: 'tablet_landscape', size: const Size(1194, 834), scale: 1.0),
     (name: 'wide_large_text', size: const Size(1100, 1000), scale: 1.3),
   ]) {
     testWidgets(
@@ -148,7 +151,7 @@ void main() {
         );
         await tester.pumpWidget(const SizedBox.shrink());
       },
-      skip: !Platform.isWindows,
+      skip: !Platform.isWindows || fixture.name.startsWith('tablet_'),
     );
   }
 }

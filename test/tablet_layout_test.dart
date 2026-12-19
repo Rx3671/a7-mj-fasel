@@ -23,7 +23,11 @@ void main() {
             maxWidth: maxWidth,
             child: Builder(
               builder: (context) {
-                return const SizedBox(key: Key('probe'), width: double.infinity, height: 10);
+                return const SizedBox(
+                  key: Key('probe'),
+                  width: double.infinity,
+                  height: 10,
+                );
               },
             ),
           ),

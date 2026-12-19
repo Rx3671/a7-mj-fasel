@@ -101,12 +101,17 @@ class _WelcomePageState extends State<WelcomePage> {
                 left: 20,
                 right: 20,
                 bottom: 18 + MediaQuery.paddingOf(context).bottom,
-                child: _WelcomeControls(
-                  currentPage: _currentPage,
-                  pageCount: WelcomePage.featureImages.length,
-                  isLastPage: _isLastPage,
-                  finishing: _finishing,
-                  onNext: _nextPage,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: _WelcomeControls(
+                      currentPage: _currentPage,
+                      pageCount: WelcomePage.featureImages.length,
+                      isLastPage: _isLastPage,
+                      finishing: _finishing,
+                      onNext: _nextPage,
+                    ),
+                  ),
                 ),
               ),
             ],

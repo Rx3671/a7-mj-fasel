@@ -10,7 +10,7 @@ void main() {
   });
 
   testWidgets('height derives from the home card width', (tester) async {
-    for (final width in [390.0, 900.0, 1500.0]) {
+    for (final width in [390.0, 768.0, 900.0, 1024.0, 1194.0, 1500.0]) {
       tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -40,7 +40,7 @@ void main() {
   });
 
   testWidgets('per-row count fits the available width', (tester) async {
-    for (final width in [390.0, 900.0]) {
+    for (final width in [390.0, 768.0, 834.0, 1024.0, 1194.0]) {
       tester.view.physicalSize = Size(width, 900);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);

@@ -14,9 +14,9 @@ import 'package:fasel_plus/services/subscription_access.dart';
 
 /// Final sign-up step: activate the subscription.
 ///
-/// The account (e-mail, password, profile name) is already created when this
-/// screen opens; the code step is a **page** so the flow stays sequential
-/// instead of interrupting the user with a dialog over the home screen.
+/// Sign-up data is held as a pending local registration when this screen opens.
+/// No Firebase identity is created until the viewer submits a subscription code;
+/// the pending account stays locked until the server accepts the code.
 class SubscriptionActivationPage extends StatefulWidget {
   const SubscriptionActivationPage({super.key});
 
@@ -246,7 +246,7 @@ class _SubscriptionActivationPageState
             _buildSteps(),
             const SizedBox(height: 28),
             const Text(
-              'حسابك جاهز',
+              'أكمل تسجيلك',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppColors.textPrimary,
@@ -257,8 +257,8 @@ class _SubscriptionActivationPageState
             ),
             const SizedBox(height: 8),
             const Text(
-              'تم إنشاء حسابك بنجاح. أدخل كود الاشتراك لتفعيل الوصول '
-              'وإكمال إنشاء الحساب.',
+              'أدخل كود اشتراك صالحًا لتفعيل حسابك وإتاحة استخدام التطبيق. '
+              'يظل التسجيل معلّقًا حتى يقبل الخادم الكود.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppColors.textSecondary,
@@ -353,9 +353,14 @@ class _SubscriptionActivationPageState
               ),
             ),
             const SizedBox(height: 8),
-            TextButton(
+            TextButton.icon(
               onPressed: _busy ? null : _purchaseSubscription,
-              child: const Text('ليس لديك رمز اشتراك؟ شراء اشتراك'),
+              style: TextButton.styleFrom(foregroundColor: AppColors.primary),
+              icon: const Icon(CupertinoIcons.cart, size: 18),
+              label: const Text(
+                'ما عندك كود اشتراك؟ اشترِ واحدًا',
+                style: TextStyle(fontFamily: 'ThmanyahSans'),
+              ),
             ),
             const SizedBox(height: 4),
             TextButton(

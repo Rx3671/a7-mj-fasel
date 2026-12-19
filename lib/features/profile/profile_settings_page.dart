@@ -106,78 +106,83 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                   style: TextStyle(color: Colors.white54),
                 ),
               )
-            : ListView(
-                padding: const EdgeInsets.all(24),
-                children: [
-                  Center(
-                    child: GestureDetector(
-                      onTap: _pickAvatar,
-                      child: CircleAvatar(
-                        radius: 52,
-                        backgroundColor: AppColors.surface,
-                        child: _avatar.isEmpty
-                            ? const Icon(
-                                CupertinoIcons.person,
-                                size: 44,
-                                color: Colors.white38,
-                              )
-                            : ClipOval(
-                                child: AppCachedImage(
-                                  imageUrl: _avatar,
-                                  width: 104,
-                                  height: 104,
-                                ),
-                              ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Center(
-                    child: TextButton(
-                      onPressed: _pickAvatar,
-                      child: const Text(
-                        'تغيير الصورة الشخصية',
-                        style: TextStyle(color: AppColors.primary),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      'اسم الملف الشخصي',
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  TVTextField(
-                    controller: _name,
-                    placeholder: 'اسم الملف الشخصي',
-                    icon: CupertinoIcons.person,
-                  ),
-                  const SizedBox(height: 20),
-                  SizedBox(
-                    height: 50,
-                    child: ElevatedButton(
-                      onPressed: _busy ? null : _save,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.black,
-                        disabledBackgroundColor: AppColors.surface,
-                        shape: const StadiumBorder(),
-                      ),
-                      child: const Text(
-                        'حفظ',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
+            : Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: ListView(
+                    padding: const EdgeInsets.all(24),
+                    children: [
+                      Center(
+                        child: GestureDetector(
+                          onTap: _pickAvatar,
+                          child: CircleAvatar(
+                            radius: 52,
+                            backgroundColor: AppColors.surface,
+                            child: _avatar.isEmpty
+                                ? const Icon(
+                                    CupertinoIcons.person,
+                                    size: 44,
+                                    color: Colors.white38,
+                                  )
+                                : ClipOval(
+                                    child: AppCachedImage(
+                                      imageUrl: _avatar,
+                                      width: 104,
+                                      height: 104,
+                                    ),
+                                  ),
+                          ),
                         ),
                       ),
-                    ),
+                      const SizedBox(height: 8),
+                      Center(
+                        child: TextButton(
+                          onPressed: _pickAvatar,
+                          child: const Text(
+                            'تغيير الصورة الشخصية',
+                            style: TextStyle(color: AppColors.primary),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          'اسم الملف الشخصي',
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      TVTextField(
+                        controller: _name,
+                        placeholder: 'اسم الملف الشخصي',
+                        icon: CupertinoIcons.person,
+                      ),
+                      const SizedBox(height: 20),
+                      SizedBox(
+                        height: 50,
+                        child: ElevatedButton(
+                          onPressed: _busy ? null : _save,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: Colors.black,
+                            disabledBackgroundColor: AppColors.surface,
+                            shape: const StadiumBorder(),
+                          ),
+                          child: const Text(
+                            'حفظ',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
       ),
     );

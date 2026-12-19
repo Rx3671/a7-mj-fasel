@@ -44,6 +44,7 @@ class _Client extends http.BaseClient {
   final requests = <http.BaseRequest>[];
   bool revoked = false;
   bool removed = false;
+  bool sessionConflict = false;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -53,6 +54,9 @@ class _Client extends http.BaseClient {
       return _json(request, {'status': 'subscription_removed'}, 410);
     }
     if (path.endsWith('/session') && request.method == 'POST') {
+      if (sessionConflict) {
+        return _json(request, {'status': 'other_device'}, 409);
+      }
       return _json(request, {
         'sessionToken': 'a' * 43,
         'otherDeviceSignedOut': true,
@@ -218,6 +222,24 @@ void main() {
       expect(await access.hasSession(user), isTrue);
     },
   );
+
+  test('maps a session conflict to the explicit other-device state', () async {
+    final user = _User('conflicted-user');
+    final store = _MemorySessionStore();
+    final client = _Client()..sessionConflict = true;
+    final access = SubscriptionAccess(
+      client: client,
+      store: store,
+      endpoint: 'https://example.test/mj-fasel/subscription',
+      currentUid: () => user.uid,
+    );
+    addTearDown(access.close);
+
+    final result = await access.startSession(user);
+
+    expect(result.status, SubscriptionStatus.otherDevice);
+    expect(await access.hasSession(user), isFalse);
+  });
 
   test(
     'clears cached code and asks for a new code after admin deletion',

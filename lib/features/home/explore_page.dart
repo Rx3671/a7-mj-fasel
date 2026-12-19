@@ -69,6 +69,7 @@ class _ExplorePageState extends State<ExplorePage> {
 
   final Map<String, String> _years = {
     'all': 'الجميع',
+    '242085': '2026',
     '228673': '2025',
     '211602': '2024',
     '198152': '2023',
@@ -238,100 +239,111 @@ class _ExplorePageState extends State<ExplorePage> {
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (context) => Container(
-        height: 500,
-        margin: const EdgeInsets.all(16),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 16.0, sigmaY: 16.0),
-            child: Container(
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-              ),
-              // The options are ListTiles, which paint their ink on the nearest
-              // Material ancestor. The coloured Container above sits between
-              // them and the sheet's Material, which Flutter asserts against, so
-              // give the list a transparent Material of its own.
-              child: Material(
-                type: MaterialType.transparency,
-                child: Column(
-                children: [
-                  const SizedBox(height: 12),
-                  Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
+      builder: (context) {
+        final viewInsets = MediaQuery.viewInsetsOf(context);
+        final availableHeight =
+            MediaQuery.sizeOf(context).height - viewInsets.bottom - 32;
+        return Container(
+          height: availableHeight.clamp(0.0, 500.0),
+          margin: const EdgeInsets.all(16),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(16),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16.0, sigmaY: 16.0),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.1),
                   ),
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                    decoration: const BoxDecoration(
-                      border: Border(bottom: BorderSide(color: Colors.white12)),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          title,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 18, // Increased from 16
-                            fontWeight: FontWeight.bold,
+                ),
+                // The options are ListTiles, which paint their ink on the nearest
+                // Material ancestor. The coloured Container above sits between
+                // them and the sheet's Material, which Flutter asserts against, so
+                // give the list a transparent Material of its own.
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 12),
+                      Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                        decoration: const BoxDecoration(
+                          border: Border(
+                            bottom: BorderSide(color: Colors.white12),
                           ),
                         ),
-                        CupertinoButton(
-                          padding: EdgeInsets.zero,
-                          child: const Text('إغلاق'),
-                          onPressed: () => Navigator.pop(context),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: ListView.builder(
-                      physics: const BouncingScrollPhysics(),
-                      itemCount: options.length,
-                      itemBuilder: (context, index) {
-                        final key = options.keys.elementAt(index);
-                        final value = options[key]!;
-                        final isSelected = key == selected;
-                        return ListTile(
-                          title: Text(
-                            value,
-                            style: TextStyle(
-                              color: isSelected ? Colors.white : Colors.white70,
-                              fontWeight: isSelected
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              title,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 18, // Increased from 16
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
-                          ),
-                          trailing: isSelected
-                              ? const Icon(
-                                  CupertinoIcons.check_mark,
-                                  color: Colors.white,
-                                )
-                              : null,
-                          onTap: () {
-                            onChanged(key);
-                            Navigator.pop(context);
-                            _fetchData();
+                            CupertinoButton(
+                              padding: EdgeInsets.zero,
+                              child: const Text('إغلاق'),
+                              onPressed: () => Navigator.pop(context),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: ListView.builder(
+                          physics: const BouncingScrollPhysics(),
+                          itemCount: options.length,
+                          itemBuilder: (context, index) {
+                            final key = options.keys.elementAt(index);
+                            final value = options[key]!;
+                            final isSelected = key == selected;
+                            return ListTile(
+                              title: Text(
+                                value,
+                                style: TextStyle(
+                                  color: isSelected
+                                      ? Colors.white
+                                      : Colors.white70,
+                                  fontWeight: isSelected
+                                      ? FontWeight.bold
+                                      : FontWeight.normal,
+                                ),
+                              ),
+                              trailing: isSelected
+                                  ? const Icon(
+                                      CupertinoIcons.check_mark,
+                                      color: Colors.white,
+                                    )
+                                  : null,
+                              onTap: () {
+                                onChanged(key);
+                                Navigator.pop(context);
+                                _fetchData();
+                              },
+                            );
                           },
-                        );
-                      },
-                    ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -448,68 +460,60 @@ class _ExplorePageState extends State<ExplorePage> {
       );
     }
 
+    // Keep poster sizing in sync with the actual pane width. In HomePage's
+    // tablet layout the pane is narrower than the physical display, so using
+    // MediaQuery here could produce rows wider than their parent.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availableWidth = constraints.maxWidth;
+        final cardWidth = AppSizes.posterWidth(context);
+        final cardHeight = AppSizes.posterHeight(context);
+        final gaps = context.dp(7.0);
+        final perRow = ((availableWidth + gaps) / (cardWidth + gaps))
+            .floor()
+            .clamp(1, 12);
+        final usedWidth = perRow * cardWidth + (perRow - 1) * gaps;
+        final sidePadding = ((availableWidth - usedWidth) / 2).clamp(0.0, 24.0);
+        final rowCount = (_results.length + perRow - 1) ~/ perRow;
 
-    // Fixed-size posters, exactly the size the home rows render.
-    //
-    // A SliverGrid delegate always stretches its cells to fill the width, so the
-    // card here could never be `posterWidth × posterHeight` — it came out wider
-    // or taller than a home card at most viewports. Laying out explicit rows of
-    // sized boxes removes that stretching: every card is the home card, and any
-    // leftover width is spent on the margins instead of on the cards.
-    final cardWidth = AppSizes.posterWidth(context);
-    final cardHeight = AppSizes.posterHeight(context);
-    // Tighter than the default grid spacing: the gap was costing more than the
-    // poster gained, so the cards read smaller than they are.
-    final gaps = context.dp(7.0);
-
-    // Count against the full width, then take the remainder as side margin, so
-    // a phone keeps three per row like the home screen instead of dropping to
-    // two because the fixed 20 px padding ate the difference.
-    final perRow = AppSizes.posterPerRow(context, spacing: gaps);
-    final usedWidth = perRow * cardWidth + (perRow - 1) * gaps;
-    final sidePadding =
-        ((MediaQuery.sizeOf(context).width - usedWidth) / 2).clamp(0.0, 24.0);
-
-    final rowCount = (_results.length + perRow - 1) ~/ perRow;
-    final hasTrailingLoader = _isLoadingMore;
-
-    return ListView.builder(
-      controller: _scrollController,
-      padding: EdgeInsetsDirectional.only(
-        start: sidePadding,
-        end: sidePadding,
-        top: context.dp(20.0),
-        bottom: context.dp(80.0),
-      ),
-      physics: const BouncingScrollPhysics(),
-      itemCount: rowCount + (hasTrailingLoader ? 1 : 0),
-      itemBuilder: (context, rowIndex) {
-        if (rowIndex >= rowCount) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 24),
-            child: Center(child: AppLoader(size: AppLoader.medium)),
-          );
-        }
-
-        final start = rowIndex * perRow;
-        final end = (start + perRow).clamp(0, _results.length);
-
-        return Padding(
-          padding: EdgeInsets.only(bottom: gaps),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var i = start; i < end; i++) ...[
-                if (i > start) SizedBox(width: gaps),
-                SizedBox(
-                  width: cardWidth,
-                  height: cardHeight,
-                  child: _buildItemCard(_results[i]),
-                ),
-              ],
-            ],
+        return ListView.builder(
+          controller: _scrollController,
+          padding: EdgeInsetsDirectional.only(
+            start: sidePadding,
+            end: sidePadding,
+            top: context.dp(20.0),
+            bottom: context.dp(80.0),
           ),
+          physics: const BouncingScrollPhysics(),
+          itemCount: rowCount + (_isLoadingMore ? 1 : 0),
+          itemBuilder: (context, rowIndex) {
+            if (rowIndex >= rowCount) {
+              return const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: AppLoader(size: AppLoader.medium)),
+              );
+            }
+
+            final start = rowIndex * perRow;
+            final end = (start + perRow).clamp(0, _results.length);
+            return Padding(
+              padding: EdgeInsets.only(bottom: gaps),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = start; i < end; i++) ...[
+                    if (i > start) SizedBox(width: gaps),
+                    SizedBox(
+                      width: cardWidth,
+                      height: cardHeight,
+                      child: _buildItemCard(_results[i]),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
         );
       },
     );
@@ -523,9 +527,7 @@ class _ExplorePageState extends State<ExplorePage> {
         textDirection: TextDirection.rtl,
         child: Column(
           children: [
-            SizedBox(
-              height: MediaQuery.of(context).padding.top + 56.0,
-            ),
+            SizedBox(height: MediaQuery.of(context).padding.top + 56.0),
             _buildFiltersRow(),
             Expanded(child: _buildContent()),
           ],
@@ -578,11 +580,3 @@ class _ExplorePageState extends State<ExplorePage> {
     );
   }
 }
-
-
-
-
-
-
-
-

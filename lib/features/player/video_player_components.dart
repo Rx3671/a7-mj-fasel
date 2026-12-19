@@ -3464,7 +3464,7 @@ class _PlayerFocusActionState extends State<_PlayerFocusAction> {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: _focused ? AppColors.primary : Colors.transparent,
+                color: _focused ? const Color(0xFFD8F4EE) : Colors.transparent,
                 width: 2,
               ),
             ),
@@ -3539,7 +3539,7 @@ class _PlayerSeekFocusState extends State<_PlayerSeekFocus> {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(8),
               border: Border.all(
-                color: _focused ? AppColors.primary : Colors.transparent,
+                color: _focused ? const Color(0xFFD8F4EE) : Colors.transparent,
                 width: 2,
               ),
             ),
