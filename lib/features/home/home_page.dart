@@ -60,7 +60,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    if (!SubscriptionAccess.configured || widget.profile.uuid == 'guest') return;
+    if (!SubscriptionAccess.configured || widget.profile.uuid == 'guest') {
+      return;
+    }
     WidgetsBinding.instance.addObserver(this);
     _sessionTimer = Timer.periodic(
       const Duration(seconds: 15),
@@ -102,10 +104,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         widget.service.auth.setCurrentProfile(null);
         Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
           MaterialPageRoute(
-            builder: (_) => HomePage(
-              service: widget.service,
-              profile: guestProfile,
-            ),
+            builder: (_) =>
+                HomePage(service: widget.service, profile: guestProfile),
           ),
           (_) => false,
         );
@@ -207,6 +207,8 @@ class _HomeContentState extends State<_HomeContent>
   List<SliderSection> _homeSections = [];
   final Map<String, List<Movie>> _homeSectionMovies = {};
   List<FeaturedContent> _featuredContent = [];
+  List<Movie> _turkishSeries = const [];
+  bool _turkishSeriesLoaded = false;
   int _homeLoadId = 0;
   StreamSubscription<void>? _resumeSubscription;
 
@@ -456,7 +458,30 @@ class _HomeContentState extends State<_HomeContent>
   // ─── Data Loading ─────────────────────────────────────────────────
   Future<void> _initializeData() async {
     final int id = ++_homeLoadId;
-    await Future.wait([_loadFeaturedContent(id), _loadHomeData(id)]);
+    await Future.wait([
+      _loadFeaturedContent(id),
+      _loadHomeData(id),
+      _loadTurkishSeries(id),
+    ]);
+  }
+
+  Future<void> _loadTurkishSeries(int loadId) async {
+    if (mounted && loadId == _homeLoadId) {
+      setState(() {
+        _turkishSeriesLoaded = false;
+      });
+    }
+    List<Movie> series = const [];
+    try {
+      series = await widget.service.fetchTurkishSeries();
+    } catch (_) {
+      // This external source is optional; keep the rest of Home usable.
+    }
+    if (!mounted || loadId != _homeLoadId) return;
+    setState(() {
+      _turkishSeries = series;
+      _turkishSeriesLoaded = true;
+    });
   }
 
   Future<void> _loadFeaturedContent(int loadId) async {
@@ -615,6 +640,59 @@ class _HomeContentState extends State<_HomeContent>
                       ),
                     );
                   },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildTurkishSeriesSection() {
+    if (_turkishSeriesLoaded && _turkishSeries.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final width = AppSizes.rowPosterWidth(context);
+    final height = AppSizes.rowPosterHeight(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SectionHeader(title: 'مسلسلات تركية مترجمة'),
+        SizedBox(
+          height: AppSizes.posterSectionHeight(context),
+          child: !_turkishSeriesLoaded
+              ? ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  physics: const NeverScrollableScrollPhysics(),
+                  padding: EdgeInsetsDirectional.only(
+                    start: context.dp(16.0),
+                    end: context.dp(8.0),
+                  ),
+                  itemCount: 4,
+                  itemBuilder: (context, index) =>
+                      _buildSkeletonCard(width, height),
+                )
+              : ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  physics: const BouncingScrollPhysics(),
+                  padding: EdgeInsetsDirectional.only(
+                    start: context.dp(16.0),
+                    end: context.dp(8.0),
+                  ),
+                  itemCount: _turkishSeries.length,
+                  itemBuilder: (context, index) => Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: context.posterRowSpacing / 2,
+                    ),
+                    child: SharedMovieCard(
+                      movie: _turkishSeries[index],
+                      service: widget.service,
+                      profile: _currentProfile,
+                      showTitleOverlay: true,
+                      customWidth: width,
+                      customHeight: height,
+                      ratio: AppSizes.rowPosterAspectRatio,
+                    ),
+                  ),
                 ),
         ),
       ],
@@ -813,7 +891,10 @@ class _HomeContentState extends State<_HomeContent>
         child: const Center(child: AppLoader()),
       );
     }
-    if (_homeError != null && !hasResume) {
+    if (_homeError != null &&
+        !hasResume &&
+        _turkishSeries.isEmpty &&
+        _turkishSeriesLoaded) {
       return Padding(
         padding: EdgeInsets.only(top: topPad),
         child: Center(
@@ -837,7 +918,11 @@ class _HomeContentState extends State<_HomeContent>
         ),
       );
     }
-    if (_homeSections.isEmpty && _featuredContent.isEmpty && !hasResume) {
+    if (_homeSections.isEmpty &&
+        _featuredContent.isEmpty &&
+        _turkishSeries.isEmpty &&
+        _turkishSeriesLoaded &&
+        !hasResume) {
       return Padding(
         padding: EdgeInsets.only(top: topPad),
         child: Center(
@@ -884,7 +969,7 @@ class _HomeContentState extends State<_HomeContent>
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),
         ),
-        itemCount: _homeSections.length + (fallbackResume ? 2 : 1),
+        itemCount: _homeSections.length + (fallbackResume ? 3 : 2),
         itemBuilder: (context, index) {
           if (index == 0) {
             if (_featuredContent.isEmpty) {
@@ -902,7 +987,8 @@ class _HomeContentState extends State<_HomeContent>
               ],
             );
           }
-          if (fallbackResume && index == 1) {
+          if (index == 1) return _buildTurkishSeriesSection();
+          if (fallbackResume && index == 2) {
             return _buildContinueWatchingSection(
               SliderSection(
                 title: 'أكمل المشاهدة',
@@ -911,7 +997,7 @@ class _HomeContentState extends State<_HomeContent>
               const [],
             );
           }
-          return _buildSection(_homeSections[index - (fallbackResume ? 2 : 1)]);
+          return _buildSection(_homeSections[index - (fallbackResume ? 3 : 2)]);
         },
       ),
     );

@@ -18,6 +18,7 @@ import 'package:fasel_plus/services/watch_progress_manager.dart';
 import 'package:fasel_plus/services/watch_scraper.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/services/title_watch_redirect_resolver.dart';
+import 'package:fasel_plus/services/shooflive_service.dart';
 
 /// Main service facade that combines all API functionality.
 /// This provides a unified API while internally delegating to specialized services.
@@ -34,6 +35,7 @@ class FaselService extends BaseService {
   late final ExploreService explore;
   late final PageService page;
   late final WatchScraper _fastScraper;
+  final ShoofliveService shooflive = ShoofliveService();
 
   /// Stream source: the FaselHD mirror serves the actual HLS qualities while
   /// faselplus.ac keeps providing metadata (posters, titles, history).
@@ -198,7 +200,17 @@ class FaselService extends BaseService {
   // ============================================================
   // DELEGATE: CONTENT DETAILS
   // ============================================================
-  Future<ContentDetails?> fetchDetails(String url) => content.fetchDetails(url);
+  Future<List<Movie>> fetchTurkishSeries({int page = 1}) =>
+      shooflive.fetchTurkishSeries(page: page);
+
+  Future<ContentDetails?> fetchDetails(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri != null && ShoofliveService.isShoofliveUrl(uri)) {
+      return shooflive.fetchSeriesDetails(uri.toString());
+    }
+    return content.fetchDetails(url);
+  }
+
   Future<String?> fetchTrailerUrl(String trailerId) =>
       content.fetchTrailerUrl(trailerId);
   Future<List<Episode>> fetchSeasonEpisodes(String titleId, String seasonId) =>

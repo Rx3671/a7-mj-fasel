@@ -21,3 +21,4 @@ export 'recommendation_engine.dart';
 export 'cast_service.dart';
 export 'mirror_index_cache.dart';
 export 'update_service.dart';
+export 'shooflive_service.dart';

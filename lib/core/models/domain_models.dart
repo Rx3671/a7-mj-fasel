@@ -1,5 +1,7 @@
 export 'watch_progress_snapshot.dart';
 
+enum ContentSource { faselPlus, shooflive }
+
 class UserProfile {
   final String uuid;
   final String name;
@@ -119,6 +121,7 @@ class Movie {
   final String? dataAction;
   final String? dataPlayback;
   final List<String> genres;
+  final ContentSource source;
 
   Movie({
     required this.title,
@@ -132,6 +135,7 @@ class Movie {
     this.dataAction,
     this.dataPlayback,
     this.genres = const [],
+    this.source = ContentSource.faselPlus,
   });
 }
 
@@ -154,6 +158,7 @@ class ContentDetails {
   final List<String> languages;
   final List<CastMember> cast; // طاقم العمل
   final String? backdropUrl;
+  final ContentSource source;
 
   ContentDetails({
     required this.title,
@@ -174,6 +179,7 @@ class ContentDetails {
     this.languages = const [],
     this.cast = const [],
     this.backdropUrl,
+    this.source = ContentSource.faselPlus,
   });
 }
 
@@ -204,12 +210,14 @@ class Episode {
   final String watchUrl;
   final String? imageUrl;
   final String? duration;
+  final ContentSource source;
 
   Episode({
     required this.title,
     required this.watchUrl,
     this.imageUrl,
     this.duration,
+    this.source = ContentSource.faselPlus,
   });
 }
 

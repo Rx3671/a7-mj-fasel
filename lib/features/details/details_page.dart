@@ -10,6 +10,7 @@ import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
+import 'package:fasel_plus/features/player/shooflive_player_page.dart';
 
 import 'package:video_player/video_player.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
@@ -110,12 +111,14 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
         match = entry;
         break;
       }
-      final finishedForTitle = finished.where((entry) {
-        if (entry.isSeries != isSeries) return false;
-        if (_normalizedTitle(entry.title) != title) return false;
-        if (isSeries && entry.episode == null) return false;
-        return true;
-      }).toList(growable: false);
+      final finishedForTitle = finished
+          .where((entry) {
+            if (entry.isSeries != isSeries) return false;
+            if (_normalizedTitle(entry.title) != title) return false;
+            if (isSeries && entry.episode == null) return false;
+            return true;
+          })
+          .toList(growable: false);
       if (!mounted) return;
       setState(() {
         _resumeEntry = match;
@@ -156,10 +159,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
       ),
       '',
     );
-    return title
-        .toLowerCase()
-        .replaceAll(RegExp(r'[\s\-:–—]+'), ' ')
-        .trim();
+    return title.toLowerCase().replaceAll(RegExp(r'[\s\-:–—]+'), ' ').trim();
   }
 
   @override
@@ -175,7 +175,9 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
       _isLoading = true;
     });
     try {
-      final details = await widget.service.fetchDetails(widget.movie.contentUrl);
+      final details = await widget.service.fetchDetails(
+        widget.movie.contentUrl,
+      );
       if (currentLoadId != _detailsLoadId || !mounted) return;
       setState(() {
         _details = details;
@@ -195,8 +197,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
         _initializeTrailer(details!.trailerId!, currentLoadId);
       }
 
-      if (details != null) {
-      }
+      if (details != null) {}
     } catch (e) {
       debugPrint('Error loading details: $e');
       if (currentLoadId != _detailsLoadId || !mounted) return;
@@ -206,7 +207,6 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
       });
     }
   }
-
 
   /// Extract season/episode info from movie data for auto-navigation
   void _resolveInitialSeasonAndEpisode(ContentDetails details) {
@@ -348,6 +348,23 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
     List<Episode> seasonEpisodes = const [],
   }) {
     _stopTrailer();
+    final uri = Uri.tryParse(url);
+    if (_details?.source == ContentSource.shooflive ||
+        widget.movie.source == ContentSource.shooflive ||
+        (uri != null && ShoofliveService.isShoofliveUrl(uri))) {
+      Navigator.push(
+        context,
+        CupertinoPageRoute(
+          builder: (_) => ShooflivePlayerPage(
+            service: widget.service,
+            episodeUrl: url,
+            title: _details?.title ?? widget.movie.title,
+            episodeTitle: subtitle ?? 'الحلقة',
+          ),
+        ),
+      );
+      return;
+    }
     final markers = MirrorStreamService.parseEpisodeMarkers(
       '${subtitle ?? ''} '
       '${Uri.decodeFull(url).replaceAll(RegExp(r'[-–_]'), ' ')}',
@@ -371,7 +388,18 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
   }
 
   Future<void> _playFirstEpisode() async {
-    if (_details == null || _details!.seasons.isEmpty) return;
+    if (_details == null) return;
+    if (_details!.seasons.isEmpty) {
+      final episodes = _details!.episodes;
+      if (episodes.isNotEmpty) {
+        _openWatchLink(
+          episodes.first.watchUrl,
+          subtitle: episodes.first.title,
+          seasonEpisodes: episodes,
+        );
+      }
+      return;
+    }
 
     final firstSeason = _details!.seasons.first;
 
@@ -451,7 +479,11 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                       const SizedBox(height: 24),
                       ElevatedButton.icon(
                         onPressed: _loadDetails,
-                        icon: const Icon(CupertinoIcons.refresh, color: Colors.black, size: 16),
+                        icon: const Icon(
+                          CupertinoIcons.refresh,
+                          color: Colors.black,
+                          size: 16,
+                        ),
                         label: const Text(
                           'إعادة المحاولة',
                           style: TextStyle(
@@ -461,8 +493,13 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                           ),
                         ),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFFFFC107), // Gold/Yellow primary
-                          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                          backgroundColor: const Color(
+                            0xFFFFC107,
+                          ), // Gold/Yellow primary
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 10,
+                          ),
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(8),
                           ),
@@ -595,7 +632,8 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                   child: Directionality(
                                     textDirection: TextDirection.ltr,
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.end,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         _AnimatedDetailsTitle(
@@ -604,161 +642,183 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                         // Tighter: the title block was eating
                                         // vertical space the overview needs.
                                         const SizedBox(height: 6),
-                                    SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
-                                      child: Row(
-                                        children: [
-                                          // Rating
+                                        SingleChildScrollView(
+                                          scrollDirection: Axis.horizontal,
+                                          child: Row(
+                                            children: [
+                                              // Rating
+                                              Text(
+                                                _details!.imdbRating ??
+                                                    _details!.rating,
+                                                style: TextStyle(
+                                                  color: CupertinoColors
+                                                      .systemGrey,
+                                                  fontWeight: FontWeight.bold,
+                                                  fontSize: context.isPhone
+                                                      ? 12.5
+                                                      : 15,
+                                                ),
+                                              ),
+                                              const SizedBox(
+                                                width: AppSizes.paddingSmall,
+                                              ),
+
+                                              // IMDb Logo
+                                              ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(4),
+                                                child: Image.asset(
+                                                  'assets/images/imdb.png',
+                                                  height: 12,
+                                                  fit: BoxFit.contain,
+                                                  errorBuilder:
+                                                      (
+                                                        context,
+                                                        error,
+                                                        stackTrace,
+                                                      ) {
+                                                        return Container(
+                                                          padding:
+                                                              const EdgeInsets.symmetric(
+                                                                horizontal: 4,
+                                                              ),
+                                                          decoration: BoxDecoration(
+                                                            color: const Color(
+                                                              0xFFF5C518,
+                                                            ),
+                                                            borderRadius:
+                                                                BorderRadius.circular(
+                                                                  4,
+                                                                ),
+                                                          ),
+                                                          child: const Text(
+                                                            'IMDb',
+                                                            style: TextStyle(
+                                                              color:
+                                                                  Colors.black,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w900,
+                                                              fontSize: 11.5,
+                                                            ),
+                                                          ),
+                                                        );
+                                                      },
+                                                ),
+                                              ),
+                                              const SizedBox(width: 12),
+                                              // Year
+                                              if (_details!.year != 'N/A') ...[
+                                                Text(
+                                                  _details!.year,
+                                                  style: TextStyle(
+                                                    color: CupertinoColors
+                                                        .systemGrey,
+                                                    fontSize: context.isPhone
+                                                        ? 12.5
+                                                        : 15,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 12),
+                                              ],
+                                              // Age Rating
+                                              if (_details!.ageRating != null &&
+                                                  _details!
+                                                      .ageRating!
+                                                      .isNotEmpty) ...[
+                                                Container(
+                                                  padding:
+                                                      const EdgeInsets.symmetric(
+                                                        horizontal: 4,
+                                                        vertical: 1,
+                                                      ),
+                                                  decoration: BoxDecoration(
+                                                    border: Border.all(
+                                                      color: Colors.white54,
+                                                      width: 1,
+                                                    ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          4,
+                                                        ),
+                                                  ),
+                                                  child: Text(
+                                                    _details!.ageRating!,
+                                                    style: TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: context.isPhone
+                                                          ? 12.5
+                                                          : 15,
+                                                      fontWeight:
+                                                          FontWeight.w500,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        if (_details!.countries.isNotEmpty)
                                           Text(
-                                            _details!.imdbRating ??
-                                                _details!.rating,
+                                            _details!.countries.join(' , '),
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            textAlign: TextAlign.right,
                                             style: TextStyle(
                                               color: CupertinoColors.systemGrey,
-                                              fontWeight: FontWeight.bold,
-                                              fontSize: context.isPhone ? 12.5 : 15,
+                                              fontSize: context.isPhone
+                                                  ? 12.5
+                                                  : 15,
+                                              height: 1.3,
                                             ),
                                           ),
-                                          const SizedBox(
-                                            width: AppSizes.paddingSmall,
-                                          ),
+                                        if (_details!.countries.isNotEmpty)
+                                          const SizedBox(height: 4),
+                                        // Genres & Countries Combined
+                                        Builder(
+                                          builder: (context) {
+                                            final List<String> parts = [];
+                                            if (_details!.genres.isNotEmpty) {
+                                              parts.add(
+                                                _details!.genres.join(' , '),
+                                              );
+                                            }
+                                            if (parts.isEmpty) {
+                                              return const SizedBox.shrink();
+                                            }
 
-                                          // IMDb Logo
-                                          ClipRRect(
-                                            borderRadius: BorderRadius.circular(
-                                              4,
-                                            ),
-                                            child: Image.asset(
-                                              'assets/images/imdb.png',
-                                              height: 12,
-                                              fit: BoxFit.contain,
-                                              errorBuilder:
-                                                  (context, error, stackTrace) {
-                                                    return Container(
-                                                      padding:
-                                                          const EdgeInsets.symmetric(
-                                                            horizontal: 4,
-                                                          ),
-                                                      decoration: BoxDecoration(
-                                                        color: const Color(
-                                                          0xFFF5C518,
-                                                        ),
-                                                        borderRadius:
-                                                            BorderRadius.circular(
-                                                              4,
-                                                            ),
-                                                      ),
-                                                      child: const Text(
-                                                        'IMDb',
-                                                        style: TextStyle(
-                                                          color: Colors.black,
-                                                          fontWeight:
-                                                              FontWeight.w900,
-                                                          fontSize: 11.5,
-                                                        ),
-                                                      ),
-                                                    );
-                                                  },
-                                            ),
-                                          ),
-                                          const SizedBox(width: 12),
-                                          // Year
-                                          if (_details!.year != 'N/A') ...[
-                                            Text(
-                                              _details!.year,
+                                            return Text(
+                                              parts.join('  •  '),
+                                              textAlign: TextAlign.right,
                                               style: TextStyle(
                                                 color:
                                                     CupertinoColors.systemGrey,
-                                                fontSize: context.isPhone ? 12.5 : 15,
+                                                fontSize: context.isPhone
+                                                    ? 12.5
+                                                    : 15,
+                                                height: 1.4,
                                               ),
-                                            ),
-                                            const SizedBox(width: 12),
-                                          ],
-                                          // Age Rating
-                                          if (_details!.ageRating != null &&
-                                              _details!
-                                                  .ageRating!
-                                                  .isNotEmpty) ...[
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                    horizontal: 4,
-                                                    vertical: 1,
-                                                  ),
-                                              decoration: BoxDecoration(
-                                                border: Border.all(
-                                                  color: Colors.white54,
-                                                  width: 1,
-                                                ),
-                                                borderRadius:
-                                                    BorderRadius.circular(4),
-                                              ),
-                                              child: Text(
-                                                _details!.ageRating!,
-                                                style: TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: context.isPhone ? 12.5 : 15,
-                                                  fontWeight: FontWeight.w500,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    if (_details!.countries.isNotEmpty)
-                                      Text(
-                                        _details!.countries.join(' , '),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        textAlign: TextAlign.right,
-                                        style: TextStyle(
-                                          color: CupertinoColors.systemGrey,
-                                          fontSize: context.isPhone ? 12.5 : 15,
-                                          height: 1.3,
+                                            );
+                                          },
                                         ),
-                                      ),
-                                    if (_details!.countries.isNotEmpty)
-                                      const SizedBox(height: 4),
-                                    // Genres & Countries Combined
-                                    Builder(
-                                      builder: (context) {
-                                        final List<String> parts = [];
-                                        if (_details!.genres.isNotEmpty) {
-                                          parts.add(
-                                            _details!.genres.join(' , '),
-                                          );
-                                        }
-                                        if (parts.isEmpty) {
-                                          return const SizedBox.shrink();
-                                        }
-
-                                        return Text(
-                                          parts.join('  •  '),
-                                          textAlign: TextAlign.right,
-                                          style: TextStyle(
-                                            color: CupertinoColors.systemGrey,
-                                            fontSize: context.isPhone ? 12.5 : 15,
-                                            height: 1.4,
+                                        if (_details!.languages.isNotEmpty) ...[
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            _details!.languages.join(' , '),
+                                            textAlign: TextAlign.right,
+                                            style: TextStyle(
+                                              color: CupertinoColors.systemGrey,
+                                              fontSize: context.isPhone
+                                                  ? 12.5
+                                                  : 15,
+                                            ),
                                           ),
-                                        );
-                                      },
+                                        ],
+                                      ],
                                     ),
-                                    if (_details!.languages.isNotEmpty) ...[
-                                      const SizedBox(height: 4),
-                                      Text(
-                                        _details!.languages.join(' , '),
-                                        textAlign: TextAlign.right,
-                                        style: TextStyle(
-                                          color: CupertinoColors.systemGrey,
-                                          fontSize: context.isPhone ? 12.5 : 15,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ), // Close Directionality
-                              ), // Close Align
+                                  ), // Close Directionality
+                                ), // Close Align
                               ), // Close SafeArea
                             ), // Close Container
                           ), // Close Positioned
@@ -837,7 +897,8 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                     final uri = Uri.tryParse(
                                       widget.movie.contentUrl,
                                     );
-                                    final explicitEpisode = uri != null &&
+                                    final explicitEpisode =
+                                        uri != null &&
                                         (uri.queryParameters.containsKey(
                                               'episode_id',
                                             ) ||
@@ -845,9 +906,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                               'playback',
                                             ));
                                     if (explicitEpisode) {
-                                      _openWatchLink(
-                                        widget.movie.contentUrl,
-                                      );
+                                      _openWatchLink(widget.movie.contentUrl);
                                       return;
                                     }
 
@@ -877,14 +936,12 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                       ? (resumeEntry != null
                                             ? 'أكمل الحلقة'
                                             : (Uri.tryParse(
-                                                            widget
-                                                                .movie
-                                                                .contentUrl,
-                                                          )?.queryParameters
-                                                          .containsKey(
-                                                            'episode_id',
-                                                          ) ??
-                                                      false)
+                                                        widget.movie.contentUrl,
+                                                      )?.queryParameters
+                                                      .containsKey(
+                                                        'episode_id',
+                                                      ) ??
+                                                  false)
                                             ? 'شاهد الحلقة'
                                             : 'شاهد الآن')
                                       : 'تشغيل الفيلم',
@@ -892,19 +949,21 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                       ? (resumeEntry != null
                                             ? 'الموسم ${resumeEntry.season ?? 1} : الحلقة ${resumeEntry.episode}'
                                             : (Uri.tryParse(
-                                                            widget
-                                                                .movie
-                                                                .contentUrl,
-                                                          )?.queryParameters
-                                                          .containsKey(
-                                                            'episode_id',
-                                                          ) ??
-                                                      false)
+                                                        widget.movie.contentUrl,
+                                                      )?.queryParameters
+                                                      .containsKey(
+                                                        'episode_id',
+                                                      ) ??
+                                                  false)
                                             ? widget.movie.title
                                             : 'الموسم 1 : الحلقة 1')
                                       : null,
-                                  contentType: _details!.isSeries ? 'tv' : 'movies',
-                                  section: _details!.isSeries ? 'series' : 'movies',
+                                  contentType: _details!.isSeries
+                                      ? 'tv'
+                                      : 'movies',
+                                  section: _details!.isSeries
+                                      ? 'series'
+                                      : 'movies',
                                 ),
                               ),
 
@@ -1039,6 +1098,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
     if (width < 600) return AppSizes.paddingLarge;
     return ((width - 820) / 2).clamp(AppSizes.paddingLarge, double.infinity);
   }
+
   Widget _buildTabItem(String title, int index) {
     final bool isSelected = _selectedTabIndex == index;
     return GestureDetector(
@@ -1078,9 +1138,7 @@ class _AnimatedDetailsTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final width = MediaQuery.sizeOf(context).width;
-    final fontSize = width >= 1024
-        ? 31.0
-        : (width >= 600 ? 26.0 : 21.0);
+    final fontSize = width >= 1024 ? 31.0 : (width >= 600 ? 26.0 : 21.0);
 
     return Text(
       text,
@@ -1101,6 +1159,3 @@ class _AnimatedDetailsTitle extends StatelessWidget {
     );
   }
 }
-
-
-
