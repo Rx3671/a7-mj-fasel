@@ -27,33 +27,25 @@ class ShooflivePlayerPage extends StatefulWidget {
     required this.episodeTitle,
   });
 
-  /// URL policy for the source player. Allow only its first-party origins and
-  /// the exact embedded provider hosts observed in the player flow.
+  /// Shooflive rotates and redirects playback through changing HTTPS hosts.
+  /// WKNavigationAction does not expose `isRedirect` on iOS, so host-based
+  /// filtering cannot reliably distinguish a redirect from a provider frame.
+  /// Keep the broad policy scoped to this player, require a trusted Shooflive
+  /// episode as its origin, and reject insecure/custom schemes and ports.
   static bool allowsNavigation(
     Uri? target, {
     required Uri episodeUri,
     required bool isMainFrame,
   }) {
-    if (target == null ||
+    if (!ShoofliveService.isShoofliveUrl(episodeUri) ||
+        target == null ||
         target.scheme != 'https' ||
+        target.host.isEmpty ||
+        target.userInfo.isNotEmpty ||
         (target.hasPort && target.port != 443)) {
       return false;
     }
-    final host = target.host.toLowerCase();
-    if (isMainFrame) {
-      return host == episodeUri.host.toLowerCase() ||
-          ShoofliveService.isShoofliveUrl(target) ||
-          host == 'shooof.online';
-    }
-    return ShoofliveService.isShoofliveUrl(target) ||
-        host == 'shooof.online' ||
-        host == 'cdnplus.sbs' ||
-        host == 'cdnplus.org' ||
-        host == 'voe.sx' ||
-        host == 'anafast.cyou' ||
-        host == 'mp4plus.cyou' ||
-        host == 'vidspeeds.org' ||
-        host == 'vk.com';
+    return true;
   }
 
   final FaselService service;

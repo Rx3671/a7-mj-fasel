@@ -439,7 +439,7 @@ void main() {
       );
     });
 
-    test('player navigation allows known HTTPS frames only', () {
+    test('player navigation allows arbitrary HTTPS redirect destinations', () {
       final episode = Uri.parse('$base/episode/sea-43/servers/');
       expect(
         ShooflivePlayerPage.allowsNavigation(
@@ -492,11 +492,11 @@ void main() {
       );
       expect(
         ShooflivePlayerPage.allowsNavigation(
-          Uri.parse('https://attacker-shooof.online.example.org/'),
+          Uri.parse('https://new-final-host.example/watch'),
           episodeUri: episode,
-          isMainFrame: false,
+          isMainFrame: true,
         ),
-        isFalse,
+        isTrue,
       );
       expect(
         ShooflivePlayerPage.allowsNavigation(
@@ -536,11 +536,27 @@ void main() {
           episodeUri: episode,
           isMainFrame: false,
         ),
-        isFalse,
+        isTrue,
       );
       expect(
         ShooflivePlayerPage.allowsNavigation(
           Uri.parse('https://alt.cdnplus.sbs/video'),
+          episodeUri: episode,
+          isMainFrame: false,
+        ),
+        isTrue,
+      );
+      expect(
+        ShooflivePlayerPage.allowsNavigation(
+          Uri.parse('http://new-final-host.example/video'),
+          episodeUri: episode,
+          isMainFrame: false,
+        ),
+        isFalse,
+      );
+      expect(
+        ShooflivePlayerPage.allowsNavigation(
+          Uri.parse('https://user:secret@new-final-host.example/video'),
           episodeUri: episode,
           isMainFrame: false,
         ),
