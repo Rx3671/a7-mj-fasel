@@ -349,6 +349,9 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
   }) {
     _stopTrailer();
     final uri = Uri.tryParse(url);
+    final markers = MirrorStreamService.parseEpisodeMarkers(
+      '${subtitle ?? ''} ${Uri.decodeFull(url).replaceAll(RegExp(r'[-–_]'), ' ')}',
+    );
     if (_details?.source == ContentSource.shooflive ||
         widget.movie.source == ContentSource.shooflive ||
         (uri != null && ShoofliveService.isShoofliveUrl(uri))) {
@@ -360,15 +363,14 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
             episodeUrl: url,
             title: _details?.title ?? widget.movie.title,
             episodeTitle: subtitle ?? 'الحلقة',
+            posterUrl: _details?.imageUrl ?? widget.movie.imageUrl,
+            season: season ?? markers.season,
+            episode: episode ?? markers.episode,
           ),
         ),
       );
       return;
     }
-    final markers = MirrorStreamService.parseEpisodeMarkers(
-      '${subtitle ?? ''} '
-      '${Uri.decodeFull(url).replaceAll(RegExp(r'[-–_]'), ' ')}',
-    );
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -1061,6 +1063,9 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
     final posterUrl = (_details?.imageUrl.isNotEmpty ?? false)
         ? _details!.imageUrl
         : widget.movie.imageUrl;
+    final isShooflive =
+        _details?.source == ContentSource.shooflive ||
+        widget.movie.source == ContentSource.shooflive;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
@@ -1078,11 +1083,15 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
             ),
           ],
         ),
-        // Whole poster, not a crop: the source is 400×578 and the frame is close
-        // to that, so contain shows the artwork as designed.
+        // Shooflive supplies a wide cover where FaselPlus supplies portrait
+        // posters; fill the same portrait frame instead of letterboxing it.
         child: ColoredBox(
           color: AppColors.surface,
-          child: AppCachedImage(imageUrl: posterUrl, fit: BoxFit.contain),
+          child: AppCachedImage(
+            imageUrl: posterUrl,
+            fit: isShooflive ? BoxFit.cover : BoxFit.contain,
+            alignment: isShooflive ? Alignment.centerLeft : Alignment.center,
+          ),
         ),
       ),
     );

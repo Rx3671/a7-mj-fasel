@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
+import 'package:fasel_plus/features/player/shooflive_player_page.dart';
 import 'package:fasel_plus/services/services.dart';
 
 /// Local list screen for the watch lists.
@@ -187,21 +188,39 @@ class _LocalListPageState extends State<LocalListPage> {
       return;
     }
     final episodeLabel = _episodeLabel(row.season, row.episode);
-    await Navigator.push(
-      context,
-      CupertinoPageRoute(
-        builder: (_) => VideoPlayerPage(
-          service: FaselService(),
-          watchUrl: url,
-          title: row.title,
-          subtitle: episodeLabel.isEmpty ? null : episodeLabel,
-          posterUrl: row.poster,
-          dataType: row.isSeries ? 'series' : 'movie',
-          season: row.season,
-          episode: row.episode,
+    final uri = Uri.tryParse(url);
+    if (uri != null && ShoofliveService.isShoofliveUrl(uri)) {
+      await Navigator.push(
+        context,
+        CupertinoPageRoute(
+          builder: (_) => ShooflivePlayerPage(
+            service: FaselService(),
+            episodeUrl: url,
+            title: row.title,
+            episodeTitle: episodeLabel.isEmpty ? 'الحلقة' : episodeLabel,
+            posterUrl: row.poster,
+            season: row.season,
+            episode: row.episode,
+          ),
         ),
-      ),
-    );
+      );
+    } else {
+      await Navigator.push(
+        context,
+        CupertinoPageRoute(
+          builder: (_) => VideoPlayerPage(
+            service: FaselService(),
+            watchUrl: url,
+            title: row.title,
+            subtitle: episodeLabel.isEmpty ? null : episodeLabel,
+            posterUrl: row.poster,
+            dataType: row.isSeries ? 'series' : 'movie',
+            season: row.season,
+            episode: row.episode,
+          ),
+        ),
+      );
+    }
     if (mounted) await _load();
   }
 

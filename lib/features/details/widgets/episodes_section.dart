@@ -235,6 +235,9 @@ class _EpisodesSectionState extends State<EpisodesSection> {
   }
 
   void _openWatchLink(String url, {String? episodeTitle}) {
+    final markers = MirrorStreamService.parseEpisodeMarkers(
+      '${episodeTitle ?? ''} ${Uri.decodeFull(url).replaceAll(RegExp(r'[-–_]'), ' ')}',
+    );
     final uri = Uri.tryParse(url);
     if (widget.details.source == ContentSource.shooflive ||
         (uri != null && ShoofliveService.isShoofliveUrl(uri))) {
@@ -246,6 +249,9 @@ class _EpisodesSectionState extends State<EpisodesSection> {
             episodeUrl: url,
             title: widget.details.title,
             episodeTitle: episodeTitle ?? 'الحلقة',
+            posterUrl: widget.details.imageUrl,
+            season: _seasonNumber ?? markers.season,
+            episode: markers.episode,
           ),
         ),
       );
@@ -257,9 +263,6 @@ class _EpisodesSectionState extends State<EpisodesSection> {
     // The selected season in the list is authoritative: an episode label or URL
     // may omit the season, and trusting `الحلقة N` alone fetched episode N of
     // season 1 for every season.
-    final markers = MirrorStreamService.parseEpisodeMarkers(
-      '$episodeTitle ${Uri.decodeFull(url).replaceAll(RegExp(r'[-–_]'), ' ')}',
-    );
     final season = _seasonNumber ?? markers.season;
 
     Navigator.push(

@@ -3,12 +3,14 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fasel_plus/core/constants/app_constants.dart';
 import 'package:fasel_plus/core/widgets/responsive_widgets.dart';
+import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 
 /// Home rows and the browse grid are deliberately different sizes: rows are
 /// wider and shorter, browse keeps the artwork ratio. Explore must not change.
 void main() {
-  testWidgets('row card is wider and shorter than a browse card',
-      (tester) async {
+  testWidgets('row card is wider and shorter than a browse card', (
+    tester,
+  ) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -47,11 +49,7 @@ void main() {
           home: Center(
             child: SizedBox(
               width: 120,
-              child: PosterCard(
-                imageUrl: '',
-                title: 'x',
-                ratio: ratio,
-              ),
+              child: PosterCard(imageUrl: '', title: 'x', ratio: ratio),
             ),
           ),
         ),
@@ -66,5 +64,28 @@ void main() {
     expect(row.width, 120);
     expect(row.height, lessThan(browse.height), reason: 'row frame is shorter');
     expect(row.height, closeTo(120 / AppSizes.rowPosterAspectRatio, 0.5));
+  });
+
+  testWidgets('wide cover alignment is applied inside portrait poster', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 120,
+            child: PosterCard(
+              imageUrl: '',
+              title: 'Shooflive',
+              imageAlignment: Alignment.centerLeft,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(
+      tester.widget<AppCachedImage>(find.byType(AppCachedImage)).alignment,
+      Alignment.centerLeft,
+    );
   });
 }

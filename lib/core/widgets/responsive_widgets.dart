@@ -40,6 +40,9 @@ class PosterCard extends StatelessWidget {
   final VoidCallback? onTap;
   final bool showTitle;
 
+  /// Controls where a landscape cover is cropped inside a portrait frame.
+  final Alignment imageAlignment;
+
   /// Frame ratio for this card.
   ///
   /// Home rows use a shorter frame than the browse grid, so the caller decides
@@ -55,6 +58,7 @@ class PosterCard extends StatelessWidget {
     this.overlayButton,
     this.onTap,
     this.showTitle = false,
+    this.imageAlignment = Alignment.center,
     this.ratio = AppSizes.posterAspectRatio,
   });
 
@@ -89,7 +93,9 @@ class PosterCard extends StatelessWidget {
     return AspectRatio(
       aspectRatio: ratio,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(4.0), // Mandated border radius of 4.0
+        borderRadius: BorderRadius.circular(
+          4.0,
+        ), // Mandated border radius of 4.0
         child: GestureDetector(
           onTap: onTap,
           child: LayoutBuilder(
@@ -108,22 +114,25 @@ class PosterCard extends StatelessWidget {
               final double episodeTopPos = seasonStr != null
                   ? badgeTop + badgeFontSize + (badgePaddingV * 2) + 5.0
                   : badgeTop;
-              final isContinueWatching = resumePercentage != null && resumePercentage! > 0;
-              final shouldShowTitle = isContinueWatching || (showTitle && forceShowTitlesGlobally);
+              final isContinueWatching =
+                  resumePercentage != null && resumePercentage! > 0;
+              final shouldShowTitle =
+                  isContinueWatching || (showTitle && forceShowTitlesGlobally);
 
               return Stack(
                 fit: StackFit.expand,
                 children: [
                   // Poster Image.
                   //
-                  // The frame matches the artwork's own ratio (1 : 1.45), so cover
-                  // fills it edge to edge without cropping the poster. The surface
+                  // Cover fills the portrait frame, and landscape artwork is cropped
+                  // using imageAlignment. The surface
                   // behind only shows while the image loads or if it fails.
                   ColoredBox(
                     color: AppColors.surface,
                     child: AppCachedImage(
                       imageUrl: imageUrl,
                       fit: BoxFit.cover,
+                      alignment: imageAlignment,
                     ),
                   ),
 
@@ -133,11 +142,17 @@ class PosterCard extends StatelessWidget {
                       top: badgeTop,
                       left: badgeSide,
                       child: Container(
-                        padding: EdgeInsets.symmetric(horizontal: badgePaddingH, vertical: badgePaddingV),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: badgePaddingH,
+                          vertical: badgePaddingV,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.75),
                           borderRadius: BorderRadius.circular(badgeRadius),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.15), width: 0.5),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.15),
+                            width: 0.5,
+                          ),
                         ),
                         child: Text(
                           seasonStr,
@@ -156,11 +171,17 @@ class PosterCard extends StatelessWidget {
                       top: episodeTopPos,
                       left: badgeSide,
                       child: Container(
-                        padding: EdgeInsets.symmetric(horizontal: badgePaddingH, vertical: badgePaddingV),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: badgePaddingH,
+                          vertical: badgePaddingV,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.75),
                           borderRadius: BorderRadius.circular(badgeRadius),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.15), width: 0.5),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.15),
+                            width: 0.5,
+                          ),
                         ),
                         child: Text(
                           episodeStr,
@@ -175,7 +196,9 @@ class PosterCard extends StatelessWidget {
                     ),
 
                   // Static container at the bottom (touch-optimized, visible on all views, with black gradient)
-                  if (shouldShowTitle || (subtitle != null && subtitle!.isNotEmpty) || (resumePercentage != null && resumePercentage! > 0))
+                  if (shouldShowTitle ||
+                      (subtitle != null && subtitle!.isNotEmpty) ||
+                      (resumePercentage != null && resumePercentage! > 0))
                     Positioned.directional(
                       textDirection: Directionality.of(context),
                       start: 0.0,
@@ -193,7 +216,12 @@ class PosterCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                        padding: const EdgeInsetsDirectional.fromSTEB(8.0, 24.0, 8.0, 8.0),
+                        padding: const EdgeInsetsDirectional.fromSTEB(
+                          8.0,
+                          24.0,
+                          8.0,
+                          8.0,
+                        ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -211,7 +239,9 @@ class PosterCard extends StatelessWidget {
                                   height: 1.2,
                                 ),
                               ),
-                              if ((subtitle != null && subtitle!.isNotEmpty) || (resumePercentage != null && resumePercentage! > 0))
+                              if ((subtitle != null && subtitle!.isNotEmpty) ||
+                                  (resumePercentage != null &&
+                                      resumePercentage! > 0))
                                 const SizedBox(height: 4.0),
                             ],
                             if (subtitle != null && subtitle!.isNotEmpty)
@@ -225,8 +255,10 @@ class PosterCard extends StatelessWidget {
                                   fontSize: 10.0,
                                 ),
                               ),
-                            if (resumePercentage != null && resumePercentage! > 0) ...[
-                              if ((shouldShowTitle && cleanTitle.isNotEmpty) || (subtitle != null && subtitle!.isNotEmpty))
+                            if (resumePercentage != null &&
+                                resumePercentage! > 0) ...[
+                              if ((shouldShowTitle && cleanTitle.isNotEmpty) ||
+                                  (subtitle != null && subtitle!.isNotEmpty))
                                 const SizedBox(height: 6.0),
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(999.0),
@@ -293,8 +325,8 @@ class PosterGridSection extends StatelessWidget {
         final crossAxisCount = width < 600
             ? 3
             : ((availableWidth + spacing) / (targetWidth + spacing))
-                .floor()
-                .clamp(1, 999);
+                  .floor()
+                  .clamp(1, 999);
 
         return Padding(
           padding: EdgeInsetsDirectional.only(start: hPadding, end: hPadding),
@@ -355,10 +387,7 @@ class PosterGridItem {
 class SectionHeader extends StatelessWidget {
   final String title;
 
-  const SectionHeader({
-    super.key,
-    required this.title,
-  });
+  const SectionHeader({super.key, required this.title});
 
   @override
   Widget build(BuildContext context) {
@@ -506,7 +535,8 @@ class HeroBackdrop extends StatelessWidget {
           synopsisWidth = 488.9;
           startOffset = width * 0.10; // Left offset = 10% of width
         } else if (width < 1440) {
-          aspectRatio = 1.82; // 1.82 : 1 aspect ratio on tablet landscape / desktop
+          aspectRatio =
+              1.82; // 1.82 : 1 aspect ratio on tablet landscape / desktop
           showDetails = true;
           synopsisWidth = 509.4;
           startOffset = width * 0.30; // Left offset = 30% of width
@@ -523,7 +553,10 @@ class HeroBackdrop extends StatelessWidget {
         }
 
         // Clamp the dynamic background height on tablet/desktop to stay within bounds
-        final double height = (width / aspectRatio).clamp(240.0, width < 600 ? 360.0 : 480.0);
+        final double height = (width / aspectRatio).clamp(
+          240.0,
+          width < 600 ? 360.0 : 480.0,
+        );
 
         return Container(
           width: width,
@@ -533,10 +566,7 @@ class HeroBackdrop extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               // Backdrop Image (BoxFit.cover)
-              AppCachedImage(
-                imageUrl: imageUrl,
-                fit: BoxFit.cover,
-              ),
+              AppCachedImage(imageUrl: imageUrl, fit: BoxFit.cover),
 
               // Ambient blend overlays for premium text legibility
               // Overlay 1: Bottom fade matching global dark mode backdrop
@@ -568,7 +598,9 @@ class HeroBackdrop extends StatelessWidget {
                 top: 0.0,
                 bottom: 0.0,
                 child: Container(
-                  width: showDetails ? (startOffset + synopsisWidth + 80.0).clamp(0.0, width) : width,
+                  width: showDetails
+                      ? (startOffset + synopsisWidth + 80.0).clamp(0.0, width)
+                      : width,
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: AlignmentDirectional.centerStart,
@@ -602,7 +634,8 @@ class HeroBackdrop extends StatelessWidget {
                       // Text column (on the left in RTL, right in LTR)
                       Expanded(
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start, // Align to right in RTL
+                          crossAxisAlignment:
+                              CrossAxisAlignment.start, // Align to right in RTL
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             // Title Text
@@ -623,7 +656,8 @@ class HeroBackdrop extends StatelessWidget {
                             // Metadata Row
                             if (metadata.isNotEmpty)
                               Directionality(
-                                textDirection: TextDirection.rtl, // Forces metadata item ordering RTL
+                                textDirection: TextDirection
+                                    .rtl, // Forces metadata item ordering RTL
                                 child: Wrap(
                                   spacing: 8.0,
                                   runSpacing: 4.0,
@@ -638,14 +672,20 @@ class HeroBackdrop extends StatelessWidget {
                                       ),
                                       decoration: BoxDecoration(
                                         color: Colors.white10,
-                                        borderRadius: BorderRadius.circular(4.0),
-                                        border: Border.all(color: Colors.white12),
+                                        borderRadius: BorderRadius.circular(
+                                          4.0,
+                                        ),
+                                        border: Border.all(
+                                          color: Colors.white12,
+                                        ),
                                       ),
                                       child: Text(
                                         meta,
                                         style: TextStyle(
                                           color: Colors.white,
-                                          fontSize: context.sp(12.0).clamp(10.0, 14.0),
+                                          fontSize: context
+                                              .sp(12.0)
+                                              .clamp(10.0, 14.0),
                                           fontWeight: FontWeight.w500,
                                         ),
                                       ),
@@ -656,7 +696,8 @@ class HeroBackdrop extends StatelessWidget {
                             const SizedBox(height: 16.0),
 
                             // Touch-optimized actions
-                            if (onPlayPressed != null || watchlistButton != null) ...[
+                            if (onPlayPressed != null ||
+                                watchlistButton != null) ...[
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -664,13 +705,22 @@ class HeroBackdrop extends StatelessWidget {
                                     GestureDetector(
                                       onTap: onPlayPressed,
                                       child: Container(
-                                        padding: EdgeInsetsDirectional.symmetric(
-                                          horizontal: context.dp(24.0).clamp(16.0, 32.0),
-                                          vertical: context.dp(10.0).clamp(8.0, 14.0),
-                                        ),
+                                        padding:
+                                            EdgeInsetsDirectional.symmetric(
+                                              horizontal: context
+                                                  .dp(24.0)
+                                                  .clamp(16.0, 32.0),
+                                              vertical: context
+                                                  .dp(10.0)
+                                                  .clamp(8.0, 14.0),
+                                            ),
                                         decoration: BoxDecoration(
-                                          color: const Color(0xFFFFC107), // Gold/amber brand accent
-                                          borderRadius: BorderRadius.circular(4.0),
+                                          color: const Color(
+                                            0xFFFFC107,
+                                          ), // Gold/amber brand accent
+                                          borderRadius: BorderRadius.circular(
+                                            4.0,
+                                          ),
                                         ),
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
@@ -678,7 +728,9 @@ class HeroBackdrop extends StatelessWidget {
                                             Icon(
                                               Icons.play_arrow,
                                               color: Colors.black,
-                                              size: context.dp(20.0).clamp(18.0, 24.0),
+                                              size: context
+                                                  .dp(20.0)
+                                                  .clamp(18.0, 24.0),
                                             ),
                                             const SizedBox(width: 8.0),
                                             Text(
@@ -686,15 +738,20 @@ class HeroBackdrop extends StatelessWidget {
                                               style: TextStyle(
                                                 color: Colors.black,
                                                 fontWeight: FontWeight.bold,
-                                                fontSize: context.sp(16.0).clamp(14.0, 18.0),
+                                                fontSize: context
+                                                    .sp(16.0)
+                                                    .clamp(14.0, 18.0),
                                               ),
                                             ),
                                           ],
                                         ),
                                       ),
                                     ),
-                                  if (watchlistButton != null && onPlayPressed != null)
-                                    SizedBox(width: context.dp(12.0).clamp(8.0, 16.0)),
+                                  if (watchlistButton != null &&
+                                      onPlayPressed != null)
+                                    SizedBox(
+                                      width: context.dp(12.0).clamp(8.0, 16.0),
+                                    ),
                                   watchlistButton ?? const SizedBox.shrink(),
                                 ],
                               ),
@@ -710,7 +767,9 @@ class HeroBackdrop extends StatelessWidget {
                                   textAlign: TextAlign.start,
                                   style: TextStyle(
                                     color: Colors.white70,
-                                    fontSize: context.sp(14.0).clamp(12.0, 16.0),
+                                    fontSize: context
+                                        .sp(14.0)
+                                        .clamp(12.0, 16.0),
                                     height: 1.6,
                                   ),
                                 ),
@@ -771,7 +830,11 @@ class HeroBackdrop extends StatelessWidget {
                               child: const Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.play_arrow, color: Colors.black, size: 20),
+                                  Icon(
+                                    Icons.play_arrow,
+                                    color: Colors.black,
+                                    size: 20,
+                                  ),
                                   SizedBox(width: 6.0),
                                   Text(
                                     'تشغيل',
@@ -796,16 +859,3 @@ class HeroBackdrop extends StatelessWidget {
     );
   }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-

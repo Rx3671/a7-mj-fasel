@@ -45,6 +45,26 @@ void main() {
       expect(entry.isSeries, isTrue);
     });
 
+    test(
+      'Shooflive resume retains episode identity rather than signed stream',
+      () async {
+        const episodeUrl = 'https://shooflive.watch/episode/esref-tek/servers/';
+        await save(
+          watched,
+          url: episodeUrl,
+          poster: 'https://shooflive.watch/poster.webp',
+        );
+        final entry = await ResumeStore.entryForWatchUrl(episodeUrl);
+        expect(entry, isNotNull);
+        expect(entry!.watchUrl, episodeUrl);
+        expect(entry.positionMs, watched * 1000);
+        expect(entry.season, 1);
+        expect(entry.episode, 2);
+        expect(entry.posterUrl, 'https://shooflive.watch/poster.webp');
+        expect(entry.watchUrl, isNot(contains('.m3u8')));
+      },
+    );
+
     test('records a film as a film', () async {
       await save(watched, season: null, ep: null, isSeries: false);
       final entry = (await ResumeStore.all()).single;

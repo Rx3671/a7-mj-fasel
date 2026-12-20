@@ -1071,6 +1071,14 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
 
   Future<void> _showEpisodesList() async {
     VideoLogger.log(PlayerOp.ui, 'Opening Episodes List Menu');
+    if (widget.directStreamUrl != null) {
+      TopNotification.show(
+        context,
+        message: 'اختر الحلقة من صفحة المسلسل',
+        type: NotificationType.warning,
+      );
+      return;
+    }
     // Opening the sheet twice stacks two copies of it; ignore re-entrant taps.
     if (_episodesSheetOpen || _playerSettingsOpen) return;
     _episodesSheetOpen = true;

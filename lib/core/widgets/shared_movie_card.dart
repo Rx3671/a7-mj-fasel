@@ -210,6 +210,9 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
       subtitle: subtitleText,
       showTitle: widget.showTitleOverlay,
       ratio: widget.ratio ?? AppSizes.posterAspectRatio,
+      imageAlignment: widget.movie.source == ContentSource.shooflive
+          ? Alignment.centerLeft
+          : Alignment.center,
       resumePercentage: widget.movie.resumePercentage,
       overlayButton: removeButton,
       onTap: () {

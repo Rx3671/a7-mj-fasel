@@ -49,6 +49,11 @@ class VideoPlayerPage extends StatefulWidget {
   final Movie? fallbackMovie;
   final bool isAutoNext;
 
+  /// Optional already-resolved media URL. When set, skips the Fasel resolver
+  /// while retaining the episode URL as the resume/history identity.
+  final String? directStreamUrl;
+  final Map<String, String> directStreamHeaders;
+
   /// Season and episode numbers of what is playing.
   ///
   /// Passed explicitly by the caller that knows them (`episodes_section`), so
@@ -69,6 +74,8 @@ class VideoPlayerPage extends StatefulWidget {
     this.dataType,
     this.fallbackMovie,
     this.isAutoNext = false,
+    this.directStreamUrl,
+    this.directStreamHeaders = const {},
     this.season,
     this.episode,
     this.seasonEpisodes = const [],
@@ -631,6 +638,25 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         return;
       }
 
+      final directStream = widget.directStreamUrl;
+      if (directStream != null && directStream.isNotEmpty) {
+        final uri = Uri.tryParse(directStream);
+        if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+          setState(() {
+            _isLoading = false;
+            _hasError = true;
+            _errorMessage = 'رابط البث غير صالح أو غير آمن';
+          });
+          return;
+        }
+        _initializePlayer(
+          directStream,
+          currentLoadId,
+          headers: widget.directStreamHeaders,
+        );
+        return;
+      }
+
       widget.service
           .fetchWatchStartupData(
             widget.watchUrl,
@@ -720,6 +746,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// tapping "إعادة المحاولة" used to work while the first open did not.
   /// Returns `true` when a retry was scheduled (caller should not show an error).
   bool _scheduleAutoRetry(int loadId) {
+    // Shooflive signed URLs can only be refreshed by the Shooflive resolver;
+    // never send their episode identity to the Fasel cache or resolver.
+    if (widget.directStreamUrl != null) return false;
     if (!_playbackRecovery.tryScheduleAutomaticRetry()) return false;
     VideoLogger.log(
       PlayerOp.network,
@@ -1081,6 +1110,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// source's answer, not the phone's fault, so "على هذا الجهاز" only belongs on
   /// errors the device really causes.
   String _errorText(String? message) {
+    if (widget.directStreamUrl != null) {
+      return 'تعذّر تشغيل رابط البث. ارجع للحلقة وأعد فتحها للحصول على رابط جديد.';
+    }
     final detail = (message ?? '').trim();
     if (detail.isEmpty) {
       return 'تعذّر تشغيل الفيديو، تحقّق من اتصالك ثم أعد المحاولة';
@@ -1113,7 +1145,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     required int initId,
     required int recoveryGeneration,
   }) {
-    if (!_isAuthorizationFailure(message)) return false;
+    if (widget.directStreamUrl != null || !_isAuthorizationFailure(message)) {
+      return false;
+    }
     if (!_isCurrentPlaybackOperation(loadId, initId, recoveryGeneration)) {
       return true;
     }
@@ -1300,7 +1334,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     });
   }
 
-  Future<void> _initializePlayer(String streamUrl, int loadIdRef) async {
+  Future<void> _initializePlayer(
+    String streamUrl,
+    int loadIdRef, {
+    Map<String, String>? headers,
+  }) async {
     if (!mounted || loadIdRef != _loadId) return;
     final recoveryGeneration = _playbackRecovery.generation;
     final resolvedUrl = streamUrl;
@@ -1328,7 +1366,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
       // The header session must exist before the asset is created: the native
       // player takes its headers at construction time.
-      final headers = await _headersForPlayback();
+      final playbackHeaders = headers ?? await _headersForPlayback();
       if (!_isCurrentPlaybackOperation(
         loadIdRef,
         currentInitId,
@@ -1337,14 +1375,14 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         return;
       }
 
-      controller = _createController(resolvedUrl, headers);
+      controller = _createController(resolvedUrl, playbackHeaders);
       _controller = controller;
       controller.addListener(_onControllerChanged);
 
       // The preview player reuses the exact stream the main one opened; it is
       // only constructed when the viewer starts scrubbing.
       _previewUrl = resolvedUrl;
-      _previewHeaders = headers;
+      _previewHeaders = playbackHeaders;
       _disposePreviewController();
 
       await _playbackRecovery.withTimeout(
@@ -2572,9 +2610,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   void _openGuestAuth({required bool signUp}) {
     Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(
-        builder: (_) => signUp
-            ? const SignUpPage()
-            : LoginPage(service: widget.service),
+        builder: (_) =>
+            signUp ? const SignUpPage() : LoginPage(service: widget.service),
       ),
     );
   }
@@ -2608,8 +2645,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Icon(CupertinoIcons.play_circle, size: 64,
-                    color: AppColors.primary),
+                const Icon(
+                  CupertinoIcons.play_circle,
+                  size: 64,
+                  color: AppColors.primary,
+                ),
                 const SizedBox(height: 20),
                 Text(
                   _needsActivation
@@ -2627,9 +2667,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                 Text(
                   _needsActivation
                       ? 'هذا الحساب لم يُفعّل بعد. أدخل كود الاشتراك للمتابعة. '
-                        'يمكنك تصفح المحتوى ومشاهدة الملفات المنزّلة الآن.'
+                            'يمكنك تصفح المحتوى ومشاهدة الملفات المنزّلة الآن.'
                       : 'يتطلب تشغيل الفيديو عبر الإنترنت حسابًا. يمكنك تصفح المحتوى '
-                        'ومشاهدة الملفات المنزّلة دون تسجيل الدخول. بعد الدخول، اختر الفيديو مجددًا.',
+                            'ومشاهدة الملفات المنزّلة دون تسجيل الدخول. بعد الدخول، اختر الفيديو مجددًا.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppColors.textSecondary,
@@ -2643,7 +2683,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                   onPressed: _needsActivation
                       ? _openGuestActivation
                       : () => _openGuestAuth(signUp: false),
-                  child: Text(_needsActivation ? 'تفعيل الاشتراك' : 'تسجيل الدخول'),
+                  child: Text(
+                    _needsActivation ? 'تفعيل الاشتراك' : 'تسجيل الدخول',
+                  ),
                 ),
                 if (!_needsActivation)
                   TextButton(

@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/shooflive_service.dart';
+import 'package:fasel_plus/services/shooflive_packed_stream_extractor.dart';
 import 'package:fasel_plus/features/player/shooflive_player_page.dart';
 
 void main() {
@@ -166,21 +167,71 @@ void main() {
       },
     );
 
-    test('rejects redirects to outside the verified hosts', () async {
+    test(
+      'follows arbitrary HTTPS redirects without globally trusting the host',
+      () async {
+        final requestedHosts = <String>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              requestedHosts.add(request.uri.host);
+              if (request.uri.host == 'shooflive.watch') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 302,
+                    headers: Headers.fromMap({
+                      'location': [
+                        'https://redirected.example/turkish-series/',
+                      ],
+                    }),
+                  ),
+                );
+              } else {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data:
+                        '<article class="postEp"><a href="/series/active/" '
+                        'title="مسلسل مترجم"><img src="/poster.webp"></a></article>',
+                  ),
+                );
+              }
+            },
+          ),
+        );
+
+        final cards = await ShoofliveService(dio: dio).fetchTurkishSeries();
+
+        expect(requestedHosts, ['shooflive.watch', 'redirected.example']);
+        expect(
+          cards.single.contentUrl,
+          'https://shooflive.watch/series/active/',
+        );
+        expect(
+          ShoofliveService.isShoofliveUrl(
+            Uri.parse('https://redirected.example/episode/example/'),
+          ),
+          isFalse,
+        );
+      },
+    );
+
+    test('rejects insecure redirect destinations', () async {
       final dio = Dio();
       dio.interceptors.add(
         InterceptorsWrapper(
-          onRequest: (request, handler) {
-            handler.resolve(
-              Response<String>(
-                requestOptions: request,
-                statusCode: 302,
-                headers: Headers.fromMap({
-                  'location': ['https://untrusted.example/turkish-series/'],
-                }),
-              ),
-            );
-          },
+          onRequest: (request, handler) => handler.resolve(
+            Response<String>(
+              requestOptions: request,
+              statusCode: 302,
+              headers: Headers.fromMap({
+                'location': ['http://unsafe.example/turkish-series/'],
+              }),
+            ),
+          ),
         ),
       );
       await expectLater(
@@ -210,12 +261,15 @@ void main() {
           dio: dio,
           browserLoader: (uri) async {
             seen.add(uri);
+            final landed = uri.path == '/turkish-series/'
+                ? Uri.parse('https://m4.shooflive.buzz/turkish-series/')
+                : uri;
             if (uri.path == '/turkish-series/') {
               return (
                 body:
                     '<article class="postEp"><a href="/series/active/" '
                     'title="مسلسل أشرف تيك"><img src="/poster.webp"></a></article>',
-                uri: uri,
+                uri: landed,
               );
             }
             return (
@@ -224,7 +278,7 @@ void main() {
                   '<div class="story">قصة مترجمة</div></div>'
                   '<a href="/episode/one/" title="الحلقة 1 مترجمة">'
                   'الحلقة 1 مترجمة</a></main>',
-              uri: uri,
+              uri: landed,
             );
           },
         );
@@ -371,8 +425,135 @@ void main() {
       expect(details.episodes, hasLength(2));
       expect(details.episodes.first.source, ContentSource.shooflive);
       expect(details.episodes.first.watchUrl, '$base/episode/sea-43/servers/');
+      expect(details.episodes.first.title, 'الحلقة 43 مترجمة');
+      expect(details.episodes.first.episodeNumber, 43);
       expect(details.episodes.first.imageUrl, '$base/posters/43.webp');
       expect(details.episodes.last.watchUrl, '$base/episode/sea-42/servers/');
+    });
+
+    test('extracts the embedded player instead of the Shooflive site page', () {
+      final servers = ShoofliveService.parsePlaybackServers('''
+        <div class="getEmbed"><div class="watch">
+          <iframe title="Voe" src="https://shooof.online/play/asi.S01E05"></iframe>
+          <iframe data-server="CDN" data-src="https://cdn.example/player?id=12"></iframe>
+          <iframe src="http://insecure.example/player"></iframe>
+        </div></div>
+        ''', pageUri: Uri.parse('$base/episode/sample/'));
+
+      expect(servers, hasLength(2));
+      expect(servers.first.name, 'Voe');
+      expect(servers.first.url, 'https://shooof.online/play/asi.S01E05');
+      expect(servers.last.name, 'CDN');
+      expect(servers.last.url, 'https://cdn.example/player?id=12');
+      expect(
+        ShoofliveService.cleanEpisodeTitle(
+          'مسلسل صيف جاف الحلقة مترجمة 3',
+          seriesTitle: 'مسلسل صيف جاف',
+        ),
+        'الحلقة 3 مترجمة',
+      );
+      expect(ShoofliveService.episodeNumberFrom('الحلقة 3 مترجمة'), 3);
+      expect(ShoofliveService.episodeNumberFrom('Esref-Tek-S01E01'), 1);
+      expect(ShoofliveService.seasonNumberFrom('Season 2 Episode 3'), 2);
+      expect(ShoofliveService.seasonNumberFrom('S01E01'), 1);
+    });
+
+    test('resolves the supported provider to its direct signed stream', () async {
+      final requested = <Uri>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            requested.add(options.uri);
+            final host = options.uri.host;
+            handler.resolve(
+              Response<String>(
+                requestOptions: options,
+                statusCode: host == 'cdnplus.org' ? 302 : 200,
+                headers: host == 'cdnplus.org'
+                    ? Headers.fromMap({
+                        'location': ['https://cdnplus.buzz/embed-1.html'],
+                      })
+                    : null,
+                data: switch (host) {
+                  'shooflive.watch' =>
+                    '<div class="getEmbed"><div class="watch">'
+                        '<iframe src="https://shooof.online/play/esref-s01e01"></iframe>'
+                        '</div></div>',
+                  'shooof.online' =>
+                    '<script id="sp-data" type="application/json">'
+                        '{"servers":[{"name":"CDNPLUS","type":"iframe",'
+                        '"src":"https://cdnplus.org/embed-1.html"}]}</script>',
+                  _ =>
+                    'file: "https://media.example/master.m3u8?token=a%2Fb&exp=99";',
+                },
+              ),
+            );
+          },
+        ),
+      );
+
+      final streams = await ShoofliveService(
+        dio: dio,
+      ).fetchPlaybackServers('https://shooflive.watch/episode/test-1/servers/');
+
+      expect(requested.map((uri) => uri.host), [
+        'shooflive.watch',
+        'shooof.online',
+        'cdnplus.org',
+        'cdnplus.buzz',
+      ]);
+      expect(streams, hasLength(1));
+      expect(
+        streams.single.url,
+        'https://media.example/master.m3u8?token=a%2Fb&exp=99',
+      );
+      expect(
+        streams.single.headers['Referer'],
+        'https://cdnplus.buzz/embed-1.html',
+      );
+    });
+
+    test('ignores advertised links when wrapper has only ad servers', () {
+      final servers = ShoofliveService.parseProviderServers('''
+        <a class="sp-key" href="/play/ep?serv=1">إعلان CDNPLUS</a>
+        <script id="sp-data" type="application/json">{"servers":[
+          {"name":"إعلان CDNPLUS","type":"iframe","src":"https://ads.example/embed"}
+        ]}</script>
+      ''', pageUri: Uri.parse('https://shooof.online/play/ep'));
+      expect(servers, isEmpty);
+    });
+
+    test('statically unpacks JWPlayer media without executing scripts', () {
+      const packed =
+          '''<script>eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(new RegExp('\\\\b'+c.toString(a)+'\\\\b','g'),k[c]);return p}('0("1").2({3:[{4:"5"}]})',36,6,'jwplayer|vplayer|setup|sources|file|https://media.example/master.m3u8?token=a%2Fb'.split('|')))</script>''';
+      expect(ShooflivePackedStreamExtractor.parse(packed), [
+        'https://media.example/master.m3u8?token=a%2Fb',
+      ]);
+    });
+
+    test('extracts only direct HTTPS media and preserves signed query', () {
+      final streams = ShoofliveService.parseDirectStreams('''
+        player.src = "https://cdn.example/video/master.m3u8?token=a%2Fb&expires=44";
+        file: "http://unsafe.example/video.mp4?token=bad";
+        file: "/video/relative.mp4?sig=valid";
+      ''', pageUri: Uri.parse('https://cdnplus.org/embed.html?x=1'));
+
+      expect(streams, hasLength(2));
+      expect(
+        streams.map((stream) => stream.url),
+        contains(
+          'https://cdn.example/video/master.m3u8?token=a%2Fb&expires=44',
+        ),
+      );
+      expect(
+        streams.map((stream) => stream.url),
+        contains('https://cdnplus.org/video/relative.mp4?sig=valid'),
+      );
+      expect(
+        streams.any((stream) => stream.url.contains('unsafe.example')),
+        isFalse,
+      );
     });
 
     test('filters live-style upcoming shows and episode trailers', () {

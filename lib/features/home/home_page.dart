@@ -671,8 +671,10 @@ class _HomeContentState extends State<_HomeContent>
   }
 
   Widget _buildTurkishSeriesSection() {
-    final width = AppSizes.rowPosterWidth(context);
-    final height = AppSizes.rowPosterHeight(context);
+    // Shooflive provides a landscape cover; display it in FaselPlus's standard
+    // portrait frame (cropped by the card), not the shorter row-card frame.
+    final width = AppSizes.posterWidth(context);
+    final height = AppSizes.posterHeight(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -745,7 +747,7 @@ class _HomeContentState extends State<_HomeContent>
                         showTitleOverlay: true,
                         customWidth: width,
                         customHeight: height,
-                        ratio: AppSizes.rowPosterAspectRatio,
+                        ratio: AppSizes.posterAspectRatio,
                       ),
                     ),
                   ),

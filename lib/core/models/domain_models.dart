@@ -210,6 +210,8 @@ class Episode {
   final String watchUrl;
   final String? imageUrl;
   final String? duration;
+  final int? seasonNumber;
+  final int? episodeNumber;
   final ContentSource source;
 
   Episode({
@@ -217,6 +219,8 @@ class Episode {
     required this.watchUrl,
     this.imageUrl,
     this.duration,
+    this.seasonNumber,
+    this.episodeNumber,
     this.source = ContentSource.faselPlus,
   });
 }
