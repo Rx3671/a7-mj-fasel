@@ -1,4 +1,4 @@
-# Select YAML configuration in Codemagic, then run ios-unsigned from main.
+# Select YAML configuration in Codemagic; ios-unsigned runs on main and the current feature branch.
 # Visual-editor build arguments do not configure these workflows.
 # Unsigned IPAs must be signed separately before installation on a device.
 #
@@ -26,6 +26,9 @@ workflows:
         - pull_request
       branch_patterns:
         - pattern: main
+          include: true
+          source: false
+        - pattern: feature/shooflive-turkish-series
           include: true
           source: false
       cancel_previous_builds: true
@@ -77,16 +80,16 @@ workflows:
         script: |
           set -euo pipefail
           cd "$CM_BUILD_DIR"
-          APP_PATH="$CM_BUILD_DIR/build/ios/iphoneos/Runner.app"
+          APP_PATH="$CM_BUILD_DIR/build/ios/iphoneos/MJTV.app"
           if [ ! -d "$APP_PATH" ] || [ ! -f "$APP_PATH/Info.plist" ]; then
-            echo "Runner.app was not produced; inspect ios-build.log."
+            echo "MJTV.app was not produced; inspect ios-build.log."
             exit 1
           fi
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Info.plist"
           STAGING=$(mktemp -d)
           trap 'rm -rf "$STAGING"' EXIT
           mkdir -p "$STAGING/Payload" build/unsigned
-          ditto "$APP_PATH" "$STAGING/Payload/Runner.app"
+          ditto "$APP_PATH" "$STAGING/Payload/MJTV.app"
           # ditto preserves bundle symlinks when creating the IPA zip container.
           ditto -c -k --keepParent "$STAGING/Payload" \
             "$CM_BUILD_DIR/build/unsigned/FaselPlus-unsigned.ipa"
@@ -146,7 +149,7 @@ workflows:
       - build/ios/ipa/*.ipa
       - build/ci-logs/*.log
       - /tmp/xcodebuild_logs/*.log
-      - build/ios/archive/Runner.xcarchive/dSYMs/*.dSYM
+      - build/ios/archive/MJTV.xcarchive/dSYMs/*.dSYM
     publishing:
       email:
         recipients:
