@@ -61,6 +61,10 @@ class _ShooflivePlayerPageState extends State<ShooflivePlayerPage> {
   bool _needsActivation = false;
   StreamingAccessKind? _blocked;
   List<ShoofliveServer> _streams = const [];
+  final ValueNotifier<List<ShoofliveServer>> _serverUpdates = ValueNotifier(
+    const [],
+  );
+  int _resolveGeneration = 0;
   String? _error;
 
   @override
@@ -68,6 +72,13 @@ class _ShooflivePlayerPageState extends State<ShooflivePlayerPage> {
     super.initState();
     _resolver = widget.shoofliveService ?? ShoofliveService();
     unawaited(_checkAccess());
+  }
+
+  @override
+  void dispose() {
+    ++_resolveGeneration;
+    _serverUpdates.dispose();
+    super.dispose();
   }
 
   Future<void> _checkAccess() async {
@@ -104,23 +115,47 @@ class _ShooflivePlayerPageState extends State<ShooflivePlayerPage> {
   }
 
   Future<void> _resolve() async {
+    final generation = ++_resolveGeneration;
+    final watchUrl = widget.episodeUrl;
+    _serverUpdates.value = const [];
     setState(() {
+      _streams = const [];
       _loading = true;
       _error = null;
     });
-    try {
-      final streams = await _resolver.fetchPlaybackServers(widget.episodeUrl);
-      if (!mounted) return;
+    bool current() =>
+        mounted &&
+        generation == _resolveGeneration &&
+        widget.episodeUrl == watchUrl;
+    void accept(List<ShoofliveServer> streams) {
+      if (!current()) return;
+      _serverUpdates.value = streams;
       setState(() {
         _streams = streams;
         _loading = false;
-        _error = streams.isEmpty
-            ? 'تعذر العثور على رابط بث مباشر لهذه الحلقة.'
-            : null;
+        _error = null;
       });
-      if (streams.length == 1) await _openNativePlayer(streams.first);
+      if (streams.isNotEmpty && !_busy) {
+        unawaited(_openNativePlayer(streams.first));
+      }
+    }
+
+    try {
+      final streams = await _resolver.fetchPlaybackServers(
+        watchUrl,
+        onProgress: accept,
+      );
+      if (!current()) return;
+      if (streams.isNotEmpty) {
+        accept(streams);
+      } else if (!_busy) {
+        setState(() {
+          _loading = false;
+          _error = 'تعذر العثور على رابط بث مباشر لهذه الحلقة.';
+        });
+      }
     } catch (_) {
-      if (mounted) {
+      if (current() && !_busy) {
         setState(() {
           _loading = false;
           _error = 'تعذر استخراج رابط البث. تحقق من الاتصال ثم أعد المحاولة.';
@@ -139,6 +174,8 @@ class _ShooflivePlayerPageState extends State<ShooflivePlayerPage> {
           watchUrl: widget.episodeUrl,
           directStreamUrl: stream.url,
           directStreamHeaders: stream.headers,
+          directStreamServers: _streams,
+          directStreamServerUpdates: _serverUpdates,
           title: widget.title,
           subtitle: widget.episodeTitle,
           posterUrl: widget.posterUrl,

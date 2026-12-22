@@ -35,6 +35,7 @@ class RelatedGrid extends StatelessWidget {
         items: related.map((movie) {
           return PosterGridItem(
             imageUrl: movie.imageUrl,
+            landscapeArtwork: movie.source == ContentSource.shooflive,
             title: '',
             subtitle: null,
             onTap: () {
@@ -74,8 +75,14 @@ class RelatedHorizontalList extends StatelessWidget {
 
     // Same size as every other poster row. The related strip used its own small
     // 120/130 cards, which looked shrunken next to the rest of the app.
-    final cardWidth = AppSizes.posterWidth(context);
-    final listHeight = AppSizes.posterHeight(context);
+    final landscapeOnly = related.every(
+      (movie) => movie.source == ContentSource.shooflive,
+    );
+    final cardWidth =
+        AppSizes.posterWidth(context) * (landscapeOnly ? 1.6 : 1.0);
+    final listHeight = landscapeOnly
+        ? cardWidth / PosterCard.landscapeAspectRatio
+        : AppSizes.posterHeight(context);
 
     return SizedBox(
       height: listHeight,
@@ -88,12 +95,26 @@ class RelatedHorizontalList extends StatelessWidget {
             SizedBox(width: context.posterRowSpacing),
         itemBuilder: (context, index) {
           final movie = related[index];
-          return SharedMovieCard(
-            movie: movie,
-            service: service,
-            profile: profile,
-            customWidth: cardWidth,
-            customHeight: listHeight,
+          final shooflive = movie.source == ContentSource.shooflive;
+          final width = shooflive
+              ? AppSizes.posterWidth(context) * 1.6
+              : AppSizes.posterWidth(context);
+          final height = shooflive
+              ? width / PosterCard.landscapeAspectRatio
+              : listHeight;
+          return Align(
+            alignment: Alignment.topCenter,
+            child: SizedBox(
+              width: width,
+              height: height,
+              child: SharedMovieCard(
+                movie: movie,
+                service: service,
+                profile: profile,
+                customWidth: width,
+                customHeight: height,
+              ),
+            ),
           );
         },
       ),

@@ -671,10 +671,9 @@ class _HomeContentState extends State<_HomeContent>
   }
 
   Widget _buildTurkishSeriesSection() {
-    // Shooflive provides a landscape cover; display it in FaselPlus's standard
-    // portrait frame (cropped by the card), not the shorter row-card frame.
-    final width = AppSizes.posterWidth(context);
-    final height = AppSizes.posterHeight(context);
+    // Shooflive artwork is a horizontal 16:9 card, including its row slot.
+    final width = AppSizes.rowPosterWidth(context) * 1.1;
+    final height = width / PosterCard.landscapeAspectRatio;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -715,7 +714,7 @@ class _HomeContentState extends State<_HomeContent>
         ),
         if (!_turkishSeriesLoaded || _turkishSeries.isNotEmpty)
           SizedBox(
-            height: AppSizes.posterSectionHeight(context),
+            height: height + context.dp(24.0).clamp(16.0, 40.0),
             child: !_turkishSeriesLoaded
                 ? ListView.builder(
                     scrollDirection: Axis.horizontal,
@@ -747,7 +746,7 @@ class _HomeContentState extends State<_HomeContent>
                         showTitleOverlay: true,
                         customWidth: width,
                         customHeight: height,
-                        ratio: AppSizes.posterAspectRatio,
+                        ratio: PosterCard.landscapeAspectRatio,
                       ),
                     ),
                   ),
@@ -1567,87 +1566,91 @@ class _MoreMenuOverlay extends StatelessWidget {
 
     final showOnLeft = anchorOffset.dx < screenWidth / 2;
 
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: Stack(
-        children: [
-          // Dismiss area
-          Positioned.fill(
-            child: GestureDetector(
-              onTap: onDismiss,
-              behavior: HitTestBehavior.translucent,
-              child: const SizedBox.expand(),
+    // Material removes the yellow debug underline inside the OverlayEntry.
+    return Material(
+      type: MaterialType.transparency,
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Stack(
+          children: [
+            // Dismiss area
+            Positioned.fill(
+              child: GestureDetector(
+                onTap: onDismiss,
+                behavior: HitTestBehavior.translucent,
+                child: const SizedBox.expand(),
+              ),
             ),
-          ),
 
-          // Menu panel
-          Positioned(
-            top: menuTop,
-            left: showOnLeft ? anchorOffset.dx : null,
-            right: showOnLeft
-                ? null
-                : screenWidth - anchorOffset.dx - anchorSize.width,
-            child: Directionality(
-              textDirection: TextDirection.rtl,
-              child: AnimatedBuilder(
-                animation: animation,
-                builder: (_, child) => FadeTransition(
-                  opacity: animation,
-                  child: ScaleTransition(
-                    scale: Tween<double>(
-                      begin: 0.85,
-                      end: 1.0,
-                    ).animate(animation),
-                    alignment: showOnLeft
-                        ? Alignment.topLeft
-                        : Alignment.topRight,
-                    child: child,
+            // Menu panel
+            Positioned(
+              top: menuTop,
+              left: showOnLeft ? anchorOffset.dx : null,
+              right: showOnLeft
+                  ? null
+                  : screenWidth - anchorOffset.dx - anchorSize.width,
+              child: Directionality(
+                textDirection: TextDirection.rtl,
+                child: AnimatedBuilder(
+                  animation: animation,
+                  builder: (_, child) => FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(
+                        begin: 0.85,
+                        end: 1.0,
+                      ).animate(animation),
+                      alignment: showOnLeft
+                          ? Alignment.topLeft
+                          : Alignment.topRight,
+                      child: child,
+                    ),
                   ),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
-                    child: Container(
-                      width: menuWidth,
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.50),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.15),
-                          width: 0.8,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.55),
-                            blurRadius: 25,
-                            offset: const Offset(0, 10),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+                      child: Container(
+                        width: menuWidth,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.50),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.15),
+                            width: 0.8,
                           ),
-                        ],
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (int i = 0; i < items.length; i++) ...[
-                            _buildItem(context, items[i], scaleFactor),
-                            if (i < items.length - 1)
-                              Divider(
-                                height: 1,
-                                thickness: 0.5,
-                                color: Colors.white.withValues(alpha: 0.08),
-                                indent: 14,
-                                endIndent: 14,
-                              ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              blurRadius: 25,
+                              offset: const Offset(0, 10),
+                            ),
                           ],
-                        ],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (int i = 0; i < items.length; i++) ...[
+                              _buildItem(context, items[i], scaleFactor),
+                              if (i < items.length - 1)
+                                Divider(
+                                  height: 1,
+                                  thickness: 0.5,
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                  indent: 14,
+                                  endIndent: 14,
+                                ),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

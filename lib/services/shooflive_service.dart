@@ -19,11 +19,16 @@ class ShoofliveServer {
     required this.name,
     required this.url,
     this.headers = const {},
+    this.qualities = const {},
   });
 
   final String name;
   final String url;
   final Map<String, String> headers;
+
+  /// Resolved HLS variants (or provider-declared MP4 renditions), held only
+  /// for the current episode. These are URLs, not downloaded video segments.
+  final Map<String, String> qualities;
 }
 
 /// Public catalogue adapter for Shooflive's Turkish series pages.
@@ -175,7 +180,14 @@ class ShoofliveService {
 
   /// Resolves the episode iframe and bounded HTTPS provider chain to direct
   /// media. Provider destinations must be public HTTPS hosts.
-  Future<List<ShoofliveServer>> fetchPlaybackServers(String url) async {
+  /// [onProgress] receives immutable, deduplicated snapshots as providers
+  /// finish, before optional HLS master hydration; later snapshots can insert
+  /// an earlier published provider or update its fixed quality variants.
+  /// These signed links must remain in memory for the active playback route.
+  Future<List<ShoofliveServer>> fetchPlaybackServers(
+    String url, {
+    void Function(List<ShoofliveServer> servers)? onProgress,
+  }) async {
     final input = Uri.tryParse(url);
     if (input == null || !isShoofliveUrl(input)) return const [];
     final episodeUri = _episodePageUri(input);
@@ -190,84 +202,280 @@ class ShoofliveService {
 
     final pageUri = page.uri;
     final streams = <ShoofliveServer>[];
+    final completed = <int, List<ShoofliveServer>>{};
+    var nextOrder = 0;
+    void publish() {
+      if (onProgress == null) return;
+      final seen = <String>{};
+      final snapshot = <ShoofliveServer>[];
+      for (final index in completed.keys.toList()..sort()) {
+        for (final server in completed[index]!) {
+          if (seen.add('${server.name}\u0000${server.url}')) {
+            snapshot.add(server);
+          }
+        }
+      }
+      if (snapshot.isNotEmpty) {
+        try {
+          onProgress(List.unmodifiable(snapshot));
+        } catch (_) {
+          // An observer cannot invalidate other public provider results.
+        }
+      }
+    }
+
     final pending = Queue<({ShoofliveServer server, Uri referer})>();
     pending.addAll(players.map((server) => (server: server, referer: pageUri)));
     final visited = <String>{};
     while (pending.isNotEmpty && visited.length < 12) {
-      final item = pending.removeFirst();
-      final player = item.server;
-      final playerUri = Uri.parse(player.url);
-      if (_isDirectMediaUri(playerUri)) {
-        streams.add(
-          ShoofliveServer(
-            name: player.name,
-            url: player.url,
-            headers: {'Referer': item.referer.toString()},
-          ),
-        );
-        continue;
+      final batch =
+          <
+            Future<
+              ({
+                List<ShoofliveServer> streams,
+                List<({ShoofliveServer server, Uri referer})> children,
+              })
+            >
+          >[];
+      final batchOrders = <int>[];
+      while (pending.isNotEmpty && batch.length < 3 && visited.length < 12) {
+        final item = pending.removeFirst();
+        final playerUri = Uri.tryParse(item.server.url);
+        if (playerUri == null) continue;
+        if (_isDirectMediaUri(playerUri)) {
+          batchOrders.add(nextOrder++);
+          batch.add(
+            Future.value((
+              streams: <ShoofliveServer>[
+                ShoofliveServer(
+                  name: item.server.name,
+                  url: item.server.url,
+                  headers: {'Referer': item.referer.toString()},
+                ),
+              ],
+              children: <({ShoofliveServer server, Uri referer})>[],
+            )),
+          );
+          continue;
+        }
+        if (!_isSafePublicProviderUri(playerUri) ||
+            !visited.add(playerUri.toString())) {
+          continue;
+        }
+        batchOrders.add(nextOrder++);
+        batch.add(_resolveProvider(item.server, playerUri, item.referer));
       }
-      if (!_isSafePublicProviderUri(playerUri)) continue;
-      if (!visited.add(playerUri.toString())) continue;
-      try {
-        final providerPage = await _readProviderHtml(
-          playerUri,
-          referer: item.referer,
+      // Each completion can start playback immediately. Future.wait still
+      // preserves published order in the final server list and child queue.
+      final observed =
+          <
+            Future<
+              ({
+                List<ShoofliveServer> streams,
+                List<({ShoofliveServer server, Uri referer})> children,
+              })
+            >
+          >[];
+      for (var index = 0; index < batch.length; index++) {
+        final order = batchOrders[index];
+        observed.add(
+          batch[index].then((result) {
+            completed[order] = result.streams;
+            if (result.streams.isNotEmpty) publish();
+            return result;
+          }),
         );
-        if (providerPage == null) continue;
-        final body = providerPage.body;
-        final published = providerPage.uri.host == 'shooof.online'
-            ? parseProviderServers(body, pageUri: providerPage.uri)
-            : parsePlaybackServers(body, pageUri: providerPage.uri);
-        pending.addAll(
-          published.map(
-            (server) => (server: server, referer: providerPage.uri),
-          ),
-        );
-        final packedStreams = await _parsePackedStreams(body);
-        for (final url in packedStreams) {
-          final streamUri = Uri.tryParse(url);
-          if (streamUri == null || !_isDirectMediaUri(streamUri)) continue;
-          streams.add(
-            ShoofliveServer(
-              name: player.name,
-              url: streamUri.toString(),
-              headers: {'Referer': providerPage.uri.toString()},
-            ),
-          );
-        }
-        if (packedStreams.isNotEmpty) continue;
-        final qualities = MirrorQualityExtractor.parse(body);
-        for (final entry in qualities.entries) {
-          final streamUri = Uri.tryParse(entry.value);
-          if (streamUri == null || !_isDirectMediaUri(streamUri)) continue;
-          streams.add(
-            ShoofliveServer(
-              name: '${player.name} - ${entry.key}',
-              url: streamUri.toString(),
-              headers: {'Referer': providerPage.uri.toString()},
-            ),
-          );
-        }
-        if (qualities.isEmpty) {
-          final direct = parseDirectStreams(body, pageUri: providerPage.uri);
-          streams.addAll(
-            direct.map(
-              (stream) => ShoofliveServer(
-                name: player.name,
-                url: stream.url,
-                headers: {'Referer': providerPage.uri.toString()},
-              ),
-            ),
-          );
-        }
-      } on DioException {
-        // A provider may be temporarily unavailable; other published players
-        // remain eligible and no insecure fallback is attempted.
+      }
+      for (final result in await Future.wait(observed)) {
+        streams.addAll(result.streams);
+        pending.addAll(result.children);
       }
     }
     final seen = <String>{};
-    return List.unmodifiable(streams.where((stream) => seen.add(stream.url)));
+    final unique = streams
+        .where((stream) => seen.add('${stream.name}\u0000${stream.url}'))
+        .toList(growable: false);
+    // Fetch small HLS masters in bounded batches. No media segments or
+    // controllers are preloaded; the current route owns the signed URL lease.
+    final ready = <ShoofliveServer>[];
+    for (var start = 0; start < unique.length; start += 4) {
+      ready.addAll(
+        await Future.wait(unique.skip(start).take(4).map(_withHlsQualities)),
+      );
+    }
+    final result = List<ShoofliveServer>.unmodifiable(ready);
+    if (result.isNotEmpty && onProgress != null) {
+      try {
+        onProgress(result);
+      } catch (_) {
+        // Ignore observer failure; the resolved result remains available.
+      }
+    }
+    return result;
+  }
+
+  Future<
+    ({
+      List<ShoofliveServer> streams,
+      List<({ShoofliveServer server, Uri referer})> children,
+    })
+  >
+  _resolveProvider(ShoofliveServer player, Uri uri, Uri referer) async {
+    final streams = <ShoofliveServer>[];
+    final children = <({ShoofliveServer server, Uri referer})>[];
+    try {
+      final page = await _readProviderHtml(uri, referer: referer);
+      if (page == null) return (streams: streams, children: children);
+      final body = page.body;
+      final published = page.uri.host == 'shooof.online'
+          ? parseProviderServers(body, pageUri: page.uri)
+          : parsePlaybackServers(body, pageUri: page.uri);
+      children.addAll(
+        published.map((server) => (server: server, referer: page.uri)),
+      );
+      // The packed parser is expensive and relevant only to explicitly packed
+      // scripts. Ordinary MP4/HLS embeds should not spawn an isolate per host.
+      final packed = body.contains('eval(function(p,a,c,k,e,d)')
+          ? await _parsePackedStreams(body)
+          : const <String>[];
+      for (final source in packed) {
+        final media = Uri.tryParse(source);
+        if (media != null && _isDirectMediaUri(media)) {
+          streams.add(
+            ShoofliveServer(
+              name: player.name,
+              url: media.toString(),
+              headers: {'Referer': page.uri.toString()},
+            ),
+          );
+        }
+      }
+      if (streams.isNotEmpty) return (streams: streams, children: children);
+      final candidates = <String, String>{};
+      for (final entry in MirrorQualityExtractor.parse(body).qualities.entries) {
+        final media = Uri.tryParse(entry.value);
+        if (media != null && _isDirectMediaUri(media)) {
+          candidates[entry.key] = media.toString();
+        }
+      }
+      candidates.addAll(parseLabeledSources(body, pageUri: page.uri));
+      if (candidates.isNotEmpty) {
+        final auto = candidates.remove('auto');
+        final localizedAuto = candidates.remove('تلقائي');
+        final main = auto ?? localizedAuto ?? candidates.values.first;
+        candidates.removeWhere((_, value) => value == main);
+        streams.add(
+          ShoofliveServer(
+            name: player.name,
+            url: main,
+            headers: {'Referer': page.uri.toString()},
+            qualities: Map.unmodifiable(candidates),
+          ),
+        );
+      } else {
+        streams.addAll(
+          parseDirectStreams(body, pageUri: page.uri).map(
+            (source) => ShoofliveServer(
+              name: player.name,
+              url: source.url,
+              headers: {'Referer': page.uri.toString()},
+            ),
+          ),
+        );
+      }
+    } on DioException {
+      // One unavailable provider does not block other published players.
+    }
+    return (streams: streams, children: children);
+  }
+
+  Future<ShoofliveServer> _withHlsQualities(ShoofliveServer server) async {
+    final url = Uri.tryParse(server.url);
+    if (url == null || !url.path.toLowerCase().endsWith('.m3u8')) {
+      return server;
+    }
+    try {
+      final response = await _dio.get<String>(
+        server.url,
+        options: Options(
+          responseType: ResponseType.plain,
+          headers: server.headers,
+          receiveTimeout: const Duration(seconds: 5),
+        ),
+      );
+      final manifest = response.data;
+      if (response.statusCode != 200 ||
+          manifest == null ||
+          manifest.length > 100000 ||
+          !manifest.trimLeft().startsWith('#EXTM3U')) {
+        return server;
+      }
+      return ShoofliveServer(
+        name: server.name,
+        url: server.url,
+        headers: server.headers,
+        qualities: Map.unmodifiable({
+          ...server.qualities,
+          ...parseHlsVariants(manifest, masterUri: url),
+        }),
+      );
+    } on DioException {
+      // A signed master may be readable by the native player but not the
+      // catalogue transport. Keep the master and let adaptive HLS work.
+      return server;
+    }
+  }
+
+  /// Reads HLS master renditions without requesting the video segments.
+  /// Signed query parameters are inherited only for same-origin relative
+  /// playlists that do not declare their own query string.
+  static Map<String, String> parseHlsVariants(
+    String manifest, {
+    required Uri masterUri,
+  }) {
+    if (manifest.length > 100000 ||
+        !manifest.trimLeft().startsWith('#EXTM3U')) {
+      return const {};
+    }
+    final variants = <String, String>{};
+    final lines = manifest.split(RegExp(r'\r?\n'));
+    for (var i = 0; i < lines.length - 1 && variants.length < 8; i++) {
+      final info = lines[i].trim();
+      if (!info.startsWith('#EXT-X-STREAM-INF:')) continue;
+      var next = i + 1;
+      while (next < lines.length && lines[next].trim().isEmpty) {
+        next++;
+      }
+      if (next == lines.length) continue;
+      final path = lines[next].trim();
+      if (path.startsWith('#') || path.isEmpty) continue;
+      final height = RegExp(
+        r'RESOLUTION=\d+x(\d+)',
+        caseSensitive: false,
+      ).firstMatch(info)?.group(1);
+      final bandwidth = RegExp(
+        r'BANDWIDTH=(\d+)',
+        caseSensitive: false,
+      ).firstMatch(info)?.group(1);
+      final label = height != null
+          ? '${height}p'
+          : bandwidth != null
+          ? '${(int.parse(bandwidth) / 1000000).toStringAsFixed(1)} Mbps'
+          : 'جودة ${variants.length + 1}';
+      var variant = masterUri.resolve(path);
+      if (!_isDirectMediaUri(variant) ||
+          !variant.path.toLowerCase().endsWith('.m3u8')) {
+        continue;
+      }
+      if (!variant.hasQuery &&
+          masterUri.hasQuery &&
+          variant.host == masterUri.host &&
+          variant.port == masterUri.port) {
+        variant = variant.replace(query: masterUri.query);
+      }
+      variants.putIfAbsent(label, () => variant.toString());
+    }
+    return Map.unmodifiable(variants);
   }
 
   Future<({String body, Uri uri})?> _readProviderHtml(
@@ -392,6 +600,34 @@ class ShoofliveService {
     } on FormatException {
       return const [];
     }
+  }
+
+  /// Reads provider-declared JWPlayer renditions without inventing HLS for
+  /// MP4-only servers. Each advertised media URL is validated independently.
+  static Map<String, String> parseLabeledSources(
+    String body, {
+    required Uri pageUri,
+  }) {
+    if (body.length > 100000) return const {};
+    final found = <String, String>{};
+    final source = RegExp(
+      r'''file\s*:\s*["']([^"']+)["']\s*,\s*label\s*:\s*["']([^"']+)["']''',
+      caseSensitive: false,
+    );
+    for (final match in source.allMatches(body)) {
+      if (found.length >= 8) break;
+      final label = match.group(2)?.trim() ?? '';
+      if (label.isEmpty || label.length > 30) continue;
+      final raw = match
+          .group(1)!
+          .replaceAll(r'\/', '/')
+          .replaceAll('&amp;', '&');
+      final uri = pageUri.resolve(raw);
+      if (_isDirectMediaUri(uri)) {
+        found.putIfAbsent(label, () => uri.toString());
+      }
+    }
+    return Map.unmodifiable(found);
   }
 
   /// Extracts direct HTTPS HLS or MP4 URLs from provider HTML, preserving the
@@ -598,10 +834,11 @@ class ShoofliveService {
         link.text,
       ]);
       final card = _episodeCard(link) ?? link.parent?.parent;
+      final announcement = _isEpisodeAnnouncement(episodeTitle, link.text);
       if (episodeTitle == null ||
           !_isTranslated(episodeTitle) ||
           _isDubbed(episodeTitle) ||
-          _isTrailer(card?.text ?? link.text) ||
+          (_isTrailer(card?.text ?? link.text) && !announcement) ||
           _isUnavailable(card?.text ?? link.text)) {
         continue;
       }
@@ -614,7 +851,9 @@ class ShoofliveService {
       final imageCandidate = _imageUrl(image?.attributes);
       episodes.add(
         Episode(
-          title: cleanEpisodeTitle(episodeTitle, seriesTitle: title),
+          title: announcement
+              ? 'إعلان ${cleanEpisodeTitle(episodeTitle, seriesTitle: title)}'
+              : cleanEpisodeTitle(episodeTitle, seriesTitle: title),
           watchUrl: identity,
           seasonNumber: seasonNumberFrom('$episodeTitle ${episodeUri.path}'),
           episodeNumber: episodeNumberFrom('$episodeTitle ${episodeUri.path}'),
@@ -719,6 +958,14 @@ class ShoofliveService {
   // pages may advertise a future episode in place of a playable one.
   static bool _isUpcoming(String text) =>
       text.contains('قريباً') || text.contains('قريبا');
+
+  // Only an explicitly announced episode link is retained as a non-playable
+  // badge card; generic promotional text elsewhere on the article is not.
+  static bool _isEpisodeAnnouncement(String? title, String linkText) =>
+      RegExp(
+        r'^(?:إعلان|اعلان)\s+(?:حلقة|الحلقة)',
+      ).hasMatch((title ?? '').trim()) ||
+      RegExp(r'^(?:إعلان|اعلان)\s+(?:حلقة|الحلقة)').hasMatch(linkText.trim());
 
   static bool _isTrailer(String text) =>
       text.contains('إعلان حلقة') ||

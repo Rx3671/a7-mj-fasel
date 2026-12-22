@@ -1497,12 +1497,15 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     if (_playerSettingsOpen || _episodesSheetOpen) return;
     _playerSettingsOpen = true;
     final showQuality = !speedOnly && !widget.isLocalPage;
+    StateSetter? refreshPanel;
+    void onServersChanged() => refreshPanel?.call(() {});
 
     try {
       // Startup already resolved this item's signed links. Fetch full details
       // at most once only when it did not include selectable renditions; never
       // re-resolve the mirror every time the settings panel is opened.
       if (showQuality &&
+          widget.directStreamUrl == null &&
           !_qualityLinks.hasSpecificQualities &&
           !_qualityLookupAttempted) {
         _qualityLookupAttempted = true;
@@ -1516,12 +1519,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         }
       }
       if (!mounted) return;
-      final qualities = _qualityLinks.options;
-      final active = _currentQualityLabel.toLowerCase() == 'auto'
-          ? 'تلقائي'
-          : _currentQualityLabel;
       const speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
       var applyingSpeed = false;
+      widget.directStreamServerUpdates?.addListener(onServersChanged);
 
       await showModalBottomSheet<void>(
         context: context,
@@ -1531,6 +1531,24 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         constraints: const BoxConstraints(maxWidth: 680),
         builder: (sheetContext) => StatefulBuilder(
           builder: (panelContext, updatePanel) {
+            refreshPanel = panelContext.mounted ? updatePanel : null;
+            final shoofServer = _activeShoofliveServer;
+            final qualities = widget.directStreamUrl != null
+                ? <String, String>{
+                    'تلقائي': shoofServer?.url ?? widget.directStreamUrl!,
+                    for (final entry
+                        in shoofServer?.qualities.entries ??
+                            const <MapEntry<String, String>>[])
+                      if (entry.key.toLowerCase() != 'auto' &&
+                          entry.key != 'تلقائي')
+                        entry.key: entry.value,
+                  }
+                : _qualityLinks.options;
+            final active = widget.directStreamUrl != null
+                ? _activeShoofliveQuality
+                : _currentQualityLabel.toLowerCase() == 'auto'
+                ? 'تلقائي'
+                : _currentQualityLabel;
             Widget group(String label, List<Widget> choices) => Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1546,6 +1564,19 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               ],
             );
 
+            final serverOptions = group('السيرفر', [
+              for (final server in _shoofliveServers)
+                _playerChoice(
+                  server.name,
+                  selected: identical(server, _activeShoofliveServer),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    if (!identical(server, _activeShoofliveServer)) {
+                      _changeShoofliveSource(server);
+                    }
+                  },
+                ),
+            ]);
             final qualityOptions = group('جودة الفيديو', [
               if (qualities.isEmpty)
                 const Text('لا توجد خيارات جودة متاحة')
@@ -1557,7 +1588,14 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                     onTap: () {
                       Navigator.pop(sheetContext);
                       if (active != entry.key) {
-                        _changeQuality(entry.key);
+                        if (widget.directStreamUrl != null) {
+                          _changeShoofliveSource(
+                            shoofServer,
+                            quality: entry.key,
+                          );
+                        } else {
+                          _changeQuality(entry.key);
+                        }
                       }
                     },
                   ),
@@ -1599,15 +1637,37 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                       return Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(child: qualityOptions),
+                          Expanded(
+                            child: _shoofliveServers.isNotEmpty
+                                ? serverOptions
+                                : qualityOptions,
+                          ),
                           const SizedBox(width: 24),
-                          Expanded(child: speedOptions),
+                          Expanded(
+                            child: _shoofliveServers.isNotEmpty
+                                ? Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      qualityOptions,
+                                      const SizedBox(height: 16),
+                                      speedOptions,
+                                    ],
+                                  )
+                                : speedOptions,
+                          ),
                         ],
                       );
                     }
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (_shoofliveServers.isNotEmpty) ...[
+                          serverOptions,
+                          const SizedBox(height: 16),
+                          const Divider(height: 1, color: AppColors.border),
+                          const SizedBox(height: 16),
+                        ],
                         qualityOptions,
                         const SizedBox(height: 16),
                         const Divider(height: 1, color: AppColors.border),
@@ -1623,6 +1683,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         ),
       );
     } finally {
+      refreshPanel = null;
+      widget.directStreamServerUpdates?.removeListener(onServersChanged);
       _playerSettingsOpen = false;
     }
   }
@@ -2254,6 +2316,105 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     Future<void>.delayed(Duration(milliseconds: switched ? 900 : 1800), () {
       if (mounted) setState(() => _isChangingQuality = false);
     });
+  }
+
+  /// Switches Shooflive provider or rendition from the already-resolved
+  /// episode lease. Never calls the Fasel mirror or stores signed media URLs.
+  Future<void> _changeShoofliveSource(
+    ShoofliveServer? server, {
+    String quality = 'تلقائي',
+  }) async {
+    if (server == null || !mounted || _qualitySwitching) return;
+    final url = quality == 'تلقائي' ? server.url : server.qualities[quality];
+    if (url == null) return;
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return;
+    final old = _controller;
+    if (old == null || !old.value.isInitialized) return;
+    if (url == _currentResolvedStreamUrl &&
+        identical(server, _activeShoofliveServer)) {
+      setState(() => _activeShoofliveQuality = quality);
+      return;
+    }
+    _qualitySwitching = true;
+    final switchId = ++_qualitySwitchId;
+    final loadId = _loadId;
+    final initId = _playerInitId;
+    bool isCurrent() =>
+        mounted &&
+        !_isDisposed &&
+        switchId == _qualitySwitchId &&
+        loadId == _loadId &&
+        initId == _playerInitId &&
+        identical(old, _controller) &&
+        _accessKind == null &&
+        !_needsSignIn &&
+        !_needsActivation;
+    VideoPlayerController? replacement;
+    var pausedOld = false;
+    final originallyPlaying = old.value.isPlaying;
+    try {
+      // Keep the working stream alive until the replacement is ready. The
+      // candidate has no listener, so its errors cannot trigger recovery.
+      replacement = _createController(url, server.headers);
+      await _playbackRecovery.withTimeout(
+        replacement.initialize(),
+        PlaybackRecovery.playerInitializationTimeout,
+      );
+      if (!isCurrent()) return;
+      final position = old.value.position;
+      final wasPlaying = old.value.isPlaying;
+      final duration = replacement.value.duration;
+      if (position > Duration.zero && duration > Duration.zero) {
+        await replacement.seekTo(position < duration ? position : duration);
+      }
+      if (!isCurrent()) return;
+      await replacement.setVolume(_currentVolume);
+      if (_playbackSpeed != 1) {
+        await replacement.setPlaybackSpeed(_playbackSpeed);
+      }
+      if (!isCurrent()) return;
+      await _saveAndSyncProgress(localOnly: true);
+      if (!isCurrent()) return;
+      await old.pause();
+      pausedOld = true;
+      if (!isCurrent()) return;
+      if (wasPlaying) await replacement.play();
+      if (!isCurrent()) return;
+      _stallTimer?.cancel();
+      old.removeListener(_onControllerChanged);
+      _controller = replacement;
+      replacement.addListener(_onControllerChanged);
+      _currentResolvedStreamUrl = url;
+      _previewUrl = url;
+      _previewHeaders = server.headers;
+      _disposePreviewController();
+      setState(() {
+        _activeShoofliveServer = server;
+        _activeShoofliveQuality = quality;
+        _currentQualityLabel = quality;
+      });
+      _onControllerChanged();
+      _disposeController(old);
+      replacement = null;
+      _showQualityToast('${server.name} • $quality', switched: true);
+    } catch (_) {
+      if (isCurrent()) {
+        if (pausedOld && originallyPlaying && !old.value.isPlaying) {
+          try {
+            await old.play();
+          } catch (_) {
+            // Preserve the selected stream even when playback cannot resume.
+          }
+        }
+        if (isCurrent()) {
+          _showQualityToast('${server.name} • $quality', switched: false);
+        }
+      }
+    } finally {
+      if (replacement != null) _disposeController(replacement);
+      if (switchId == _qualitySwitchId) _qualitySwitching = false;
+    }
   }
 
   /// Switches quality: stop, swap the stream, resume at the same second.

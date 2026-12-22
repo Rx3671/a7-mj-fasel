@@ -1085,6 +1085,12 @@ class _EpisodesSectionState extends State<EpisodesSection> {
   }
 
   Widget _buildEpisodeCard(Episode ep) {
+    // Shooflive preserves this explicit prefix for preview-only episode cards.
+    // Do not infer an advertisement from a URL or a thumbnail: playable
+    // episodes can contain unrelated promotional text.
+    final isAdvertisement =
+        ep.source == ContentSource.shooflive &&
+        RegExp(r'^إعلان(?:\s|$)').hasMatch(ep.title.trim());
     final isHighlighted = _matchesHighlight(ep.watchUrl);
     final resume = widget.resumeEntry;
     final epNumber =
@@ -1122,7 +1128,9 @@ class _EpisodesSectionState extends State<EpisodesSection> {
       padding: EdgeInsets.all(isHighlighted ? 4 : 2),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        onTap: () => _openWatchLink(ep.watchUrl, episodeTitle: ep.title),
+        onTap: isAdvertisement
+            ? null
+            : () => _openWatchLink(ep.watchUrl, episodeTitle: ep.title),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           child: Row(
@@ -1150,23 +1158,50 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                         )
                       else
                         const ColoredBox(color: Color(0xFF1C1C1E)),
-                      Center(
-                        child: Container(
-                          width: 30,
-                          height: 30,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.92),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            CupertinoIcons.play_fill,
-                            color: Colors.black,
-                            size: 15,
+                      if (!isAdvertisement)
+                        Center(
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.92),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              CupertinoIcons.play_fill,
+                              color: Colors.black,
+                              size: 15,
+                            ),
                           ),
                         ),
-                      ),
+                      // Preview-only announcements are clearly identified on
+                      // the artwork and cannot be mistaken for playable video.
+                      if (isAdvertisement)
+                        Positioned(
+                          top: 4,
+                          right: 4,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              'إعلان',
+                              style: TextStyle(
+                                color: Colors.black,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                fontFamily: 'ThmanyahSans',
+                              ),
+                            ),
+                          ),
+                        ),
                       // «أكمل» sits on the top-right corner of the artwork.
-                      if (showResumeBadge)
+                      if (showResumeBadge && !isAdvertisement)
                         Positioned(
                           top: 4,
                           right: 4,
@@ -1273,23 +1308,24 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                 ),
               ),
               const SizedBox(width: 6),
-              // Download is intentionally disabled until the feature ships.
-              CupertinoButton(
-                padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                onPressed: () {
-                  TopNotification.show(
-                    context,
-                    title: 'التحميلات',
-                    message: 'التحميل تحت التطوير',
-                    type: NotificationType.info,
-                  );
-                },
-                child: Icon(
-                  CupertinoIcons.cloud_download,
-                  color: Colors.white.withValues(alpha: 0.3),
-                  size: 22,
+              // Announcements are preview cards, not downloadable episodes.
+              if (!isAdvertisement)
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                  onPressed: () {
+                    TopNotification.show(
+                      context,
+                      title: 'التحميلات',
+                      message: 'التحميل تحت التطوير',
+                      type: NotificationType.info,
+                    );
+                  },
+                  child: Icon(
+                    CupertinoIcons.cloud_download,
+                    color: Colors.white.withValues(alpha: 0.3),
+                    size: 22,
+                  ),
                 ),
-              ),
             ],
           ),
         ),

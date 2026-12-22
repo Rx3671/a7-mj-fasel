@@ -14,6 +14,8 @@ import 'package:fasel_plus/features/player/shooflive_player_page.dart';
 
 import 'package:video_player/video_player.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
+import 'package:fasel_plus/core/widgets/landscape_poster_art.dart';
+import 'package:fasel_plus/core/widgets/responsive_widgets.dart';
 import 'first_episode_selection.dart';
 import 'widgets/episodes_section.dart';
 import 'package:fasel_plus/core/widgets/related_content.dart';
@@ -454,6 +456,9 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
     }
 
     final resumeEntry = _resumeEntry;
+    final isShooflive =
+        _details?.source == ContentSource.shooflive ||
+        widget.movie.source == ContentSource.shooflive;
     return Scaffold(
       // AppColors.background, not pure black: the hero gradient fades into
       // this exact colour. A pure-black page left a visible seam under it.
@@ -601,197 +606,176 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                             ),
                           ),
 
-                          // تم حذف زر الرجوع المكرر من هنا — يظهر كزر عائم في الأسفل
-                          Positioned(
-                            bottom:
-                                -2, // Extends 2px below stack to obliterate rounding seams
-                            left: 0,
-                            right: 0,
-                            child: Container(
-                              width: double.infinity,
-                              padding: EdgeInsets.fromLTRB(
-                                20,
-                                MediaQuery.of(context).orientation ==
-                                        Orientation.landscape
-                                    ? 32
-                                    : 56,
-                                MediaQuery.of(context).orientation ==
-                                        Orientation.landscape
-                                    ? AppSizes.detailsPosterWidth(context) +
-                                          36.0
-                                    : AppSizes.detailsPosterWidth(context) +
-                                          44.0,
-                                // Bottom padding positions the title block: it is
-                                // anchored to the fold, so a smaller value drops
-                                // the title and its metadata lower. 44 → 36 → 28.
-                                28,
-                              ),
-                              child: SafeArea(
-                                top: false,
-                                bottom: false,
-                                child: Align(
-                                  alignment: Alignment.centerRight,
-                                  child: Directionality(
-                                    textDirection: TextDirection.ltr,
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.end,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        _AnimatedDetailsTitle(
-                                          text: _details!.title,
-                                        ),
-                                        // Tighter: the title block was eating
-                                        // vertical space the overview needs.
-                                        const SizedBox(height: 6),
-                                        SingleChildScrollView(
-                                          scrollDirection: Axis.horizontal,
-                                          child: Row(
-                                            children: [
-                                              // Rating
-                                              Text(
-                                                _details!.imdbRating ??
-                                                    _details!.rating,
-                                                style: TextStyle(
-                                                  color: CupertinoColors
-                                                      .systemGrey,
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: context.isPhone
-                                                      ? 12.5
-                                                      : 15,
-                                                ),
-                                              ),
-                                              const SizedBox(
-                                                width: AppSizes.paddingSmall,
-                                              ),
-
-                                              // IMDb Logo
-                                              ClipRRect(
-                                                borderRadius:
-                                                    BorderRadius.circular(4),
-                                                child: Image.asset(
-                                                  'assets/images/imdb.png',
-                                                  height: 12,
-                                                  fit: BoxFit.contain,
-                                                  errorBuilder:
-                                                      (
-                                                        context,
-                                                        error,
-                                                        stackTrace,
-                                                      ) {
-                                                        return Container(
-                                                          padding:
-                                                              const EdgeInsets.symmetric(
-                                                                horizontal: 4,
-                                                              ),
-                                                          decoration: BoxDecoration(
-                                                            color: const Color(
-                                                              0xFFF5C518,
-                                                            ),
-                                                            borderRadius:
-                                                                BorderRadius.circular(
-                                                                  4,
-                                                                ),
-                                                          ),
-                                                          child: const Text(
-                                                            'IMDb',
-                                                            style: TextStyle(
-                                                              color:
-                                                                  Colors.black,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .w900,
-                                                              fontSize: 11.5,
-                                                            ),
-                                                          ),
-                                                        );
-                                                      },
-                                                ),
-                                              ),
-                                              const SizedBox(width: 12),
-                                              // Year
-                                              if (_details!.year != 'N/A') ...[
+                          // Keep FaselPlus's original title and metadata layout.
+                          if (!isShooflive)
+                            Positioned(
+                              bottom:
+                                  -2, // Extends 2px below stack to obliterate rounding seams
+                              left: 0,
+                              right: 0,
+                              child: Container(
+                                width: double.infinity,
+                                padding: EdgeInsets.fromLTRB(
+                                  20,
+                                  MediaQuery.of(context).orientation ==
+                                          Orientation.landscape
+                                      ? 32
+                                      : 56,
+                                  MediaQuery.of(context).orientation ==
+                                          Orientation.landscape
+                                      ? AppSizes.detailsPosterWidth(context) +
+                                            36.0
+                                      : AppSizes.detailsPosterWidth(context) +
+                                            44.0,
+                                  // Bottom padding positions the title block: it is
+                                  // anchored to the fold, so a smaller value drops
+                                  // the title and its metadata lower. 44 → 36 → 28.
+                                  28,
+                                ),
+                                child: SafeArea(
+                                  top: false,
+                                  bottom: false,
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: Directionality(
+                                      textDirection: TextDirection.ltr,
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.end,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          _AnimatedDetailsTitle(
+                                            text: _details!.title,
+                                          ),
+                                          // Tighter: the title block was eating
+                                          // vertical space the overview needs.
+                                          const SizedBox(height: 6),
+                                          SingleChildScrollView(
+                                            scrollDirection: Axis.horizontal,
+                                            child: Row(
+                                              children: [
+                                                // Rating
                                                 Text(
-                                                  _details!.year,
+                                                  _details!.imdbRating ??
+                                                      _details!.rating,
                                                   style: TextStyle(
                                                     color: CupertinoColors
                                                         .systemGrey,
+                                                    fontWeight: FontWeight.bold,
                                                     fontSize: context.isPhone
                                                         ? 12.5
                                                         : 15,
                                                   ),
                                                 ),
-                                                const SizedBox(width: 12),
-                                              ],
-                                              // Age Rating
-                                              if (_details!.ageRating != null &&
-                                                  _details!
-                                                      .ageRating!
-                                                      .isNotEmpty) ...[
-                                                Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 4,
-                                                        vertical: 1,
-                                                      ),
-                                                  decoration: BoxDecoration(
-                                                    border: Border.all(
-                                                      color: Colors.white54,
-                                                      width: 1,
-                                                    ),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          4,
-                                                        ),
+                                                const SizedBox(
+                                                  width: AppSizes.paddingSmall,
+                                                ),
+
+                                                // IMDb Logo
+                                                ClipRRect(
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                  child: Image.asset(
+                                                    'assets/images/imdb.png',
+                                                    height: 12,
+                                                    fit: BoxFit.contain,
+                                                    errorBuilder:
+                                                        (
+                                                          context,
+                                                          error,
+                                                          stackTrace,
+                                                        ) {
+                                                          return Container(
+                                                            padding:
+                                                                const EdgeInsets.symmetric(
+                                                                  horizontal: 4,
+                                                                ),
+                                                            decoration: BoxDecoration(
+                                                              color:
+                                                                  const Color(
+                                                                    0xFFF5C518,
+                                                                  ),
+                                                              borderRadius:
+                                                                  BorderRadius.circular(
+                                                                    4,
+                                                                  ),
+                                                            ),
+                                                            child: const Text(
+                                                              'IMDb',
+                                                              style: TextStyle(
+                                                                color: Colors
+                                                                    .black,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w900,
+                                                                fontSize: 11.5,
+                                                              ),
+                                                            ),
+                                                          );
+                                                        },
                                                   ),
-                                                  child: Text(
-                                                    _details!.ageRating!,
+                                                ),
+                                                const SizedBox(width: 12),
+                                                // Year
+                                                if (_details!.year !=
+                                                    'N/A') ...[
+                                                  Text(
+                                                    _details!.year,
                                                     style: TextStyle(
-                                                      color: Colors.white,
+                                                      color: CupertinoColors
+                                                          .systemGrey,
                                                       fontSize: context.isPhone
                                                           ? 12.5
                                                           : 15,
-                                                      fontWeight:
-                                                          FontWeight.w500,
                                                     ),
                                                   ),
-                                                ),
+                                                  const SizedBox(width: 12),
+                                                ],
+                                                // Age Rating
+                                                if (_details!.ageRating !=
+                                                        null &&
+                                                    _details!
+                                                        .ageRating!
+                                                        .isNotEmpty) ...[
+                                                  Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 4,
+                                                          vertical: 1,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      border: Border.all(
+                                                        color: Colors.white54,
+                                                        width: 1,
+                                                      ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            4,
+                                                          ),
+                                                    ),
+                                                    child: Text(
+                                                      _details!.ageRating!,
+                                                      style: TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize:
+                                                            context.isPhone
+                                                            ? 12.5
+                                                            : 15,
+                                                        fontWeight:
+                                                            FontWeight.w500,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
                                               ],
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(height: 6),
-                                        if (_details!.countries.isNotEmpty)
-                                          Text(
-                                            _details!.countries.join(' , '),
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            textAlign: TextAlign.right,
-                                            style: TextStyle(
-                                              color: CupertinoColors.systemGrey,
-                                              fontSize: context.isPhone
-                                                  ? 12.5
-                                                  : 15,
-                                              height: 1.3,
                                             ),
                                           ),
-                                        if (_details!.countries.isNotEmpty)
-                                          const SizedBox(height: 4),
-                                        // Genres & Countries Combined
-                                        Builder(
-                                          builder: (context) {
-                                            final List<String> parts = [];
-                                            if (_details!.genres.isNotEmpty) {
-                                              parts.add(
-                                                _details!.genres.join(' , '),
-                                              );
-                                            }
-                                            if (parts.isEmpty) {
-                                              return const SizedBox.shrink();
-                                            }
-
-                                            return Text(
-                                              parts.join('  •  '),
+                                          const SizedBox(height: 6),
+                                          if (_details!.countries.isNotEmpty)
+                                            Text(
+                                              _details!.countries.join(' , '),
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
                                               textAlign: TextAlign.right,
                                               style: TextStyle(
                                                 color:
@@ -799,36 +783,86 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                                 fontSize: context.isPhone
                                                     ? 12.5
                                                     : 15,
-                                                height: 1.4,
+                                                height: 1.3,
                                               ),
-                                            );
-                                          },
-                                        ),
-                                        if (_details!.languages.isNotEmpty) ...[
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            _details!.languages.join(' , '),
-                                            textAlign: TextAlign.right,
-                                            style: TextStyle(
-                                              color: CupertinoColors.systemGrey,
-                                              fontSize: context.isPhone
-                                                  ? 12.5
-                                                  : 15,
                                             ),
+                                          if (_details!.countries.isNotEmpty)
+                                            const SizedBox(height: 4),
+                                          // Genres & Countries Combined
+                                          Builder(
+                                            builder: (context) {
+                                              final List<String> parts = [];
+                                              if (_details!.genres.isNotEmpty) {
+                                                parts.add(
+                                                  _details!.genres.join(' , '),
+                                                );
+                                              }
+                                              if (parts.isEmpty) {
+                                                return const SizedBox.shrink();
+                                              }
+
+                                              return Text(
+                                                parts.join('  •  '),
+                                                textAlign: TextAlign.right,
+                                                style: TextStyle(
+                                                  color: CupertinoColors
+                                                      .systemGrey,
+                                                  fontSize: context.isPhone
+                                                      ? 12.5
+                                                      : 15,
+                                                  height: 1.4,
+                                                ),
+                                              );
+                                            },
                                           ),
+                                          if (_details!
+                                              .languages
+                                              .isNotEmpty) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              _details!.languages.join(' , '),
+                                              textAlign: TextAlign.right,
+                                              style: TextStyle(
+                                                color:
+                                                    CupertinoColors.systemGrey,
+                                                fontSize: context.isPhone
+                                                    ? 12.5
+                                                    : 15,
+                                              ),
+                                            ),
+                                          ],
                                         ],
-                                      ],
-                                    ),
-                                  ), // Close Directionality
-                                ), // Close Align
-                              ), // Close SafeArea
-                            ), // Close Container
-                          ), // Close Positioned
+                                      ),
+                                    ), // Close Directionality
+                                  ), // Close Align
+                                ), // Close SafeArea
+                              ), // Close Container
+                            ), // Close Positioned
                           Positioned(
-                            right: 14,
-                            bottom:
-                                6, // Reduced from 26 to push poster closer to description
-                            child: _buildHeaderPoster(context),
+                            left: isShooflive ? 20 : null,
+                            right: isShooflive ? 20 : 14,
+                            bottom: 6,
+                            child: isShooflive
+                                ? Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        _details!.title,
+                                        textAlign: TextAlign.center,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: AppColors.onSurface,
+                                          fontSize: 21,
+                                          fontWeight: FontWeight.bold,
+                                          height: 1.15,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      _buildHeaderPoster(context),
+                                    ],
+                                  )
+                                : _buildHeaderPoster(context),
                           ),
                           if (_isTrailerLoaded)
                             Positioned(
@@ -1058,14 +1092,21 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
   }
 
   Widget _buildHeaderPoster(BuildContext context) {
-    final posterWidth = AppSizes.detailsPosterWidth(context);
-    final posterHeight = posterWidth * 1.48;
-    final posterUrl = (_details?.imageUrl.isNotEmpty ?? false)
-        ? _details!.imageUrl
-        : widget.movie.imageUrl;
     final isShooflive =
         _details?.source == ContentSource.shooflive ||
         widget.movie.source == ContentSource.shooflive;
+    // Shooflive's centred landscape art sits under its title, not beside it.
+    final posterWidth = isShooflive
+        ? (MediaQuery.sizeOf(context).width * 0.46)
+              .clamp(160.0, 220.0)
+              .clamp(0.0, MediaQuery.sizeOf(context).width - 40.0)
+        : AppSizes.detailsPosterWidth(context);
+    final posterHeight = isShooflive
+        ? posterWidth / PosterCard.landscapeAspectRatio
+        : posterWidth * 1.48;
+    final posterUrl = (_details?.imageUrl.isNotEmpty ?? false)
+        ? _details!.imageUrl
+        : widget.movie.imageUrl;
 
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
@@ -1083,16 +1124,12 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
             ),
           ],
         ),
-        // Shooflive supplies a wide cover where FaselPlus supplies portrait
-        // posters; fill the same portrait frame instead of letterboxing it.
-        child: ColoredBox(
-          color: AppColors.surface,
-          child: AppCachedImage(
-            imageUrl: posterUrl,
-            fit: isShooflive ? BoxFit.cover : BoxFit.contain,
-            alignment: isShooflive ? Alignment.centerLeft : Alignment.center,
-          ),
-        ),
+        child: isShooflive
+            ? LandscapePosterArt(imageUrl: posterUrl)
+            : ColoredBox(
+                color: AppColors.surface,
+                child: AppCachedImage(imageUrl: posterUrl, fit: BoxFit.fill),
+              ),
       ),
     );
   }

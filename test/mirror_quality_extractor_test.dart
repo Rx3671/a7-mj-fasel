@@ -20,7 +20,7 @@ void main() {
     test('recovers every quality button from the captured player page', () {
       final map = MirrorQualityExtractor.parse(
         readFixture('mirror_player_ep1.html'),
-      );
+      ).qualities;
 
       expect(
         map.keys.toList(),
@@ -55,8 +55,9 @@ void main() {
         '<script>var a = "https://x/y/160_hd1080b_playlist.m3u8";'
         'var b = "https://x/y/155_hd720b_playlist.m3u8";'
         'var c = "https://x/y/master.m3u8";</script>',
-      );
+      ).qualities;
       expect(map.keys.toList(), ['auto', '1080p', '720p']);
+      expect(MirrorQualityExtractor.parse('<main>empty</main>').diagnostic, isNull);
       expect(map['auto'], contains('master.m3u8'));
     });
   });

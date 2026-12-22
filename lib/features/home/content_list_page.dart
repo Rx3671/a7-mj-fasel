@@ -203,6 +203,7 @@ class _ContentListPageState extends State<ContentListPage> {
             return PosterGridItem(
               imageUrl: movie.imageUrl,
               title: movie.title,
+              landscapeArtwork: movie.source == ContentSource.shooflive,
               subtitle: movie.genres.isNotEmpty ? movie.genres.first : null,
               resumePercentage: movie.resumePercentage,
               overlayButton: removeButton,

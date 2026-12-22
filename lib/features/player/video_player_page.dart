@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' hide TextStyle, Gradient;
 import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
@@ -54,6 +55,13 @@ class VideoPlayerPage extends StatefulWidget {
   final String? directStreamUrl;
   final Map<String, String> directStreamHeaders;
 
+  /// Ephemeral, pre-resolved Shooflive server/quality URLs for this episode.
+  /// Kept in memory only; not written to resume/history or shared with Fasel.
+  final List<ShoofliveServer> directStreamServers;
+
+  /// Route-local updates while other providers finish resolving. Not persisted.
+  final ValueListenable<List<ShoofliveServer>>? directStreamServerUpdates;
+
   /// Season and episode numbers of what is playing.
   ///
   /// Passed explicitly by the caller that knows them (`episodes_section`), so
@@ -76,6 +84,8 @@ class VideoPlayerPage extends StatefulWidget {
     this.isAutoNext = false,
     this.directStreamUrl,
     this.directStreamHeaders = const {},
+    this.directStreamServers = const [],
+    this.directStreamServerUpdates,
     this.season,
     this.episode,
     this.seasonEpisodes = const [],
@@ -207,6 +217,25 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   // or share them across episodes; a new resolution clears the old lease first.
   final PlaybackQualityLinks _qualityLinks = PlaybackQualityLinks();
   bool _qualityLookupAttempted = false;
+  ShoofliveServer? _activeShoofliveServer;
+  String _activeShoofliveQuality = 'تلقائي';
+
+  List<ShoofliveServer> get _shoofliveServers =>
+      widget.directStreamServerUpdates?.value ?? widget.directStreamServers;
+
+  void _onShoofliveServersChanged() {
+    if (!mounted || _isDisposed) return;
+    final selected = _activeShoofliveServer;
+    if (selected != null) {
+      for (final server in _shoofliveServers) {
+        if (server.name == selected.name && server.url == selected.url) {
+          _activeShoofliveServer = server;
+          break;
+        }
+      }
+    }
+    setState(() {});
+  }
 
   /// Label shown in the switch badge, and whether the switch failed.
   String _qualityBadgeLabel = '';
@@ -217,6 +246,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// stays true while the short "done" badge is visible, so a second pick is not
   /// silently ignored during that confirmation window.
   bool _qualitySwitching = false;
+  int _qualitySwitchId = 0;
 
   // Watch Progress throttling
   double _lastSentPosition = -1;
@@ -249,6 +279,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   @override
   void initState() {
     super.initState();
+    for (final server in _shoofliveServers) {
+      if (server.url == widget.directStreamUrl) {
+        _activeShoofliveServer = server;
+        break;
+      }
+    }
+    widget.directStreamServerUpdates?.addListener(_onShoofliveServersChanged);
     CastService().addListener(_onCastServiceChanged);
 
     // Enter portrait first: the subscription check (and its code card) happens
@@ -602,6 +639,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _showBackwardSeek = false;
     _isChangingQuality = false;
     _qualitySwitching = false;
+    ++_qualitySwitchId;
     _qualityBadgeDone = false;
     _qualityBadgeFailed = false;
     _currentQualityLabel = 'تلقائي';
@@ -1738,15 +1776,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       await controller.pause();
     } catch (e) {
       VideoLogger.log(PlayerOp.playback, 'Seek preview unavailable: $e');
-      await controller.dispose();
       if (identical(_previewController, controller)) {
         _previewController = null;
+        unawaited(controller.dispose());
       }
       if (mounted) setState(() => _previewLoading = false);
       return;
     }
     if (!mounted || !identical(_previewController, controller)) {
-      unawaited(controller.dispose());
+      // Replacement/disposal already released a stale preview controller.
       return;
     }
     setState(() => _previewLoading = false);
@@ -2463,6 +2501,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       );
     }
     _isDisposed = true; // Prevent callbacks from firing from here on
+    widget.directStreamServerUpdates?.removeListener(
+      _onShoofliveServersChanged,
+    );
     _stopAccessWatchers();
     CastService().removeListener(_onCastServiceChanged);
     if (CastService().isCasting) {

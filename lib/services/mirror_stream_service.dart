@@ -1082,17 +1082,17 @@ class MirrorStreamService {
   /// Deobfuscating a large player page is CPU-bound (hundreds of ms), so it runs
   /// on a worker isolate instead of the frame-producing one.
   Future<Map<String, String>> _parseQualitiesOffThread(String html) async {
-    if (kIsWeb) return MirrorQualityExtractor.parse(html);
+    if (kIsWeb) return MirrorQualityExtractor.parse(html).qualities;
     try {
       return await Isolate.run(
-        () => MirrorQualityExtractor.parse(html),
+        () => MirrorQualityExtractor.parse(html).qualities,
       ).timeout(
         const Duration(seconds: 10),
         onTimeout: () => const <String, String>{},
       );
     } catch (_) {
       // Isolates unavailable or crashed mid-way: do not lose the stream.
-      return MirrorQualityExtractor.parse(html);
+      return MirrorQualityExtractor.parse(html).qualities;
     }
   }
 

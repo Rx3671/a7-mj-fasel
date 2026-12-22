@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
 import 'package:fasel_plus/core/widgets/responsive_widgets.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
+import 'package:fasel_plus/core/widgets/landscape_poster_art.dart';
 
 /// Home rows and the browse grid are deliberately different sizes: rows are
 /// wider and shorter, browse keeps the artwork ratio. Explore must not change.
@@ -66,9 +67,7 @@ void main() {
     expect(row.height, closeTo(120 / AppSizes.rowPosterAspectRatio, 0.5));
   });
 
-  testWidgets('wide cover alignment is applied inside portrait poster', (
-    tester,
-  ) async {
+  testWidgets('Shooflive has a genuinely horizontal 16:9 card', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Center(
@@ -77,15 +76,84 @@ void main() {
             child: PosterCard(
               imageUrl: '',
               title: 'Shooflive',
-              imageAlignment: Alignment.centerLeft,
+              landscapeArtwork: true,
             ),
           ),
         ),
       ),
     );
-    expect(
-      tester.widget<AppCachedImage>(find.byType(AppCachedImage)).alignment,
-      Alignment.centerLeft,
+    expect(find.byType(LandscapePosterArt), findsOneWidget);
+    final images = tester.widgetList<AppCachedImage>(
+      find.byType(AppCachedImage),
     );
+    expect(images, hasLength(1));
+    expect(images.single.fit, BoxFit.cover);
+    final size = tester.getSize(find.byType(PosterCard));
+    expect(size.width, 120);
+    expect(size.height, closeTo(120 / PosterCard.landscapeAspectRatio, 0.01));
+  });
+
+  testWidgets('390dp Shooflive home row is about 150dp wide', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late double width;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            width = AppSizes.rowPosterWidth(context) * 1.1;
+            return Center(
+              child: SizedBox(
+                width: width,
+                child: const PosterCard(
+                  imageUrl: '',
+                  title: 'Shooflive',
+                  landscapeArtwork: true,
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    expect(width, inInclusiveRange(145, 155));
+    final card = tester.getSize(find.byType(PosterCard));
+    expect(card.height, closeTo(card.width * 9 / 16, 0.1));
+  });
+
+  testWidgets('390dp Shooflive grid has two compact horizontal columns', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: PosterGridSection(
+            items: [
+              PosterGridItem(
+                imageUrl: '',
+                title: 'one',
+                landscapeArtwork: true,
+              ),
+              PosterGridItem(
+                imageUrl: '',
+                title: 'two',
+                landscapeArtwork: true,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    final grid = tester.widget<GridView>(find.byType(GridView));
+    final delegate =
+        grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+    expect(delegate.crossAxisCount, 2);
+    final card = tester.getSize(find.byType(PosterCard).first);
+    expect(card.width, lessThanOrEqualTo(175));
+    expect(card.height, closeTo(card.width * 9 / 16, 0.1));
   });
 }

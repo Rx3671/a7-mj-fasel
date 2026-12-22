@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
@@ -484,6 +486,9 @@ void main() {
                     '<script id="sp-data" type="application/json">'
                         '{"servers":[{"name":"CDNPLUS","type":"iframe",'
                         '"src":"https://cdnplus.org/embed-1.html"}]}</script>',
+                  'media.example' =>
+                    '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720\nvideo/720.m3u8\n'
+                        '#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=854x480\nvideo/480.m3u8\n',
                   _ =>
                     'file: "https://media.example/master.m3u8?token=a%2Fb&exp=99";',
                 },
@@ -502,6 +507,7 @@ void main() {
         'shooof.online',
         'cdnplus.org',
         'cdnplus.buzz',
+        'media.example',
       ]);
       expect(streams, hasLength(1));
       expect(
@@ -511,6 +517,156 @@ void main() {
       expect(
         streams.single.headers['Referer'],
         'https://cdnplus.buzz/embed-1.html',
+      );
+      expect(streams.single.qualities, {
+        '720p': 'https://media.example/video/720.m3u8?token=a%2Fb&exp=99',
+        '480p': 'https://media.example/video/480.m3u8?token=a%2Fb&exp=99',
+      });
+    });
+
+    test('resolves providers concurrently without downloading segments', () async {
+      final blocked = Completer<void>();
+      final secondArrived = Completer<void>();
+      final firstPlayable = Completer<List<ShoofliveServer>>();
+      final snapshots = <List<ShoofliveServer>>[];
+      final requested = <String>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) async {
+            final path = options.uri.path;
+            requested.add(path);
+            if (options.uri.host == 'slow.example') await blocked.future;
+            if (options.uri.host == 'fast.example') secondArrived.complete();
+            final body = switch (options.uri.host) {
+              'shooflive.watch' =>
+                '<iframe src="https://shooof.online/play/episode"></iframe>',
+              'shooof.online' =>
+                '<script id="sp-data" type="application/json">'
+                    '{"servers":[{"name":"Slow","src":"https://slow.example/embed"},'
+                    '{"name":"Fast","src":"https://fast.example/embed"}]}</script>',
+              'slow.example' => 'file: "https://media.example/slow.m3u8";',
+              'fast.example' => 'file: "https://media.example/fast.mp4";',
+              _ => '#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=1280x720\n720.m3u8\n',
+            };
+            handler.resolve(
+              Response<String>(
+                requestOptions: options,
+                statusCode: 200,
+                data: body,
+              ),
+            );
+          },
+        ),
+      );
+      final resolution = ShoofliveService(dio: dio).fetchPlaybackServers(
+        'https://shooflive.watch/episode/test/servers/',
+        onProgress: (servers) {
+          snapshots.add(servers);
+          if (!firstPlayable.isCompleted) firstPlayable.complete(servers);
+        },
+      );
+      await secondArrived.future.timeout(const Duration(seconds: 2));
+      final early = await firstPlayable.future.timeout(
+        const Duration(seconds: 2),
+      );
+      expect(early.map((server) => server.name), ['Fast']);
+      expect(() => early.add(early.first), throwsUnsupportedError);
+      expect(
+        blocked.isCompleted,
+        isFalse,
+        reason: 'fast provider started before slow response',
+      );
+      blocked.complete();
+      final servers = await resolution;
+      expect(servers.map((server) => server.name), ['Slow', 'Fast']);
+      expect(snapshots.last.map((server) => server.name), ['Slow', 'Fast']);
+      expect(snapshots.last.first.qualities.keys, ['720p']);
+      expect(early.map((server) => server.name), ['Fast']);
+      expect(servers.first.qualities.keys, ['720p']);
+      expect(servers.last.url, endsWith('.mp4'));
+      expect(requested.where((path) => path.endsWith('.m3u8')).length, 1);
+      expect(
+        requested.any((path) => path.endsWith('.ts') || path.endsWith('.m4s')),
+        isFalse,
+      );
+    });
+
+    test('keeps adaptive master separate from fixed renditions', () async {
+      final dio = Dio();
+      final requestedHosts = <String>[];
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (options, handler) {
+            requestedHosts.add(options.uri.host);
+            final body = switch (options.uri.host) {
+              'shooflive.watch' =>
+                '<iframe src="https://provider.example/embed"></iframe>',
+              'provider.example' =>
+                '''
+            <button class="hd_btn" data-url="https://media.example/master.m3u8?sig=sample">auto</button>
+            <button class="hd_btn" data-url="https://media.example/720p.m3u8?sig=sample">720p</button>
+          ''',
+              _ =>
+                '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1500000,RESOLUTION=1280x720\n720p.m3u8\n',
+            };
+            handler.resolve(
+              Response<String>(
+                requestOptions: options,
+                statusCode: 200,
+                data: body,
+              ),
+            );
+          },
+        ),
+      );
+      final servers = await ShoofliveService(
+        dio: dio,
+      ).fetchPlaybackServers('https://shooflive.watch/episode/demo/servers/');
+      expect(servers, hasLength(1));
+      expect(
+        servers.single.url,
+        'https://media.example/master.m3u8?sig=sample',
+      );
+      expect(servers.single.qualities, {
+        '720p': 'https://media.example/720p.m3u8?sig=sample',
+      });
+      expect(requestedHosts, [
+        'shooflive.watch',
+        'provider.example',
+        'media.example',
+      ]);
+    });
+
+    test('preserves own variant queries and excludes unsafe and ad URLs', () {
+      final variants = ShoofliveService.parseHlsVariants('''
+#EXTM3U
+#EXT-X-STREAM-INF:RESOLUTION=1280x720
+720.m3u8?sig=individual
+#EXT-X-STREAM-INF:RESOLUTION=854x480
+https://other.example/480.m3u8
+#EXT-X-STREAM-INF:RESOLUTION=640x360
+http://unsafe.example/360.m3u8
+#EXT-X-STREAM-INF:RESOLUTION=426x240
+https://localhost/240.m3u8
+''', masterUri: Uri.parse('https://media.example/master.m3u8?sig=master'));
+      expect(variants, {
+        '720p': 'https://media.example/720.m3u8?sig=individual',
+        '480p': 'https://other.example/480.m3u8',
+      });
+      final servers = ShoofliveService.parseProviderServers('''
+<script id="sp-data" type="application/json">{"servers":[
+{"name":"إعلان Sponsored","src":"https://ads.example/embed"},
+{"name":"MP4","src":"https://provider.example/mp4"}
+]}</script>
+''', pageUri: Uri.parse('https://shooof.online/play/demo'));
+      expect(servers.map((server) => server.name), ['MP4']);
+      expect(
+        ShoofliveService.parseLabeledSources('''
+file: "https://media.example/video.mp4?sig=sample", label: "720p",
+file: "http://unsafe.example/video.m3u8", label: "Auto",
+''', pageUri: Uri.parse('https://provider.example/embed')),
+        {'720p': 'https://media.example/video.mp4?sig=sample'},
       );
     });
 
@@ -556,8 +712,10 @@ void main() {
       );
     });
 
-    test('filters live-style upcoming shows and episode trailers', () {
-      final catalogue = ShoofliveService.parseTurkishSeriesPage('''
+    test(
+      'keeps explicit episode announcements but excludes generic trailers',
+      () {
+        final catalogue = ShoofliveService.parseTurkishSeriesPage('''
         <article class="postEp"><a href="/series/active/" title="مسلسل أشرف تيك">
           <img src="https://s1.shooflive.cyou/wp-content/uploads/cover.webp">
           مسلسل أشرف تيك
@@ -566,14 +724,20 @@ void main() {
           قريباً مسلسل إيجدرهان
         </a></article>
       ''', pageUri: Uri.parse('$base/turkish-series/'));
-      expect(catalogue, hasLength(1));
-      expect(catalogue.single.imageUrl, '$base/wp-content/uploads/cover.webp');
+        expect(catalogue, hasLength(1));
+        expect(
+          catalogue.single.imageUrl,
+          '$base/wp-content/uploads/cover.webp',
+        );
 
-      final details = ShoofliveService.parseSeriesDetails('''
+        final details = ShoofliveService.parseSeriesDetails('''
         <main><div class="info"><h1>مسلسل أشرف تيك</h1>
           <div class="story">قصة المسلسل</div></div>
           <article><a href="/episode/trailer/" title="الحلقة 2 مترجمة">
             إعلان حلقة 2 مسلسل أشرف تيك الحلقة 2 مترجمة
+          </a></article>
+          <article><a href="/episode/generic-promo/" title="الحلقة 3 مترجمة">
+            برومو الحلقة 3 مترجمة
           </a></article>
           <article><a href="/episode/first/" title="الحلقة 1 مترجمة">
             <img data-src="/posters/first.webp"
@@ -582,10 +746,17 @@ void main() {
           </a></article>
         </main>
       ''', pageUri: Uri.parse('$base/series/active/'));
-      expect(details?.episodes, hasLength(1));
-      expect(details?.episodes.single.imageUrl, '$base/posters/first.webp');
-      expect(details?.episodes.single.watchUrl, '$base/episode/first/servers/');
-    });
+        expect(details?.episodes, hasLength(2));
+        expect(details?.episodes.first.title, 'إعلان الحلقة 2 مترجمة');
+        expect(
+          details?.episodes.first.watchUrl,
+          '$base/episode/trailer/servers/',
+        );
+        expect(details?.episodes.last.title, 'الحلقة 1 مترجمة');
+        expect(details?.episodes.last.imageUrl, '$base/posters/first.webp');
+        expect(details?.episodes.last.watchUrl, '$base/episode/first/servers/');
+      },
+    );
 
     test('rejects non-Shooflive URL hosts and non-HTTPS URLs', () {
       expect(

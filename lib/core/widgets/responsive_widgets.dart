@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
+import 'package:fasel_plus/core/widgets/landscape_poster_art.dart';
 import 'package:fasel_plus/core/extensions/layout_extension.dart';
 
 // Compiled once — poster titles are cleaned for every visible card, and these
@@ -40,8 +41,10 @@ class PosterCard extends StatelessWidget {
   final VoidCallback? onTap;
   final bool showTitle;
 
-  /// Controls where a landscape cover is cropped inside a portrait frame.
-  final Alignment imageAlignment;
+  /// Shooflive uses a real horizontal card rather than a portrait letterbox.
+  final bool landscapeArtwork;
+
+  static const double landscapeAspectRatio = 16 / 9;
 
   /// Frame ratio for this card.
   ///
@@ -58,7 +61,7 @@ class PosterCard extends StatelessWidget {
     this.overlayButton,
     this.onTap,
     this.showTitle = false,
-    this.imageAlignment = Alignment.center,
+    this.landscapeArtwork = false,
     this.ratio = AppSizes.posterAspectRatio,
   });
 
@@ -91,7 +94,7 @@ class PosterCard extends StatelessWidget {
     final episodeStr = parseEpisode(title);
     final cleanTitle = cleanSeriesTitle(title);
     return AspectRatio(
-      aspectRatio: ratio,
+      aspectRatio: landscapeArtwork ? landscapeAspectRatio : ratio,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(
           4.0,
@@ -122,19 +125,17 @@ class PosterCard extends StatelessWidget {
               return Stack(
                 fit: StackFit.expand,
                 children: [
-                  // Poster Image.
-                  //
-                  // Cover fills the portrait frame, and landscape artwork is cropped
-                  // using imageAlignment. The surface
-                  // behind only shows while the image loads or if it fails.
-                  ColoredBox(
-                    color: AppColors.surface,
-                    child: AppCachedImage(
-                      imageUrl: imageUrl,
-                      fit: BoxFit.cover,
-                      alignment: imageAlignment,
+                  // Shooflive artwork fills the horizontal card.
+                  if (landscapeArtwork)
+                    LandscapePosterArt(imageUrl: imageUrl)
+                  else
+                    ColoredBox(
+                      color: AppColors.surface,
+                      child: AppCachedImage(
+                        imageUrl: imageUrl,
+                        fit: BoxFit.cover,
+                      ),
                     ),
-                  ),
 
                   // Top-Left Season Mark
                   if (seasonStr != null)
@@ -320,16 +321,28 @@ class PosterGridSection extends StatelessWidget {
             : width >= 600
             ? 18.0
             : 14.0;
-        final availableWidth = width - hPadding * 2;
-        final targetWidth = AppSizes.posterWidth(context);
-        final crossAxisCount = width < 600
+        final landscapeOnly =
+            items.isNotEmpty && items.every((item) => item.landscapeArtwork);
+        final effectivePadding = landscapeOnly && width < 600 ? 20.0 : hPadding;
+        final availableWidth = width - effectivePadding * 2;
+        final targetWidth = landscapeOnly
+            ? AppSizes.rowPosterWidth(context) * 1.25
+            : AppSizes.posterWidth(context);
+        final crossAxisCount = landscapeOnly
+            ? ((availableWidth + spacing) / (targetWidth + spacing))
+                  .floor()
+                  .clamp(2, 999)
+            : width < 600
             ? 3
             : ((availableWidth + spacing) / (targetWidth + spacing))
                   .floor()
                   .clamp(1, 999);
 
         return Padding(
-          padding: EdgeInsetsDirectional.only(start: hPadding, end: hPadding),
+          padding: EdgeInsetsDirectional.only(
+            start: effectivePadding,
+            end: effectivePadding,
+          ),
           child: GridView.builder(
             padding: EdgeInsets.zero,
             shrinkWrap: shrinkWrap,
@@ -339,17 +352,33 @@ class PosterGridSection extends StatelessWidget {
               crossAxisCount: crossAxisCount,
               crossAxisSpacing: spacing,
               mainAxisSpacing: spacing,
-              childAspectRatio: AppSizes.posterAspectRatio,
+              childAspectRatio: landscapeOnly
+                  ? PosterCard.landscapeAspectRatio
+                  : AppSizes.posterAspectRatio,
             ),
             itemBuilder: (context, index) {
               final item = items[index];
-              return PosterCard(
+              final card = PosterCard(
                 imageUrl: item.imageUrl,
                 title: item.title,
                 subtitle: item.subtitle,
                 resumePercentage: item.resumePercentage,
                 overlayButton: item.overlayButton,
                 onTap: item.onTap,
+                landscapeArtwork: item.landscapeArtwork,
+              );
+              if (!item.landscapeArtwork || landscapeOnly) return card;
+              // Preserve FaselPlus tracks in mixed feeds while giving Shooflive
+              // a genuinely horizontal painted and tappable card.
+              return LayoutBuilder(
+                builder: (context, slot) => Align(
+                  alignment: Alignment.topCenter,
+                  child: SizedBox(
+                    width: slot.maxWidth,
+                    height: slot.maxWidth / PosterCard.landscapeAspectRatio,
+                    child: card,
+                  ),
+                ),
               );
             },
           ),
@@ -367,6 +396,7 @@ class PosterGridItem {
   final double? resumePercentage;
   final Widget? overlayButton;
   final VoidCallback? onTap;
+  final bool landscapeArtwork;
 
   const PosterGridItem({
     required this.imageUrl,
@@ -375,6 +405,7 @@ class PosterGridItem {
     this.resumePercentage,
     this.overlayButton,
     this.onTap,
+    this.landscapeArtwork = false,
   });
 }
 

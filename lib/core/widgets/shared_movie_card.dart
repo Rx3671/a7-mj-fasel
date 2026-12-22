@@ -196,10 +196,13 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
     }
 
     // Calculate width when sizing constraint exists (e.g. inside horizontal lists)
+    final isShooflive = widget.movie.source == ContentSource.shooflive;
     final double? targetWidth =
         widget.customWidth ??
         (widget.customHeight != null
-            ? widget.customHeight! / AppSizes.posterAspectRatio
+            ? isShooflive
+                  ? widget.customHeight! * PosterCard.landscapeAspectRatio
+                  : widget.customHeight! / AppSizes.posterAspectRatio
             : null);
 
     Widget card = PosterCard(
@@ -210,9 +213,7 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
       subtitle: subtitleText,
       showTitle: widget.showTitleOverlay,
       ratio: widget.ratio ?? AppSizes.posterAspectRatio,
-      imageAlignment: widget.movie.source == ContentSource.shooflive
-          ? Alignment.centerLeft
-          : Alignment.center,
+      landscapeArtwork: widget.movie.source == ContentSource.shooflive,
       resumePercentage: widget.movie.resumePercentage,
       overlayButton: removeButton,
       onTap: () {
