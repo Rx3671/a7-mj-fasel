@@ -67,6 +67,29 @@ void main() {
     expect(movie.dataEpisode, 'الموسم 3 - الحلقة 11');
   });
 
+  test('person-page Card-item markup yields filmography works', () {
+    final doc = parser.parse('''
+      <div class="Card-item movie-poster has-bottom-details">
+        <div class="card-visible">
+          <a href="/title/294707">
+            <div class="back-title"><div><div><h1>By Design</h1></div></div></div>
+            <div class="image-background" style="background-image: url(https://imgcdn.faselplus.ac/poster/medium/poster.jpg);"></div>
+          </a>
+        </div>
+        <div class="card-bottom">
+          <h1 class="title"><a href="/title/294707">By Design</a></h1>
+          <div class="playnow-button"><a href="/watch/294707">مشاهدة الآن</a></div>
+        </div>
+      </div>
+    ''');
+
+    final works = HtmlParser.parseMovies(doc);
+    expect(works, hasLength(1));
+    expect(works.single.title, 'By Design');
+    expect(works.single.contentUrl, '/title/294707');
+    expect(works.single.imageUrl, contains('/poster.jpg'));
+  });
+
   test('a plain title page stays untyped', () {
     final doc = parser.parse(card('/movie/spider-man-brand-new-day'));
     final movies = HtmlParser.parseMovies(doc);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
@@ -48,6 +49,8 @@ class _EpisodesSectionState extends State<EpisodesSection> {
   List<Episode> _currentEpisodes = [];
   bool _isLoadingEpisodes = false;
   int _seasonLoadId = 0;
+  int _viewCountsLoadId = 0;
+  Map<int, int> _seasonViewCounts = const {};
   final Set<String> _loadingDownloads = {};
   final ScrollController _scrollController = ScrollController();
   String? _highlightEpisodeUrl;
@@ -78,12 +81,53 @@ class _EpisodesSectionState extends State<EpisodesSection> {
       _scheduleScrollToHighlight();
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {});
+    if (widget.details.seasons.isNotEmpty &&
+        widget.details.source != ContentSource.shooflive) {
+      unawaited(_loadSeasonViewCounts());
+    }
   }
+
+  Future<void> _loadSeasonViewCounts() async {
+    final requestId = ++_viewCountsLoadId;
+    try {
+      final counts = await widget.service.fetchMirrorSeasonViewCounts(
+        widget.details.title,
+      );
+      if (!mounted || requestId != _viewCountsLoadId || counts.isEmpty) return;
+      setState(() => _seasonViewCounts = counts);
+    } catch (_) {
+      // Mirror-only metadata must never block the FaselPlus episode selector.
+    }
+  }
+
+  int? _viewCountFor(Season season, int index) {
+    final number = MirrorStreamService.seasonNumberForLabel(season.name, index);
+    return number < 1 ? null : _seasonViewCounts[number];
+  }
+
+  int? get _selectedSeasonViewCount {
+    final seasons = widget.details.seasons;
+    for (var index = 0; index < seasons.length; index++) {
+      if (seasons[index].id == _selectedSeasonId) {
+        return _viewCountFor(seasons[index], index);
+      }
+    }
+    return null;
+  }
+
+  static String _formatViewCount(int count) => count
+      .toString()
+      .replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '٬');
 
   @override
   void didUpdateWidget(covariant EpisodesSection oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.details.title != widget.details.title &&
+        widget.details.seasons.isNotEmpty &&
+        widget.details.source != ContentSource.shooflive) {
+      _seasonViewCounts = const {};
+      unawaited(_loadSeasonViewCounts());
+    }
     final incoming = widget.initialSeasonId;
     if (incoming != null &&
         incoming != _selectedSeasonId &&
@@ -875,6 +919,48 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                                                           ),
                                                         ),
                                                       ),
+                                                      if (_viewCountFor(
+                                                            season,
+                                                            widget
+                                                                .details
+                                                                .seasons
+                                                                .indexOf(
+                                                                  season,
+                                                                ),
+                                                          )
+                                                          case final viewCount?) ...[
+                                                        const SizedBox(
+                                                          width: 8,
+                                                        ),
+                                                        Row(
+                                                          mainAxisSize:
+                                                              MainAxisSize.min,
+                                                          children: [
+                                                            const Icon(
+                                                              CupertinoIcons
+                                                                  .eye,
+                                                              color: Colors
+                                                                  .white54,
+                                                              size: 13,
+                                                            ),
+                                                            const SizedBox(
+                                                              width: 4,
+                                                            ),
+                                                            Text(
+                                                              _formatViewCount(
+                                                                viewCount,
+                                                              ),
+                                                              style: const TextStyle(
+                                                                color: Colors
+                                                                    .white70,
+                                                                fontSize: 11.5,
+                                                                fontFamily:
+                                                                    'ThmanyahSans',
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ],
                                                       if (isSelected) ...[
                                                         const SizedBox(
                                                           width: 8,
@@ -979,6 +1065,24 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                               fontFamily: 'ThmanyahSans',
                             ),
                           ),
+                          if (_selectedSeasonViewCount
+                              case final viewCount?) ...[
+                            const SizedBox(width: 8),
+                            const Icon(
+                              CupertinoIcons.eye,
+                              color: Colors.white70,
+                              size: 13,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _formatViewCount(viewCount),
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 11,
+                                fontFamily: 'ThmanyahSans',
+                              ),
+                            ),
+                          ],
                           SizedBox(width: isLandscape ? 6.0 : 8.0),
                           Icon(
                             CupertinoIcons.chevron_down,

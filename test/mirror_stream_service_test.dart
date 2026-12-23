@@ -2,6 +2,8 @@ import 'package:fasel_plus/services/mirror_stream_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('MirrorStreamService - parsing', () {
     test('season six is selected by its label on a reversed list', () {
       expect(MirrorStreamService.seasonNumberForLabel('الموسم السادس', 0), 6);
@@ -44,12 +46,8 @@ void main() {
     test('different episodes of the same show give different markers', () {
       // The bug this covers: every episode resolved to episode 1, so the mirror
       // cache served the first episode for whichever one was opened.
-      final e1 = MirrorStreamService.parseEpisodeMarkers(
-        'الحلقة 1',
-      );
-      final e3 = MirrorStreamService.parseEpisodeMarkers(
-        'الحلقة 3',
-      );
+      final e1 = MirrorStreamService.parseEpisodeMarkers('الحلقة 1');
+      final e3 = MirrorStreamService.parseEpisodeMarkers('الحلقة 3');
       expect(e1.episode, 1);
       expect(e3.episode, 3);
       expect(e1.episode, isNot(e3.episode));
@@ -87,7 +85,9 @@ void main() {
 
         if (qualities == null) {
           // ignore: avoid_print
-          print('SKIP: mirror unavailable from this network (challenge/offline)');
+          print(
+            'SKIP: mirror unavailable from this network (challenge/offline)',
+          );
           return;
         }
 
@@ -97,8 +97,55 @@ void main() {
           expect(url, startsWith('https://'));
           expect(url, contains('.m3u8'));
         }
+        // Never emit client-bound signed CDN URLs into CI/test logs.
         // ignore: avoid_print
-        print('LIVE QUALITIES: $qualities');
+        print('LIVE QUALITY LABELS: ${qualities.keys.join(', ')}');
+      },
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
+
+    test(
+      'resolves The Mentalist season 1 episode 2 and extracts HLS qualities',
+      () async {
+        final qualities = await MirrorStreamService().resolveQualities(
+          title: 'The Mentalist',
+          isSeries: true,
+          seasonNumber: 1,
+          episodeNumber: 2,
+        );
+
+        if (qualities == null) {
+          // The mirror may challenge this network; the resolver must degrade
+          // cleanly rather than return a malformed link or throw.
+          // ignore: avoid_print
+          print('SKIP: FaselHD mirror unavailable from this network');
+          return;
+        }
+
+        expect(qualities.keys, containsAll(['auto', '1080p', '720p', '360p']));
+        for (final url in qualities.values) {
+          expect(Uri.tryParse(url)?.scheme, 'https');
+          expect(url, contains('.m3u8'));
+        }
+      },
+      timeout: const Timeout(Duration(minutes: 3)),
+    );
+
+    test(
+      'scrapes per-season view counts for The Mentalist or degrades cleanly',
+      () async {
+        final counts = await MirrorStreamService().fetchSeasonViewCounts(
+          'The Mentalist',
+        );
+        if (counts.isEmpty) {
+          // FaselHD may challenge automated HTTP clients from this network.
+          // ignore: avoid_print
+          print('SKIP: FaselHD season metadata unavailable from this network');
+          return;
+        }
+
+        expect(counts[1], greaterThan(0));
+        expect(counts.keys, containsAll([1, 2, 3, 4, 5, 6, 7]));
       },
       timeout: const Timeout(Duration(minutes: 3)),
     );
@@ -112,12 +159,15 @@ void main() {
         );
         if (qualities == null) {
           // ignore: avoid_print
-          print('SKIP: mirror unavailable from this network (challenge/offline)');
+          print(
+            'SKIP: mirror unavailable from this network (challenge/offline)',
+          );
           return;
         }
         expect(qualities, isNotEmpty);
+        // Never emit client-bound signed CDN URLs into CI/test logs.
         // ignore: avoid_print
-        print('LIVE MOVIE QUALITIES: $qualities');
+        print('LIVE MOVIE QUALITY LABELS: ${qualities.keys.join(', ')}');
       },
       timeout: const Timeout(Duration(minutes: 3)),
     );

@@ -922,6 +922,10 @@ class FaselService extends BaseService {
     String? referer,
   }) => _mirror.streamRequestHeaders(page, referer: referer);
 
+  /// Season view counts from the FaselHD mirror, keyed by season number.
+  Future<Map<int, int>> fetchMirrorSeasonViewCounts(String title) =>
+      _mirror.fetchSeasonViewCounts(title);
+
   /// Fresh signature for one item, without the search/series/episode chain.
   ///
   /// The signature inside a stream URL carries the client IP and dies after six

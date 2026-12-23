@@ -1075,6 +1075,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       return;
     }
 
+    if (_retryNextShoofliveServer()) return;
+
     _errorHandled = true;
     _stallTimer?.cancel();
     setState(() {
@@ -1133,12 +1135,49 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // which is why the retry button succeeds when the first open did not.
     if (_scheduleAutoRetry(_loadId)) return;
 
+    if (_retryNextShoofliveServer()) return;
+
     _stallTimer?.cancel();
     setState(() {
       _isLoading = false;
       _hasError = true;
       _errorMessage = _errorText(null);
     });
+  }
+
+  /// Try the next unvisited Shooflive provider after the current one fails.
+  ///
+  /// Unlike FaselHD signed links, Shooflive's providers have no common renewal
+  /// endpoint. Selecting another independently resolved provider is the bounded
+  /// recovery for an HTTP refusal, unavailable host, or unsupported media.
+  bool _retryNextShoofliveServer() {
+    if (widget.directStreamUrl == null) return false;
+    final selected = _activeShoofliveServer;
+    if (selected == null) return false;
+    for (final server in _shoofliveServers) {
+      if (server.name == selected.name && server.url == selected.url) continue;
+      final url = _activeShoofliveQuality == 'تلقائي'
+          ? server.url
+          : server.qualities[_activeShoofliveQuality] ?? server.url;
+      if (url.isEmpty || _playbackRecovery.wasAttempted(
+        url,
+        _playbackRecovery.generation,
+      )) {
+        continue;
+      }
+      _activeShoofliveServer = server;
+      _errorHandled = true;
+      _stallTimer?.cancel();
+      VideoLogger.log(
+        PlayerOp.network,
+        'Shooflive provider refused stream; trying another provider',
+      );
+      unawaited(
+        _initializePlayer(url, _loadId, headers: server.headers),
+      );
+      return true;
+    }
+    return false;
   }
 
   /// Failure text for the error screen.

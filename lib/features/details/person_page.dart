@@ -120,15 +120,16 @@ class _PersonPageState extends State<PersonPage> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: const Color(0xFF121212),
+        backgroundColor: AppColors.background,
         extendBodyBehindAppBar: true,
         appBar: AppBar(
           automaticallyImplyLeading: false,
-          title: Text(
-            widget.person.realName,
-            style: const TextStyle(
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
+          title: const Text(
+            'الملف الفني',
+            style: TextStyle(
+              fontFamily: 'ThmanyahSans',
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
               fontSize: 16,
             ),
           ),
@@ -152,38 +153,57 @@ class _PersonPageState extends State<PersonPage> {
                   slivers: [
                     // Person Header
                     SliverToBoxAdapter(child: _buildPersonHeader()),
-                    // Works Title
-                    const SliverToBoxAdapter(
+                    // Filmography heading and result count
+                    SliverToBoxAdapter(
                       child: Padding(
-                        padding: EdgeInsets.fromLTRB(16, 16, 16, 12),
-                        child: Text(
-                          'أعماله/اعمالها:',
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                          ),
+                        padding: const EdgeInsets.fromLTRB(20, 20, 20, 14),
+                        child: Row(
+                          children: [
+                            const Text(
+                              'الأعمال',
+                              style: TextStyle(
+                                color: AppColors.textPrimary,
+                                fontFamily: 'ThmanyahSans',
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceElevated,
+                                borderRadius: BorderRadius.circular(99),
+                              ),
+                              child: Text(
+                                '${_works.length}',
+                                style: const TextStyle(
+                                  color: AppColors.primary,
+                                  fontFamily: 'ThmanyahSans',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const Spacer(),
+                            if (_works.isNotEmpty)
+                              const Icon(
+                                CupertinoIcons.film,
+                                color: AppColors.textMuted,
+                                size: 18,
+                              ),
+                          ],
                         ),
                       ),
                     ),
-                    // Works Grid
+                    // Works Grid or a retryable empty state
                     SliverPadding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),
                       sliver: _works.isEmpty
-                          ? const SliverToBoxAdapter(
-                              child: Center(
-                                child: Padding(
-                                  padding: EdgeInsets.all(32),
-                                  child: Text(
-                                    'لا توجد أعمال متاحة',
-                                    style: TextStyle(
-                                      color: Colors.white60,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            )
+                          ? SliverToBoxAdapter(child: _buildEmptyState())
                           : SliverGrid(
                               gridDelegate:
                                   SliverGridDelegateWithFixedCrossAxisCount(
@@ -191,7 +211,8 @@ class _PersonPageState extends State<PersonPage> {
                                         MediaQuery.of(context).size.width < 600
                                         ? 3
                                         : 5,
-                                    childAspectRatio: AppSizes.posterAspectRatio,
+                                    childAspectRatio:
+                                        AppSizes.posterAspectRatio,
                                     crossAxisSpacing: 10,
                                     mainAxisSpacing: 10,
                                   ),
@@ -218,52 +239,170 @@ class _PersonPageState extends State<PersonPage> {
     );
   }
 
-  Widget _buildPersonHeader() {
+  Widget _buildEmptyState() {
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-      child: Column(
-        children: [
-          // Person Image (Centered, Bigger)
-          Container(
-            width: 180,
-            height: 180,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              color: Colors.grey[800],
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.4),
-                  blurRadius: 12,
-                  offset: const Offset(0, 6),
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 48),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Column(
+          children: [
+            const Icon(CupertinoIcons.film, color: AppColors.primary, size: 30),
+            const SizedBox(height: 12),
+            const Text(
+              'لم تظهر الأعمال بعد',
+              style: TextStyle(
+                color: AppColors.textPrimary,
+                fontFamily: 'ThmanyahSans',
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'أعد المحاولة لجلب قائمة الأفلام والمسلسلات.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontFamily: 'ThmanyahSans',
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: _isLoading ? null : () => _loadWorks(),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.black,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 10,
                 ),
-              ],
+              ),
+              icon: const Icon(CupertinoIcons.arrow_clockwise, size: 16),
+              label: const Text(
+                'إعادة المحاولة',
+                style: TextStyle(
+                  fontFamily: 'ThmanyahSans',
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
-            clipBehavior: Clip.antiAlias,
-            child: widget.person.imageUrl.isNotEmpty
-                ? AppCachedImage(
-                    imageUrl: widget.person.imageUrl,
-                    fit: BoxFit.cover,
-                  )
-                : const Icon(Icons.person, color: Colors.white24, size: 56),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPersonHeader() {
+    final compact = MediaQuery.of(context).size.width < 600;
+    final portraitSize = compact ? 116.0 : 142.0;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 4),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.fromLTRB(18, 24, 18, 20),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: [AppColors.surfaceElevated, AppColors.surface],
           ),
-          const SizedBox(height: 16),
-          // Real Name (Yellow)
-          Text(
-            widget.person.realName,
-            style: const TextStyle(
-              color: Color(0xFFFFC107),
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: AppColors.border),
+        ),
+        child: Column(
+          children: [
+            Container(
+              width: portraitSize,
+              height: portraitSize,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(
+                  color: AppColors.primary.withValues(alpha: 0.62),
+                  width: 1.5,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: AppColors.primary.withValues(alpha: 0.12),
+                    blurRadius: 24,
+                    offset: const Offset(0, 8),
+                  ),
+                ],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: widget.person.imageUrl.isNotEmpty
+                  ? AppCachedImage(
+                      imageUrl: widget.person.imageUrl,
+                      fit: BoxFit.cover,
+                      width: portraitSize,
+                      height: portraitSize,
+                    )
+                  : const Icon(
+                      CupertinoIcons.person_crop_square,
+                      color: AppColors.textMuted,
+                      size: 52,
+                    ),
             ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 8),
-          // Works count
-          Text(
-            '${_works.length} عمل',
-            style: TextStyle(color: Colors.grey[400], fontSize: 13),
-          ),
-        ],
+            const SizedBox(height: 18),
+            Text(
+              widget.person.realName,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.textPrimary,
+                fontFamily: 'ThmanyahSans',
+                fontSize: 24,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            if (widget.person.characterName.trim().isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                widget.person.characterName,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontFamily: 'ThmanyahSans',
+                  fontSize: 13,
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+              decoration: BoxDecoration(
+                color: AppColors.background.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(99),
+                border: Border.all(color: AppColors.border),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    CupertinoIcons.film,
+                    color: AppColors.primary,
+                    size: 14,
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    '${_works.length} عمل',
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontFamily: 'ThmanyahSans',
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

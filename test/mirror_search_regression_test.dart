@@ -53,13 +53,19 @@ void main() {
   test('reads season links and episode labels from DOM data', () {
     final seasons = MirrorStreamService.parseSeasonLinks('''
       <div class='seasonDiv active' onclick='window.location.href = "/catalog/الموسم-السادس"'>
+        <div class='seasonMeta'>
+          <span><i class='fa fa-star'></i> 8.1</span>
+          <span><i class='fa fa-eye'></i> 264٬922</span>
+        </div>
         <div class='title'><span>موسم ٦</span></div>
       </div>
       <div class='seasonDiv'><a href='/catalog/الموسم-الثاني'>
+        <div class='seasonMeta'><span><i class='fa fa-eye'></i> 160٬297</span></div>
         <div class='title'>الموسم الثاني</div></a>
       </div>
     ''', base);
     expect(seasons.map((e) => e.number), [6, 2]);
+    expect(seasons.map((e) => e.viewCount), [264922, 160297]);
     final episodes = MirrorStreamService.parseEpisodeLinks('''
       <div id='epAll'>
         <a href='/custom/entry'><span>الحلقة ١٢</span></a>

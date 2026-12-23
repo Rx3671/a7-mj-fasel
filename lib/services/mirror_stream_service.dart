@@ -60,8 +60,14 @@ class MirrorSeasonLink {
   final String url;
   final String label;
   final int? number;
+  final int? viewCount;
 
-  const MirrorSeasonLink({required this.url, required this.label, this.number});
+  const MirrorSeasonLink({
+    required this.url,
+    required this.label,
+    this.number,
+    this.viewCount,
+  });
 }
 
 typedef _MirrorPlayback = ({
@@ -501,6 +507,50 @@ class MirrorStreamService {
 
   Future<String?> mintPageFor(String streamUrl) async =>
       _mintRegistry.playerPageFor(streamUrl);
+
+  /// Scrapes season view counts from the mirror's series overview cards.
+  ///
+  /// Counts are keyed by explicit season number, never card order, because the
+  /// site often renders newest seasons first. Returns an empty map on a mirror
+  /// challenge or unavailable page; the caller can keep the catalogue UI intact.
+  Future<Map<int, int>> fetchSeasonViewCounts(String title) async {
+    if (title.trim().isEmpty || _isCoolingDown) return const {};
+    try {
+      final remote = await _remoteBase;
+      final automatic = remote == null || _isGatewayHost(remote);
+      if (!automatic) {
+        _base = remote;
+      } else if (!_discoveryDone && !await _discover(firstSeed: remote)) {
+        return const {};
+      }
+
+      final result = await _findContentPage(
+        _searchQuery(title),
+        isSeries: true,
+        fetchPage: (term, page) => _search(term, page: page),
+      );
+      final seriesUrl = result.match?.url;
+      if (seriesUrl == null || seriesUrl.isEmpty) return const {};
+
+      final html = await _fetchHtml(seriesUrl, referer: '$_base/');
+      if (html == null) return const {};
+      final counts = <int, int>{};
+      for (final season in _parseSeasonLinks(html)) {
+        final number = season.number;
+        final count = season.viewCount;
+        if (number != null && number > 0 && count != null) {
+          counts[number] = count;
+        }
+      }
+      return Map.unmodifiable(counts);
+    } catch (error) {
+      AppLogger.warning(
+        'Mirror',
+        'Season view-count scrape failed (${error.runtimeType})',
+      );
+      return const {};
+    }
+  }
 
   Future<Map<String, String>?> resolveQualities({
     required String title,
@@ -2258,7 +2308,20 @@ class MirrorStreamService {
           rtlLabelOrder(label)?.first ??
           _arabicNumber(label) ??
           _markersFromUrl(url).season;
-      seasons.add(MirrorSeasonLink(url: url, label: label, number: number));
+      int? viewCount;
+      for (final span in tile.querySelectorAll('span')) {
+        if (span.querySelector('i.fa-eye') == null) continue;
+        viewCount = _parseViewCount(span.text);
+        break;
+      }
+      seasons.add(
+        MirrorSeasonLink(
+          url: url,
+          label: label,
+          number: number,
+          viewCount: viewCount,
+        ),
+      );
     }
     return seasons;
   }
@@ -2620,6 +2683,17 @@ class MirrorStreamService {
     final ten = parts.last;
     if (unit >= 1 && unit <= 9 && ten >= 10 && ten <= 90) return unit + ten;
     return null;
+  }
+
+  /// Parses plain or localized view counts such as `264٬922` and `٢٦٤٬٩٢٢`.
+  static int? _parseViewCount(String raw) {
+    final western = raw.replaceAllMapped(RegExp(r'[٠-٩۰-۹]'), (match) {
+      final code = match.group(0)!.codeUnitAt(0);
+      final value = code >= 0x06f0 ? code - 0x06f0 : code - 0x0660;
+      return String.fromCharCode(0x30 + value);
+    });
+    final digits = western.replaceAll(RegExp(r'[^0-9]'), '');
+    return digits.isEmpty ? null : int.tryParse(digits);
   }
 
   static int? _arabicNumber(String? raw) {
