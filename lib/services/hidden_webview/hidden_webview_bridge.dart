@@ -11,6 +11,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../../core/utils/app_logger.dart';
 import 'hidden_webview_js.dart';
 import 'hidden_webview_navigation.dart';
+import 'scrape_resource_policy.dart';
 
 enum HiddenWebViewFetchStatus {
   success,
@@ -535,12 +536,9 @@ class HiddenWebViewBridge {
         preferredContentMode: _isApplePlatform
             ? UserPreferredContentMode.DESKTOP
             : UserPreferredContentMode.RECOMMENDED,
-        // The bridge only needs the document and the scripts that solve the
-        // Cloudflare challenge and render the player buttons. Every visual
-        // subresource (CSS, fonts, images, media) is blocked, so a challenge
-        // page loads as a light document instead of pulling megabytes that
-        // are never used.
-        // WebView2 does not support the BLOCK enum; avoid instantiating it.
+        // Native content blockers cover iOS/macOS/Android. WebView2 does not
+        // implement ContentBlockerActionType.BLOCK, so Windows uses the request
+        // interceptor below with the same conservative asset policy.
         contentBlockers: defaultTargetPlatform == TargetPlatform.windows
             ? []
             : [
@@ -561,6 +559,23 @@ class HiddenWebViewBridge {
                 ),
               ],
       ),
+      shouldInterceptRequest: defaultTargetPlatform == TargetPlatform.windows
+          ? (_, request) async {
+              if (!ScrapeResourcePolicy.shouldBlockWindowsRequest(
+                request.url.toString(),
+                headers: request.headers,
+              )) {
+                return null;
+              }
+              return WebResourceResponse(
+                contentType: 'text/plain',
+                data: Uint8List(0),
+                statusCode: 204,
+                reasonPhrase: 'No Content',
+                headers: const {'Cache-Control': 'no-store'},
+              );
+            }
+          : null,
     );
 
     try {
