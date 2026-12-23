@@ -18,14 +18,17 @@ void main() {
 
   group('MirrorQualityExtractor', () {
     test('recovers every quality button from the captured player page', () {
-      final map = MirrorQualityExtractor.parse(
+      final result = MirrorQualityExtractor.parse(
         readFixture('mirror_player_ep1.html'),
-      ).qualities;
+      );
+      final map = result.qualities;
 
       expect(
         map.keys.toList(),
         ['auto', '1080p', '720p', '360p'],
-        reason: 'qualities must be ordered auto → 1080p → 720p → 360p',
+        reason:
+            'qualities must be ordered auto → 1080p → 720p → 360p; '
+            'diagnostic: ${result.diagnostic}',
       );
 
       // Values are stable for the captured page: the CDN token is a time-based
@@ -47,7 +50,7 @@ void main() {
       final map = MirrorQualityExtractor.parse(
         readFixture('mirror_search_melania.html'),
       );
-      expect(map, isEmpty);
+      expect(map.qualities, isEmpty);
     });
 
     test('labels CDN filenames and master playlists', () {
@@ -57,8 +60,56 @@ void main() {
         'var c = "https://x/y/master.m3u8";</script>',
       ).qualities;
       expect(map.keys.toList(), ['auto', '1080p', '720p']);
-      expect(MirrorQualityExtractor.parse('<main>empty</main>').diagnostic, isNull);
+      expect(
+        MirrorQualityExtractor.parse('<main>empty</main>').diagnostic,
+        isNull,
+      );
       expect(map['auto'], contains('master.m3u8'));
+    });
+
+    test('aggregates shapes and keeps the first duplicate label', () {
+      final map = MirrorQualityExtractor.parse('''
+        <button class="hd_btn" data-url="https://x/first/master.m3u8">auto</button>
+        <button class="hd_btn" data-url="https://x/first/155_hd720b_playlist.m3u8">720p</button>
+        <button class="hd_btn" data-url="https://x/second/155_hd720b_playlist.m3u8">720p</button>
+        <script>var high = "https://x/160_hd1080b_playlist.m3u8";</script>
+      ''').qualities;
+      expect(map.keys.toList(), ['auto', '1080p', '720p']);
+      expect(map['720p'], contains('/first/'));
+    });
+
+    test('keeps a generic playlist and resolves relative button URLs', () {
+      final generic = MirrorQualityExtractor.parse(
+        '<script>var file="https://x/video/index.m3u8?token=a%2Fb";</script>',
+      ).qualities;
+      expect(generic, {'auto': 'https://x/video/index.m3u8?token=a%2Fb'});
+
+      final relative = MirrorQualityExtractor.parse(
+        '<button class="hd_btn" data-url="../hls/master.m3u8?sig=x">auto</button>',
+        baseUrl: Uri.parse('https://mirror.example/video/player'),
+      ).qualities;
+      expect(relative['auto'], 'https://mirror.example/hls/master.m3u8?sig=x');
+    });
+
+    test('retains multiple generic playlists in encounter order', () {
+      final map = MirrorQualityExtractor.parse('''
+        <script>
+          var first = 'https://x/video/index.m3u8';
+          var second = 'https://x/video/chunklist.m3u8';
+        </script>
+      ''').qualities;
+      expect(map.keys.toList(), ['auto', 'unknown-1']);
+      expect(map['auto'], contains('index.m3u8'));
+      expect(map['unknown-1'], contains('chunklist.m3u8'));
+    });
+
+    test('rejects relative URLs without a base and non-http URLs', () {
+      final map = MirrorQualityExtractor.parse('''
+        <button class="hd_btn" data-url="../master.m3u8">auto</button>
+        <button class="hd_btn" data-url="file:///tmp/155_hd720b_playlist.m3u8">720p</button>
+        <button class="hd_btn" data-url="javascript:alert(1).m3u8">360p</button>
+      ''').qualities;
+      expect(map, isEmpty);
     });
   });
 }

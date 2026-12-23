@@ -10,6 +10,32 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import '../../core/utils/app_logger.dart';
 import 'hidden_webview_js.dart';
+import 'hidden_webview_navigation.dart';
+
+enum HiddenWebViewFetchStatus {
+  success,
+  unsupported,
+  invalidUrl,
+  disposed,
+  startupUnavailable,
+  navigationFailed,
+  challenge,
+  timeout,
+  emptyDocument,
+  invalidDocument,
+  failed,
+}
+
+@immutable
+class HiddenWebViewDocumentResult {
+  const HiddenWebViewDocumentResult({required this.status, this.document});
+
+  final HiddenWebViewFetchStatus status;
+  final HiddenWebViewDocument? document;
+
+  bool get isSuccess =>
+      status == HiddenWebViewFetchStatus.success && document != null;
+}
 
 @immutable
 class HiddenWebViewDocument {
@@ -43,8 +69,8 @@ class HiddenWebViewDocument {
 /// Contract:
 /// - All work is serialized through one internal queue (a single WebView is
 ///   shared), so concurrent callers never fight over the same page.
-/// - Failures and timeouts are logged through [AppLogger] and returned as
-///   `null`/`''`; no exception is ever thrown at the caller.
+/// - Legacy nullable APIs return `null`/`''`; [grabDocumentResult] reports typed
+///   outcomes. Failures are logged through [AppLogger], not thrown to callers.
 /// - Only absolute `http`/`https` URLs are accepted.
 class HiddenWebViewBridge {
   HiddenWebViewBridge._();
@@ -128,42 +154,88 @@ class HiddenWebViewBridge {
     String url, {
     String? referer,
     Duration timeout = _defaultTimeout,
-  }) async => (await grabDocument(
-    url, referer: referer, timeout: timeout,
-  ))?.html;
+  }) async =>
+      (await grabDocument(url, referer: referer, timeout: timeout))?.html;
 
   /// Captures URL, HTML, effective UA and cookies under one navigation lock.
   /// Recovery must not combine cookies from one page with another page's UA.
+  /// This nullable compatibility API is retained for existing callers.
   Future<HiddenWebViewDocument?> grabDocument(
     String url, {
     String? referer,
     Duration timeout = _defaultTimeout,
     bool includeCookies = false,
     bool requireContentHost = false,
+  }) async => (await grabDocumentResult(
+    url,
+    referer: referer,
+    timeout: timeout,
+    includeCookies: includeCookies,
+    requireContentHost: requireContentHost,
+  )).document;
+
+  /// Typed variant for callers that need to distinguish browser failures.
+  Future<HiddenWebViewDocumentResult> grabDocumentResult(
+    String url, {
+    String? referer,
+    Duration timeout = _defaultTimeout,
+    bool includeCookies = false,
+    bool requireContentHost = false,
   }) async {
-    if (!isSupported || _disposed) {
-      AppLogger.info(_logTag, 'grabHtml skipped: unsupported platform or disposed.');
-      return null;
+    if (!isSupported) {
+      return const HiddenWebViewDocumentResult(
+        status: HiddenWebViewFetchStatus.unsupported,
+      );
     }
+    if (_disposed) {
+      return const HiddenWebViewDocumentResult(
+        status: HiddenWebViewFetchStatus.disposed,
+      );
+    }
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        !uri.hasScheme ||
+        uri.host.isEmpty ||
+        !(uri.isScheme('http') || uri.isScheme('https'))) {
+      return const HiddenWebViewDocumentResult(
+        status: HiddenWebViewFetchStatus.invalidUrl,
+      );
+    }
+
     final budget = _clampTimeout(timeout);
     try {
-      final html = await _serialized<HiddenWebViewDocument?>(() async {
+      return await _serialized<HiddenWebViewDocumentResult>(() async {
         final deadline = DateTime.now().add(budget);
         final controller = await _ensureHeadless();
         if (controller == null) {
-          return null;
+          return const HiddenWebViewDocumentResult(
+            status: HiddenWebViewFetchStatus.startupUnavailable,
+          );
         }
-        final probe = await _navigateAndWait(
+        final navigation = await _navigateAndWaitDetailed(
           controller,
           url,
           referer: referer,
           deadline: deadline,
-          requireContentHost: requireContentHost ||
-              isFaselGateway(Uri.tryParse(url)?.host ?? ''),
+          requireContentHost: requireContentHost || isFaselGateway(uri.host),
         );
-        if (probe == null) {
-          return null;
+        if (navigation.status != _PageNavigationStatus.ready) {
+          return HiddenWebViewDocumentResult(
+            status: switch (navigation.status) {
+              _PageNavigationStatus.invalidUrl =>
+                HiddenWebViewFetchStatus.invalidUrl,
+              _PageNavigationStatus.disposed =>
+                HiddenWebViewFetchStatus.disposed,
+              _PageNavigationStatus.navigationFailed =>
+                HiddenWebViewFetchStatus.navigationFailed,
+              _PageNavigationStatus.challenge =>
+                HiddenWebViewFetchStatus.challenge,
+              _PageNavigationStatus.timeout => HiddenWebViewFetchStatus.timeout,
+              _PageNavigationStatus.ready => HiddenWebViewFetchStatus.failed,
+            },
+          );
         }
+        final probe = navigation.probe!;
         _rememberSettled(probe.url);
         // Clear the promotional dialog first: it covers the episode page and
         // would otherwise be captured as part of the document.
@@ -171,8 +243,8 @@ class HiddenWebViewBridge {
         final rawDocument = await _evaluate(
           controller,
           'JSON.stringify({html: document.documentElement ? '
-              'document.documentElement.outerHTML : "", '
-              'url: location.href, userAgent: navigator.userAgent})',
+          'document.documentElement.outerHTML : "", '
+          'url: location.href, userAgent: navigator.userAgent})',
           _cap(deadline, const Duration(seconds: 8)),
         );
         final decoded = _decodeJsonValue(rawDocument);
@@ -180,30 +252,65 @@ class HiddenWebViewBridge {
           final outerHtml = _stringValue(decoded['html']);
           final finalUrl = Uri.tryParse(_stringValue(decoded['url']));
           final agent = _stringValue(decoded['userAgent']).trim();
-          if (outerHtml.isNotEmpty && finalUrl != null &&
-              !mirrorChallengePage(200, outerHtml) &&
-              (!requireContentHost || mirrorContentDocumentReady(finalUrl, outerHtml))) {
+          if (outerHtml.isNotEmpty &&
+              finalUrl != null &&
+              mirrorChallengePage(200, outerHtml)) {
+            return const HiddenWebViewDocumentResult(
+              status: HiddenWebViewFetchStatus.challenge,
+            );
+          }
+          if (outerHtml.isNotEmpty &&
+              finalUrl != null &&
+              (!requireContentHost ||
+                  mirrorContentDocumentReady(finalUrl, outerHtml))) {
             final cookie = includeCookies
                 ? await _readCookieHeader(controller, finalUrl)
                 : '';
-            return HiddenWebViewDocument(
-              html: outerHtml, url: finalUrl, userAgent: agent, cookie: cookie,
+            return HiddenWebViewDocumentResult(
+              status: HiddenWebViewFetchStatus.success,
+              document: HiddenWebViewDocument(
+                html: outerHtml,
+                url: finalUrl,
+                userAgent: agent,
+                cookie: cookie,
+              ),
+            );
+          }
+          if (outerHtml.isNotEmpty) {
+            return const HiddenWebViewDocumentResult(
+              status: HiddenWebViewFetchStatus.invalidDocument,
             );
           }
         }
-        AppLogger.warning(_logTag, 'grabHtml: rendered document was empty for "$url".');
-        return null;
+        AppLogger.warning(
+          _logTag,
+          'grabDocumentResult: rendered document was empty for "$url".',
+        );
+        return const HiddenWebViewDocumentResult(
+          status: HiddenWebViewFetchStatus.emptyDocument,
+        );
       }).timeout(
         budget + const Duration(seconds: 3),
         onTimeout: () {
-          AppLogger.warning(_logTag, 'grabHtml hard timeout after ${budget.inSeconds}s: $url');
-          return null;
+          AppLogger.warning(
+            _logTag,
+            'grabDocumentResult hard timeout after ${budget.inSeconds}s: $url',
+          );
+          return const HiddenWebViewDocumentResult(
+            status: HiddenWebViewFetchStatus.timeout,
+          );
         },
       );
-      return html;
     } catch (error, stack) {
-      AppLogger.error(_logTag, 'grabHtml failed for $url', error, stack);
-      return null;
+      AppLogger.error(
+        _logTag,
+        'grabDocumentResult failed for $url',
+        error,
+        stack,
+      );
+      return const HiddenWebViewDocumentResult(
+        status: HiddenWebViewFetchStatus.failed,
+      );
     }
   }
 
@@ -225,70 +332,82 @@ class HiddenWebViewBridge {
     }
     final budget = _clampTimeout(timeout);
     try {
-      final buttons = await _serialized<Map<String, String>?>(() async {
-        final deadline = DateTime.now().add(budget);
-        final controller = await _ensureHeadless();
-        if (controller == null) {
-          return null;
-        }
-        final probe = await _navigateAndWait(
-          controller,
-          url,
-          deadline: deadline,
-          requireQualityButtons: true,
-          requireContentHost: isFaselGateway(Uri.tryParse(url)?.host ?? ''),
-        );
-        if (probe == null) {
-          return null;
-        }
-        _rememberSettled(probe.url);
-        // The site covers the player with a subscription dialog on load; it must
-        // go before the quality buttons can be read reliably.
-        await _dismissModals(controller, deadline);
-        final raw = await _evaluate(
-          controller,
-          hiddenWebViewQualityButtonsJs,
-          _cap(deadline, const Duration(seconds: 8)),
-        );
-        final decoded = _decodeJsonValue(raw);
-        if (decoded is! List) {
-          AppLogger.warning(_logTag, 'grabQualityButtons: unexpected JS result type.');
-          return null;
-        }
-        final result = <String, String>{};
-        for (final item in decoded) {
-          if (item is! List || item.length < 2) {
-            continue;
-          }
-          final label = _stringValue(item[0]).trim();
-          final value = _stringValue(item[1]).trim();
-          if (value.isEmpty) {
-            continue;
-          }
-          result[label.isEmpty ? value : label] = value;
-        }
-        if (result.isEmpty) {
-          AppLogger.warning(_logTag, 'grabQualityButtons: no usable buttons on "$url".');
-          return null;
-        }
-        AppLogger.info(
-          _logTag,
-          'grabQualityButtons ok: ${result.length} buttons from "${probe.url}".',
-        );
-        return result;
-      }).timeout(
-        budget + const Duration(seconds: 3),
-        onTimeout: () {
-          AppLogger.warning(
-            _logTag,
-            'grabQualityButtons hard timeout after ${budget.inSeconds}s: $url',
+      final buttons =
+          await _serialized<Map<String, String>?>(() async {
+            final deadline = DateTime.now().add(budget);
+            final controller = await _ensureHeadless();
+            if (controller == null) {
+              return null;
+            }
+            final probe = await _navigateAndWait(
+              controller,
+              url,
+              deadline: deadline,
+              requireQualityButtons: true,
+              requireContentHost: isFaselGateway(Uri.tryParse(url)?.host ?? ''),
+            );
+            if (probe == null) {
+              return null;
+            }
+            _rememberSettled(probe.url);
+            // The site covers the player with a subscription dialog on load; it must
+            // go before the quality buttons can be read reliably.
+            await _dismissModals(controller, deadline);
+            final raw = await _evaluate(
+              controller,
+              hiddenWebViewQualityButtonsJs,
+              _cap(deadline, const Duration(seconds: 8)),
+            );
+            final decoded = _decodeJsonValue(raw);
+            if (decoded is! List) {
+              AppLogger.warning(
+                _logTag,
+                'grabQualityButtons: unexpected JS result type.',
+              );
+              return null;
+            }
+            final result = <String, String>{};
+            for (final item in decoded) {
+              if (item is! List || item.length < 2) {
+                continue;
+              }
+              final label = _stringValue(item[0]).trim();
+              final value = _stringValue(item[1]).trim();
+              if (value.isEmpty) {
+                continue;
+              }
+              result[label.isEmpty ? value : label] = value;
+            }
+            if (result.isEmpty) {
+              AppLogger.warning(
+                _logTag,
+                'grabQualityButtons: no usable buttons on "$url".',
+              );
+              return null;
+            }
+            AppLogger.info(
+              _logTag,
+              'grabQualityButtons ok: ${result.length} buttons from "${probe.url}".',
+            );
+            return result;
+          }).timeout(
+            budget + const Duration(seconds: 3),
+            onTimeout: () {
+              AppLogger.warning(
+                _logTag,
+                'grabQualityButtons hard timeout after ${budget.inSeconds}s: $url',
+              );
+              return null;
+            },
           );
-          return null;
-        },
-      );
       return buttons;
     } catch (error, stack) {
-      AppLogger.error(_logTag, 'grabQualityButtons failed for $url', error, stack);
+      AppLogger.error(
+        _logTag,
+        'grabQualityButtons failed for $url',
+        error,
+        stack,
+      );
       return null;
     }
   }
@@ -309,30 +428,31 @@ class HiddenWebViewBridge {
       return '';
     }
     try {
-      final header = await _serialized<String>(() async {
-        final deadline = DateTime.now().add(const Duration(seconds: 30));
-        final controller = await _ensureHeadless();
-        if (controller == null) {
-          return '';
-        }
-        if (!_settledHosts.contains(uri.host)) {
-          final probe = await _navigateAndWait(
-            controller,
-            url,
-            deadline: deadline,
+      final header =
+          await _serialized<String>(() async {
+            final deadline = DateTime.now().add(const Duration(seconds: 30));
+            final controller = await _ensureHeadless();
+            if (controller == null) {
+              return '';
+            }
+            if (!_settledHosts.contains(uri.host)) {
+              final probe = await _navigateAndWait(
+                controller,
+                url,
+                deadline: deadline,
+              );
+              if (probe != null) {
+                _rememberSettled(probe.url);
+              }
+            }
+            return _readCookieHeader(controller, uri);
+          }).timeout(
+            const Duration(seconds: 35),
+            onTimeout: () {
+              AppLogger.warning(_logTag, 'cookieHeader hard timeout: $url');
+              return '';
+            },
           );
-          if (probe != null) {
-            _rememberSettled(probe.url);
-          }
-        }
-        return _readCookieHeader(controller, uri);
-      }).timeout(
-        const Duration(seconds: 35),
-        onTimeout: () {
-          AppLogger.warning(_logTag, 'cookieHeader hard timeout: $url');
-          return '';
-        },
-      );
       return header;
     } catch (error, stack) {
       AppLogger.error(_logTag, 'cookieHeader failed for $url', error, stack);
@@ -421,23 +541,25 @@ class HiddenWebViewBridge {
         // page loads as a light document instead of pulling megabytes that
         // are never used.
         // WebView2 does not support the BLOCK enum; avoid instantiating it.
-        contentBlockers: defaultTargetPlatform == TargetPlatform.windows ? [] : [
-          ContentBlocker(
-            trigger: ContentBlockerTrigger(
-              urlFilter: '.*',
-              resourceType: const [
-                ContentBlockerTriggerResourceType.STYLE_SHEET,
-                ContentBlockerTriggerResourceType.IMAGE,
-                ContentBlockerTriggerResourceType.FONT,
-                ContentBlockerTriggerResourceType.MEDIA,
-                ContentBlockerTriggerResourceType.SVG_DOCUMENT,
+        contentBlockers: defaultTargetPlatform == TargetPlatform.windows
+            ? []
+            : [
+                ContentBlocker(
+                  trigger: ContentBlockerTrigger(
+                    urlFilter: '.*',
+                    resourceType: const [
+                      ContentBlockerTriggerResourceType.STYLE_SHEET,
+                      ContentBlockerTriggerResourceType.IMAGE,
+                      ContentBlockerTriggerResourceType.FONT,
+                      ContentBlockerTriggerResourceType.MEDIA,
+                      ContentBlockerTriggerResourceType.SVG_DOCUMENT,
+                    ],
+                  ),
+                  action: ContentBlockerAction(
+                    type: ContentBlockerActionType.BLOCK,
+                  ),
+                ),
               ],
-            ),
-            action: ContentBlockerAction(
-              type: ContentBlockerActionType.BLOCK,
-            ),
-          ),
-        ],
       ),
     );
 
@@ -459,7 +581,10 @@ class HiddenWebViewBridge {
 
     final controller = headless.webViewController;
     if (controller == null) {
-      AppLogger.error(_logTag, 'Headless WebView started without a controller.');
+      AppLogger.error(
+        _logTag,
+        'Headless WebView started without a controller.',
+      );
       await _safeDispose(headless);
       return null;
     }
@@ -486,13 +611,32 @@ class HiddenWebViewBridge {
     try {
       await headless.dispose().timeout(const Duration(seconds: 5));
     } catch (error) {
-      AppLogger.warning(_logTag, 'Could not dispose headless WebView cleanly: $error');
+      AppLogger.warning(
+        _logTag,
+        'Could not dispose headless WebView cleanly: $error',
+      );
     }
   }
 
-  /// Navigates to [url] and polls until the page is out of a Cloudflare
-  /// challenge and the document (or the quality buttons) is available.
+  /// Compatibility wrapper for quality-button and cookie callers.
   Future<_PageProbe?> _navigateAndWait(
+    InAppWebViewController controller,
+    String url, {
+    String? referer,
+    required DateTime deadline,
+    bool requireQualityButtons = false,
+    bool requireContentHost = false,
+  }) async => (await _navigateAndWaitDetailed(
+    controller,
+    url,
+    referer: referer,
+    deadline: deadline,
+    requireQualityButtons: requireQualityButtons,
+    requireContentHost: requireContentHost,
+  )).probe;
+
+  /// Navigates to [url] and retains the failure class for typed callers.
+  Future<_PageNavigationResult> _navigateAndWaitDetailed(
     InAppWebViewController controller,
     String url, {
     String? referer,
@@ -505,11 +649,18 @@ class HiddenWebViewBridge {
         !uri.hasScheme ||
         uri.host.isEmpty ||
         !(uri.isScheme('http') || uri.isScheme('https'))) {
-      AppLogger.warning(_logTag, 'Rejected URL (absolute http/https only): "$url".');
-      return null;
+      AppLogger.warning(
+        _logTag,
+        'Rejected URL (absolute http/https only): "$url".',
+      );
+      return const _PageNavigationResult(
+        status: _PageNavigationStatus.invalidUrl,
+      );
     }
     if (_disposed) {
-      return null;
+      return const _PageNavigationResult(
+        status: _PageNavigationStatus.disposed,
+      );
     }
 
     final startedAt = DateTime.now();
@@ -524,8 +675,13 @@ class HiddenWebViewBridge {
       _cap(deadline, const Duration(seconds: 2)),
     );
 
-    if (!await _load(controller, url, referer, deadline)) {
-      return null;
+    final loadStatus = await _load(controller, url, referer, deadline);
+    if (loadStatus != _PageLoadStatus.success) {
+      return _PageNavigationResult(
+        status: loadStatus == _PageLoadStatus.timeout
+            ? _PageNavigationStatus.timeout
+            : _PageNavigationStatus.navigationFailed,
+      );
     }
 
     var navigated = false;
@@ -553,7 +709,8 @@ class HiddenWebViewBridge {
           // loading: its navigation is what redirected, and its own buttons do
           // not fetch cards. Keep polling until the final host answers.
           final landed = Uri.tryParse(probe.url);
-          final onContentHost = !requireContentHost ||
+          final onContentHost =
+              !requireContentHost ||
               (landed != null &&
                   landed.scheme == 'https' &&
                   !isFaselGateway(landed.host));
@@ -566,7 +723,10 @@ class HiddenWebViewBridge {
               _logTag,
               'Page settled in ${elapsed}ms: ${probe.describe()}',
             );
-            return probe;
+            return _PageNavigationResult(
+              status: _PageNavigationStatus.ready,
+              probe: probe,
+            );
           }
         }
       }
@@ -584,10 +744,15 @@ class HiddenWebViewBridge {
         '(last: ${lastProbe?.describe() ?? 'no probe result'}).',
       );
     }
-    return null;
+    final status = _disposed
+        ? _PageNavigationStatus.disposed
+        : lastProbe?.isChallenge == true
+        ? _PageNavigationStatus.challenge
+        : _PageNavigationStatus.timeout;
+    return _PageNavigationResult(status: status);
   }
 
-  Future<bool> _load(
+  Future<_PageLoadStatus> _load(
     InAppWebViewController controller,
     String url,
     String? referer,
@@ -595,51 +760,75 @@ class HiddenWebViewBridge {
   ) async {
     final duration = _cap(deadline, _callTimeout);
     final trimmedReferer = referer?.trim() ?? '';
-    try {
-      if (trimmedReferer.isNotEmpty) {
-        final refererUri = Uri.tryParse(trimmedReferer);
-        if (refererUri != null && refererUri.hasScheme) {
-          final result = await controller
-              .callDevToolsProtocolMethod(
-                methodName: 'Page.navigate',
-                parameters: <String, dynamic>{
-                  'url': url,
-                  'referrer': trimmedReferer,
-                },
-              )
-              .timeout(duration);
-          if (result is Map && result['errorText'] != null) {
-            AppLogger.warning(
-              _logTag,
-              'Page.navigate rejected "$url": ${result['errorText']}',
-            );
-            return false;
-          }
-          return true;
+    if (trimmedReferer.isNotEmpty) {
+      final refererUri = Uri.tryParse(trimmedReferer);
+      if (refererUri != null && refererUri.hasScheme) {
+        final outcome = await runHiddenWebViewCommand<dynamic>(
+          command: () => controller.callDevToolsProtocolMethod(
+            methodName: 'Page.navigate',
+            parameters: <String, dynamic>{
+              'url': url,
+              'referrer': trimmedReferer,
+            },
+          ),
+          timeout: duration,
+          isRejected: (value) => value is Map && value['errorText'] != null,
+        );
+        if (outcome.status == HiddenWebViewCommandStatus.rejected) {
+          final errorText = (outcome.value as Map?)?['errorText'];
+          AppLogger.warning(
+            _logTag,
+            'Page.navigate rejected "$url": $errorText',
+          );
+        } else if (outcome.status == HiddenWebViewCommandStatus.timeout) {
+          AppLogger.warning(_logTag, 'Navigation call timed out for "$url".');
+        } else if (outcome.status == HiddenWebViewCommandStatus.failed) {
+          AppLogger.error(
+            _logTag,
+            'Navigation failed for "$url"',
+            outcome.error,
+            outcome.stackTrace ?? StackTrace.current,
+          );
         }
-        AppLogger.warning(_logTag, 'Ignoring invalid referer "$trimmedReferer".');
+        return _pageLoadStatus(outcome.status);
       }
-      await controller
-          .loadUrl(urlRequest: URLRequest(url: WebUri(url)))
-          .timeout(duration);
-      return true;
-    } on TimeoutException {
-      AppLogger.warning(_logTag, 'Navigation call timed out for "$url".');
-      return false;
-    } catch (error, stack) {
-      AppLogger.error(_logTag, 'Navigation failed for "$url"', error, stack);
-      return false;
+      AppLogger.warning(_logTag, 'Ignoring invalid referer "$trimmedReferer".');
     }
+
+    final outcome = await runHiddenWebViewCommand<void>(
+      command: () =>
+          controller.loadUrl(urlRequest: URLRequest(url: WebUri(url))),
+      timeout: duration,
+    );
+    if (outcome.status == HiddenWebViewCommandStatus.timeout) {
+      AppLogger.warning(_logTag, 'Navigation call timed out for "$url".');
+    } else if (outcome.status == HiddenWebViewCommandStatus.failed) {
+      AppLogger.error(
+        _logTag,
+        'Navigation failed for "$url"',
+        outcome.error,
+        outcome.stackTrace ?? StackTrace.current,
+      );
+    }
+    return _pageLoadStatus(outcome.status);
   }
+
+  static _PageLoadStatus _pageLoadStatus(HiddenWebViewCommandStatus status) =>
+      switch (status) {
+        HiddenWebViewCommandStatus.success => _PageLoadStatus.success,
+        HiddenWebViewCommandStatus.rejected => _PageLoadStatus.rejected,
+        HiddenWebViewCommandStatus.timeout => _PageLoadStatus.timeout,
+        HiddenWebViewCommandStatus.failed => _PageLoadStatus.failed,
+      };
 
   Future<WebUri?> _currentUrl(
     InAppWebViewController controller,
     DateTime deadline,
   ) async {
     try {
-      return await controller
-          .getUrl()
-          .timeout(_cap(deadline, const Duration(seconds: 3)));
+      return await controller.getUrl().timeout(
+        _cap(deadline, const Duration(seconds: 3)),
+      );
     } catch (_) {
       // Expected while the WebView is between documents.
       return null;
@@ -652,7 +841,9 @@ class HiddenWebViewBridge {
     Duration timeout,
   ) async {
     try {
-      return await controller.evaluateJavascript(source: source).timeout(timeout);
+      return await controller
+          .evaluateJavascript(source: source)
+          .timeout(timeout);
     } catch (_) {
       // Evaluation fails transiently while a document is being replaced; the
       // caller's poll loop retries. Timeouts also land here by design.
@@ -699,7 +890,10 @@ class HiddenWebViewBridge {
 
     // Last resort: document.cookie for the current document. It excludes
     // HttpOnly cookies (notably cf_clearance on many sites), hence the order.
-    final currentUrl = await _currentUrl(controller, DateTime.now().add(const Duration(seconds: 3)));
+    final currentUrl = await _currentUrl(
+      controller,
+      DateTime.now().add(const Duration(seconds: 3)),
+    );
     if (currentUrl != null && currentUrl.host == uri.host) {
       final raw = await _evaluate(
         controller,
@@ -708,12 +902,18 @@ class HiddenWebViewBridge {
       );
       final value = _stringValue(_decodeJsonValue(raw));
       if (value.isNotEmpty) {
-        AppLogger.info(_logTag, 'cookieHeader: using document.cookie fallback for ${uri.host}.');
+        AppLogger.info(
+          _logTag,
+          'cookieHeader: using document.cookie fallback for ${uri.host}.',
+        );
         return value;
       }
     }
 
-    AppLogger.warning(_logTag, 'cookieHeader: no cookies found for ${uri.host}.');
+    AppLogger.warning(
+      _logTag,
+      'cookieHeader: no cookies found for ${uri.host}.',
+    );
     return '';
   }
 
@@ -890,19 +1090,21 @@ class HiddenWebViewBridge {
       return;
     }
     _warmUpStarted = true;
-    unawaited(_serialized<void>(() async {
-      try {
-        final controller = await _ensureHeadless();
-        if (controller != null) {
-          AppLogger.info(
-            _logTag,
-            'Warm-up complete (${defaultTargetPlatform.name}).',
-          );
+    unawaited(
+      _serialized<void>(() async {
+        try {
+          final controller = await _ensureHeadless();
+          if (controller != null) {
+            AppLogger.info(
+              _logTag,
+              'Warm-up complete (${defaultTargetPlatform.name}).',
+            );
+          }
+        } catch (error) {
+          AppLogger.warning(_logTag, 'Warm-up failed: $error');
         }
-      } catch (error) {
-        AppLogger.warning(_logTag, 'Warm-up failed: $error');
-      }
-    }));
+      }),
+    );
   }
 }
 
@@ -934,11 +1136,28 @@ class _HiddenWebViewHostState extends State<_HiddenWebViewHost> {
   @override
   Widget build(BuildContext context) {
     return const ExcludeSemantics(
-      child: IgnorePointer(
-        child: SizedBox.shrink(),
-      ),
+      child: IgnorePointer(child: SizedBox.shrink()),
     );
   }
+}
+
+enum _PageLoadStatus { success, rejected, timeout, failed }
+
+enum _PageNavigationStatus {
+  ready,
+  invalidUrl,
+  disposed,
+  navigationFailed,
+  challenge,
+  timeout,
+}
+
+@immutable
+class _PageNavigationResult {
+  const _PageNavigationResult({required this.status, this.probe});
+
+  final _PageNavigationStatus status;
+  final _PageProbe? probe;
 }
 
 @immutable
@@ -966,12 +1185,15 @@ class _PageProbe {
     }
     final title = _asString(decoded['t']);
     final hdRaw = decoded['h'];
-    final hdButtons = hdRaw is int ? hdRaw : int.tryParse(_asString(hdRaw)) ?? 0;
+    final hdButtons = hdRaw is int
+        ? hdRaw
+        : int.tryParse(_asString(hdRaw)) ?? 0;
     return _PageProbe(
       url: _asString(decoded['u']),
       title: title,
       ready: decoded['r'] == true,
-      isChallenge: decoded['c'] == true || _challengeTitlePattern.hasMatch(title),
+      isChallenge:
+          decoded['c'] == true || _challengeTitlePattern.hasMatch(title),
       hdButtons: hdButtons,
       navToken: _asString(decoded['n']),
     );

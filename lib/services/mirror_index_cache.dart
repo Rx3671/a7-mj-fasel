@@ -40,15 +40,23 @@ class MirrorIndexCache {
 
   // ── search → content page ────────────────────────────────────────────────
 
-  /// Cached content page URL for a search query.
+  /// Cached content page URL for a search query. The query key includes the
+  /// active mirror origin (`vN|origin|type|query`); only same-origin catalogue
+  /// URLs are reusable, so a poisoned or stale foreign URL cannot be fetched.
   Future<String?> contentPage(String query) async {
+    final expectedOrigin = _contentOriginFromKey(query);
+    if (expectedOrigin == null) return null;
     final entry = await _get(_kSearch, _normalize(query));
     final url = entry?['url']?.toString() ?? '';
-    return url.isEmpty || !ApiCache.isCatalogueUrl(url) ? null : url;
+    return _isSameOriginCatalogueUrl(url, expectedOrigin) ? url : null;
   }
 
   Future<void> putContentPage(String query, String pageUrl) async {
-    if (!ApiCache.isCatalogueUrl(pageUrl)) return;
+    final expectedOrigin = _contentOriginFromKey(query);
+    if (expectedOrigin == null ||
+        !_isSameOriginCatalogueUrl(pageUrl, expectedOrigin)) {
+      return;
+    }
     await _put(_kSearch, _normalize(query), {'url': pageUrl});
   }
 
@@ -62,6 +70,8 @@ class MirrorIndexCache {
     String seriesUrl,
     int season,
   ) async {
+    final expectedOrigin = Uri.tryParse(seriesUrl);
+    if (!_isHttpUri(expectedOrigin)) return null;
     final entry = await _get(_kEpisodes, episodeKey(seriesUrl, season));
     final raw = entry?['episodes'];
     if (raw is! List) return null;
@@ -70,7 +80,7 @@ class MirrorIndexCache {
     for (final item in raw) {
       if (item is! Map) continue;
       final url = item['url']?.toString() ?? '';
-      if (url.isEmpty || !ApiCache.isCatalogueUrl(url)) continue;
+      if (!_isSameOriginCatalogueUrl(url, expectedOrigin!)) continue;
       out.add(
         MirrorEpisodeLink(
           url: url,
@@ -87,8 +97,10 @@ class MirrorIndexCache {
     int season,
     List<MirrorEpisodeLink> episodes,
   ) async {
+    final expectedOrigin = Uri.tryParse(seriesUrl);
+    if (!_isHttpUri(expectedOrigin)) return;
     final catalogueEpisodes = episodes
-        .where((e) => ApiCache.isCatalogueUrl(e.url))
+        .where((e) => _isSameOriginCatalogueUrl(e.url, expectedOrigin!))
         .toList();
     if (catalogueEpisodes.isEmpty) return;
     await _put(_kEpisodes, episodeKey(seriesUrl, season), {
@@ -118,13 +130,36 @@ class MirrorIndexCache {
   static String _normalize(String value) =>
       value.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
 
+  static Uri? _contentOriginFromKey(String key) {
+    final parts = key.split('|');
+    if (parts.length < 4 || !RegExp(r'^v\d+$').hasMatch(parts.first)) {
+      return null;
+    }
+    final origin = Uri.tryParse(parts[1]);
+    return _isHttpUri(origin) ? origin : null;
+  }
+
+  static bool _isHttpUri(Uri? uri) =>
+      uri != null &&
+      const {'http', 'https'}.contains(uri.scheme.toLowerCase()) &&
+      uri.host.isNotEmpty &&
+      uri.userInfo.isEmpty;
+
+  static bool _isSameOriginCatalogueUrl(String candidate, Uri expectedOrigin) {
+    final uri = Uri.tryParse(candidate);
+    return _isHttpUri(uri) &&
+        uri!.origin == expectedOrigin.origin &&
+        ApiCache.isCatalogueUrl(candidate);
+  }
+
   Future<Map<String, dynamic>?> _get(String bucket, String key) async {
     final entries = await _read(bucket);
     final entry = entries[key];
     if (entry == null) return null;
 
     final at = DateTime.tryParse(entry['at']?.toString() ?? '');
-    if (at == null || DateTime.now().difference(at) > ttl) {
+    final age = at == null ? null : DateTime.now().difference(at);
+    if (age == null || age.isNegative || age > ttl) {
       entries.remove(key);
       await _write(bucket, entries);
       return null;

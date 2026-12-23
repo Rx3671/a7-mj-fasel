@@ -167,10 +167,11 @@ second.
   resolution continues (`_read` catches and returns `{}`).
 - Fallback order is unchanged: mirror → faselplus → speculative API.
 - A cache miss behaves exactly like the previous code.
-- Parsing, extraction and the request chain are untouched.
-- Tests: `PlaybackCache` and `MirrorIndexCache` have 10 tests covering cross-episode
-  isolation, TTL expiry, empty sets and clearing. Full suite: **63 passing**,
-  `flutter analyze` clean.
+- The cache change described in this section did not alter the request chain. The
+  follow-up parser/extractor hardening is recorded in section 8 below.
+- Tests at the time of the original cache change: `PlaybackCache` and
+  `MirrorIndexCache` covered cross-episode isolation, TTL expiry, empty sets and
+  clearing. Those historical counts are not the verification result for section 8.
 
 ---
 
@@ -199,3 +200,67 @@ second.
   a valid `player_token`; caching it risks an expired token.
 - **Signed URLs expire.** Entries older than three hours are discarded rather than
   served.
+
+---
+
+## 8. Parser/extractor follow-up (23 Dec 2026)
+
+The obfuscated player fixture had a real parser defect: the call regex exposed only
+its function name as capture group 1, while `_fold` read the argument text from group
+2. That made shape-fallback folding throw on each candidate chain. The regex now
+captures the call arguments, and the hash-derived rotation is validated against the
+expected HLS-button shape before it is accepted. No fixture JavaScript was executed.
+
+The extractor now merges button, literal and folded results, validates resolved
+HTTP(S) `.m3u8` URLs, resolves relative links against the player URL, retains multiple
+unfamiliar playlists with stable `unknown-N` labels, and avoids deobfuscation when
+cheap paths already return four qualities. Isolate failure no longer repeats the
+heavy parser synchronously on the caller isolate.
+
+### Local microbenchmark (not a release SLA)
+
+Measured inside `flutter test` on this Windows development host, with 3 warm-up
+iterations, 30 captured-fixture parses, and 100 direct-button / episode-marker
+parses. Values are per operation; no network was involved:
+
+| Operation | P50 | P95 | Max |
+|---|---:|---:|---:|
+| Captured obfuscated player fixture | 22.451 ms | 24.049 ms | 38.751 ms |
+| Direct button extraction | 0.036 ms | 0.077 ms | 0.284 ms |
+| Episode marker parse | 0.008 ms | 0.025 ms | 0.521 ms |
+
+The fixture assertion verified the exact ordered labels `auto`, `1080p`, `720p`,
+`360p` in every measured iteration. These numbers are a local microbenchmark, not a
+cross-device guarantee; they should not be compared directly with the earlier live
+player measurement without controlling for machine and capture differences.
+
+## 9. Search fetch/pagination follow-up (23 Dec 2026)
+
+HTTP and WebView now share one bounded search-plan runner: query and alias order,
+page-1 early match, page-2 eligibility, and exact type/year matching are the same.
+A page can advertise another page through the observed card count or an explicit
+next-page link; raw card count is kept separate from successfully parsed cards so a
+malformed card does not prematurely hide page 2. Search outcomes distinguish match,
+no match, challenge, unavailable fetch, and known card markup that could not be
+parsed. Only successful parsed search pages are retained in the in-memory cache, and
+its key now includes a case/whitespace-normalized query, active base URL, and page number. The persistent content index
+validates page URLs against the origin embedded in its versioned key, and episode
+indexes accept only same-origin catalogue URLs; incompatible old entries are ignored.
+Future-dated timestamps are evicted rather than extending cache freshness. The HTML
+DOM is parsed once per page rather than once for status and again for cards.
+
+The search path now calls the typed `grabDocumentResult` API: unsupported platform,
+invalid URL, startup failure, navigation failure, persistent challenge, timeout,
+and empty or rejected document are separate outcomes. Search maps an explicit
+challenge to challenge and other non-success outcomes to unavailable; it does not infer
+a no-match from a failed browser fetch. The legacy nullable `grabDocument` API remains
+as a compatibility wrapper. Pure fake tests compare the saved search fixture through
+the HTTP parser and WebView-result adapter, verify relative links against an adopted
+origin, and distinguish a timeout from rejection or a thrown platform error. They do
+not exercise native redirect/challenge transitions, which still need a supported-platform
+integration test.
+
+Local search-parser probe: the saved Melania search fixture returned its two expected
+cards on each of 100 iterations after 5 warm-ups. On this Windows development host,
+P50 was 4.982 ms, P95 9.185 ms, max 13.544 ms. This is a parser-only local timing,
+not network latency or a release SLA.
