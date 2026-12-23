@@ -647,15 +647,6 @@ class LocalAccountStore {
     DownloadManager.resumeCurrentAccount();
   }
 
-  /// Replaces the single locally cached login record without deleting the
-  /// previous account's namespaced watch and playback data.
-  static Future<void> _clearLocalIdentity() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kAccount);
-    await prefs.remove(_kPassword);
-    await prefs.remove(_kSignedIn);
-  }
-
   /// Deletes the account and the session.
   static Future<void> remove() async {
     await CloudAccount.instance.prepareForIdentityChange();
