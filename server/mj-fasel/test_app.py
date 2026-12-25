@@ -119,6 +119,12 @@ class SubscriptionServerTest(unittest.TestCase):
                                     headers=self.headers(uid, device), json={"leaseId": lease_id})
         return lease_id, response
 
+    def test_session_requires_normalized_platform_wire_values(self):
+        _, platform_mismatch = self.session_request("ios-user", platform="iOS")
+        self.assertEqual(platform_mismatch.status_code, 400)
+        _, normalized = self.session_request("ios-user", platform="ios")
+        self.assertEqual(normalized.status_code, 200)
+
     def test_admin_login_session_csrf_logout_and_protected_dashboard_data(self):
         dashboard = self.client.get("/mj-fasel/admin/dashboard")
         self.assertEqual(dashboard.status_code, 200)

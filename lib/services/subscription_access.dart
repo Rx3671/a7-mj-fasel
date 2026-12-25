@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform, kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -208,7 +209,17 @@ class SubscriptionAccess {
     path: endpoint.path.replaceFirst(RegExp(r'/subscription$'), '/session'),
   );
 
-  String _platform() => kIsWeb ? 'web' : defaultTargetPlatform.name;
+  String _platform() {
+    if (kIsWeb) return 'web';
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'android',
+      TargetPlatform.iOS => 'ios',
+      TargetPlatform.linux => 'linux',
+      TargetPlatform.macOS => 'macos',
+      TargetPlatform.windows => 'windows',
+      _ => 'other',
+    };
+  }
 
   String _deviceName() => switch (_platform()) {
     'ios' => 'iPhone أو iPad',

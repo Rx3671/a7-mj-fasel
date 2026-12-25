@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
@@ -240,6 +242,34 @@ void main() {
       },
     );
   });
+
+  test(
+    'sends a server-compatible iOS platform when claiming a session',
+    () async {
+      final previousPlatform = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      addTearDown(() => debugDefaultTargetPlatformOverride = previousPlatform);
+
+      final user = _User('ios-user');
+      final client = _Client();
+      final access = SubscriptionAccess(
+        client: client,
+        store: _MemorySessionStore(),
+        endpoint: 'https://example.test/mj-fasel/subscription',
+        currentUid: () => user.uid,
+      );
+      addTearDown(access.close);
+
+      expect(
+        (await access.startSession(user)).status,
+        SubscriptionStatus.active,
+      );
+      final request = client.requests.single as http.Request;
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      expect(body['platform'], 'ios');
+      expect(body['deviceName'], 'iPhone أو iPad');
+    },
+  );
 
   test(
     'stores the session securely and locks on server-side device revocation',
