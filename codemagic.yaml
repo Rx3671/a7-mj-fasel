@@ -5,9 +5,9 @@
 # The transport account is defined statically in lib/core/config/fixed_account.dart.
 # Do not copy those credentials into Codemagic variables or logs.
 #
-# ios-release is manual-only. First upload an App Store distribution certificate
-# and matching profile to Codemagic Team settings > Code signing identities.
-# It creates a signed IPA but does not upload to App Store Connect automatically.
+# This project intentionally exposes only the unsigned build workflow here.
+# It creates an artifact for later signing; no Apple Team or provisioning profile
+# is required for compilation or artifact generation.
 
 workflows:
   ios-unsigned:
@@ -107,53 +107,3 @@ workflows:
           success: false
           failure: true
 
-  ios-release:
-    name: iOS signed App Store IPA
-    max_build_duration: 120
-    environment:
-      flutter: '3.41.9' # Keep CI aligned with the validated local SDK.
-      xcode: latest
-      cocoapods: default
-      ios_signing:
-        distribution_type: app_store
-        bundle_identifier: com.mjeed.mjtv
-    cache:
-      cache_paths:
-        - $HOME/.pub-cache
-    scripts:
-      - *check_toolchain
-      - *get_packages
-      - *analyze
-      - *test
-
-      - name: Apply App Store provisioning profiles
-        script: |
-          set -euo pipefail
-          cd "$CM_BUILD_DIR"
-          # ios_signing installs certificates and profiles before scripts run.
-          xcode-project use-profiles
-          test -s "$HOME/export_options.plist"
-
-      - name: Build signed IPA
-        script: |
-          set -euo pipefail
-          cd "$CM_BUILD_DIR"
-          # Codemagic's workflow counter; marketing version stays in pubspec.yaml.
-          flutter build ipa --release --no-pub \
-            --build-number="$BUILD_NUMBER" \
-            --export-options-plist="$HOME/export_options.plist" \
-            2>&1 | tee build/ci-logs/ios-build.log
-          test -d build/ios/ipa
-          find build/ios/ipa -maxdepth 1 -name '*.ipa' -print -quit | grep -q .
-    artifacts:
-      - build/ios/ipa/*.ipa
-      - build/ci-logs/*.log
-      - /tmp/xcodebuild_logs/*.log
-      - build/ios/archive/MJTV.xcarchive/dSYMs/*.dSYM
-    publishing:
-      email:
-        recipients:
-          - mjeed@a7pluses.com
-        notify:
-          success: true
-          failure: true
