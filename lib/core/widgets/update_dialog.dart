@@ -42,7 +42,7 @@ Future<void> showAppUpdateDialog(
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  update.forced ? 'تحديث إجباري' : 'يتوفر تحديث جديد',
+                  update.forced ? 'تحديث مطلوب' : 'يتوفر تحديث جديد',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: Colors.white,

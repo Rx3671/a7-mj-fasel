@@ -97,7 +97,7 @@ class RequestContentPage extends StatelessWidget {
                       ),
                       const SizedBox(height: AppSizes.paddingMedium),
                       Text(
-                        'نسعد بتلبية طلباتكم! يمكنك طلب أي فيلم أو مسلسل غير متوفر لدينا عبر قروب التيليجرام الرسمي وسنقوم بتوفيره في أسرع وقت ممكن.',
+                        'يمكنك اقتراح فيلم أو مسلسل غير متوفر عبر مجموعة تيليجرام الرسمية. سنراجع الطلب ونعمل على توفيره عند الإمكان.',
                         style: TextStyle(
                           color: AppColors.onSurfaceSecondary,
                           fontSize: isSmall ? 13 : 16,

@@ -545,7 +545,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
               ),
               const SizedBox(width: 8),
               const Text(
-                'تصنيف العمل (Genre)',
+                'التصنيف',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 14.5,
@@ -653,7 +653,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                'الترشيحات الموصى بها',
+                'الاقتراحات',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 18,
@@ -790,7 +790,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
           automaticallyImplyLeading: false,
           elevation: 0,
           leading: const AppBackButton(),
-          title: const Text('صُنِع لأجلك'),
+          title: const Text('اقتراحات لك'),
           centerTitle: true,
         ),
         body: animatedBackgroundWithBody,

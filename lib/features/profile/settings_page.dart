@@ -402,7 +402,7 @@ class _SettingsPageState extends State<SettingsPage> {
               icon: CupertinoIcons.person_crop_circle_badge_plus,
               iconColor: Colors.grey,
               title: 'تسجيل الدخول',
-              subtitle: 'سجّل الدخول لإدارة الملف الشخصي والحساب',
+              subtitle: 'سجّل الدخول للوصول إلى إعدادات الحساب',
               onTap: _openLogin,
               showDivider: false,
             ),
@@ -607,7 +607,7 @@ class _SettingsPageState extends State<SettingsPage> {
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: AppSizes.paddingMedium),
           child: Text(
-            'التطبيق من تطويري وليس من تطوير فاصل بلس',
+            'هذا التطبيق مستقل وغير تابع لفاصل بلس.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: AppColors.textSecondary,

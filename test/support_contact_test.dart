@@ -34,12 +34,12 @@ void main() {
     );
     expect(find.text('فريق الدعم (@pzll0)'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('التطبيق من تطويري وليس من تطوير فاصل بلس'),
+      find.text('هذا التطبيق مستقل وغير تابع لفاصل بلس.'),
       220,
       scrollable: find.byType(Scrollable).first,
     );
     expect(
-      find.text('التطبيق من تطويري وليس من تطوير فاصل بلس'),
+      find.text('هذا التطبيق مستقل وغير تابع لفاصل بلس.'),
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);

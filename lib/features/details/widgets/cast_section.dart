@@ -19,7 +19,7 @@ class CastSection extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.all(32),
           child: Text(
-            'لا يوجد معلومات عن طاقم العمل',
+            'لا تتوفر معلومات عن طاقم العمل',
             style: TextStyle(color: Colors.white60, fontSize: 14),
           ),
         ),

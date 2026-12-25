@@ -14,8 +14,18 @@ void main() {
     'translated episode resolves to a readable direct HLS manifest',
     () async {
       final service = ShoofliveService();
+      await service.initializeSourceOrigin();
+      final sourceOrigin = Uri.parse(service.baseUrl);
+      expect(sourceOrigin.scheme, 'https');
+      expect(
+        ShoofliveService.isShoofliveUrl(sourceOrigin),
+        isTrue,
+        reason:
+            'Startup destination must remain in the real Shooflive host family',
+      );
       final series = await service.fetchTurkishSeries();
       expect(series, isNotEmpty);
+      expect(Uri.parse(series.first.contentUrl).origin, service.baseUrl);
       final transport = Dio(
         BaseOptions(connectTimeout: const Duration(seconds: 8)),
       );

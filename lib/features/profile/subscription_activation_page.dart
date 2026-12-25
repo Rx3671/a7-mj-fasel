@@ -54,11 +54,11 @@ class _SubscriptionActivationPageState
     if (_busy) return;
     final code = _code.text.trim().toUpperCase();
     if (code.isEmpty) {
-      setState(() => _error = 'أدخل كود الاشتراك للمتابعة.');
+      setState(() => _error = 'أدخل رمز الاشتراك للمتابعة.');
       return;
     }
     if (!SubscriptionAccess.validCodeFormat(code)) {
-      setState(() => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.');
+      setState(() => _error = 'صيغة الرمز غير صحيحة. تأكد من إدخاله كما وصلك.');
       return;
     }
     if (!SubscriptionAccess.configured) {
@@ -111,15 +111,15 @@ class _SubscriptionActivationPageState
       case SubscriptionStatus.active:
         await _openHome();
       case SubscriptionStatus.invalidCode:
-        setState(() => _error = 'الكود غير صالح أو سبق استخدامه.');
+        setState(() => _error = 'الرمز غير صالح أو سبق استخدامه.');
       case SubscriptionStatus.otherDevice:
         await _signOut(releaseSession: false);
       case SubscriptionStatus.expired:
-        setState(() => _error = 'انتهت صلاحية هذا الكود. استخدم كودًا جديدًا.');
+        setState(() => _error = 'انتهت صلاحية هذا الرمز. استخدم رمزًا جديدًا.');
       default:
         setState(
           () => _error =
-              'تعذّر التحقق من الكود الآن. تحقق من الاتصال وحاول مجددًا.',
+              'تعذّر التحقق من الرمز الآن. تحقّق من الاتصال وحاول مجددًا.',
         );
     }
   }
@@ -246,7 +246,7 @@ class _SubscriptionActivationPageState
             _buildSteps(),
             const SizedBox(height: 28),
             const Text(
-              'أكمل تسجيلك',
+              'أكمل تفعيل حسابك',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppColors.textPrimary,
@@ -257,8 +257,8 @@ class _SubscriptionActivationPageState
             ),
             const SizedBox(height: 8),
             const Text(
-              'أدخل كود اشتراك صالحًا لتفعيل حسابك وإتاحة استخدام التطبيق. '
-              'يظل التسجيل معلّقًا حتى يقبل الخادم الكود.',
+              'أدخل رمز اشتراك صالحًا لتفعيل حسابك. '
+              'لن تتمكن من استخدام التطبيق قبل التحقق من الرمز.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppColors.textSecondary,
@@ -269,7 +269,7 @@ class _SubscriptionActivationPageState
             ),
             const SizedBox(height: 28),
             Text(
-              'كود الاشتراك',
+              'رمز الاشتراك',
               style: const TextStyle(
                 color: AppColors.textSecondary,
                 fontSize: 13,
@@ -287,7 +287,7 @@ class _SubscriptionActivationPageState
               maxLength: 15,
               onSubmitted: (_) => _activate(),
               decoration: InputDecoration(
-                hintText: 'أدخل كود الاشتراك',
+                hintText: 'أدخل رمز الاشتراك',
                 filled: true,
                 fillColor: AppColors.surface,
                 border: OutlineInputBorder(
@@ -358,7 +358,7 @@ class _SubscriptionActivationPageState
               style: TextButton.styleFrom(foregroundColor: AppColors.primary),
               icon: const Icon(CupertinoIcons.cart, size: 18),
               label: const Text(
-                'ما عندك كود اشتراك؟ اشترِ واحدًا',
+                'شراء اشتراك',
                 style: TextStyle(fontFamily: 'ThmanyahSans'),
               ),
             ),

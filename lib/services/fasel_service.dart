@@ -48,6 +48,15 @@ class FaselService extends BaseService {
 
   UserProfile? get currentProfile => auth.currentProfile;
 
+  /// Starts per-source destination checks once at application launch. Each
+  /// resolver keeps its persisted verified origin available while rechecking.
+  Future<void> initializeSourceOrigins() async {
+    await Future.wait([
+      _mirror.initializeSourceOrigin(),
+      shooflive.initializeSourceOrigin(),
+    ]);
+  }
+
   FaselService._internal() {
     auth = AuthService();
     watchlist = WatchlistService();

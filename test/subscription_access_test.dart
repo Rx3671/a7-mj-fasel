@@ -45,15 +45,34 @@ class _Client extends http.BaseClient {
   bool revoked = false;
   bool removed = false;
   bool sessionConflict = false;
+  bool deviceLimit = false;
+  String? streamingDeviceId;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     requests.add(request);
     final path = request.url.path;
+    final body = request is http.Request && request.body.isNotEmpty
+        ? jsonDecode(request.body) as Map<String, dynamic>
+        : <String, dynamic>{};
     if (removed && path.endsWith('/session') && request.method == 'POST') {
       return _json(request, {'status': 'subscription_removed'}, 410);
     }
     if (path.endsWith('/session') && request.method == 'POST') {
+      if (deviceLimit) {
+        return _json(request, {
+          'status': 'device_limit',
+          'devices': [
+            {
+              'deviceId': '11111111-1111-4111-8111-111111111111',
+              'platform': 'android',
+              'deviceName': 'Test phone',
+              'streamingAllowed': true,
+              'lastSeen': '2026-12-02T00:00:00Z',
+            },
+          ],
+        }, 409);
+      }
       if (sessionConflict) {
         return _json(request, {'status': 'other_device'}, 409);
       }
@@ -77,6 +96,35 @@ class _Client extends http.BaseClient {
         'serverTime': '2026-12-02T00:00:00+00:00',
         'expiresAt': '2027-01-02T00:00:00+00:00',
       });
+    }
+    if (path.endsWith('/devices') && request.method == 'GET') {
+      return _json(request, {
+        'streamingDeviceId':
+            streamingDeviceId ?? '11111111-1111-4111-8111-111111111111',
+        'devices': [
+          {
+            'deviceId': '11111111-1111-4111-8111-111111111111',
+            'platform': 'android',
+            'deviceName': 'Test phone',
+            'streamingAllowed': true,
+            'lastSeen': '2026-12-02T00:00:00Z',
+          },
+        ],
+      });
+    }
+    if (path.endsWith('/devices/streaming-device') && request.method == 'PUT') {
+      streamingDeviceId = body['deviceId'] as String?;
+      return _json(request, {'status': 'ok'});
+    }
+    if (path.contains('/devices/') && request.method == 'DELETE') {
+      return _json(request, {'status': 'ok'});
+    }
+    if (path.endsWith('/stream/lease')) {
+      final leaseId = body['leaseId'] as String? ?? '';
+      if (request.method == 'DELETE') {
+        return _json(request, {'status': 'released'});
+      }
+      return _json(request, {'status': 'active', 'leaseId': leaseId});
     }
     return _json(request, {'status': 'unavailable'}, 404);
   }
@@ -240,6 +288,84 @@ void main() {
     expect(result.status, SubscriptionStatus.otherDevice);
     expect(await access.hasSession(user), isFalse);
   });
+
+  test(
+    'device limit returns device choices and replacement enrolls explicitly',
+    () async {
+      final user = _User('device-limit-user');
+      final store = _MemorySessionStore();
+      final client = _Client()..deviceLimit = true;
+      final access = SubscriptionAccess(
+        client: client,
+        store: store,
+        endpoint: 'https://example.test/mj-fasel/subscription',
+        currentUid: () => user.uid,
+      );
+      addTearDown(access.close);
+
+      final limited = await access.startSession(user);
+      expect(limited.status, SubscriptionStatus.deviceLimit);
+      expect(limited.devices, hasLength(1));
+      expect(limited.devices.single.name, 'Test phone');
+      expect(await access.hasSession(user), isFalse);
+
+      client.deviceLimit = false;
+      const replaceId = '11111111-1111-4111-8111-111111111111';
+      final replaced = await access.startSession(
+        user,
+        replaceDeviceId: replaceId,
+      );
+      expect(replaced.status, SubscriptionStatus.active);
+      final request = client.requests.last as http.Request;
+      expect(jsonDecode(request.body)['replaceDeviceId'], replaceId);
+      expect(await access.hasSession(user), isTrue);
+    },
+  );
+
+  test(
+    'device management and stream lease use the authenticated session',
+    () async {
+      final user = _User('device-api-user');
+      final store = _MemorySessionStore();
+      final client = _Client();
+      final access = SubscriptionAccess(
+        client: client,
+        store: store,
+        endpoint: 'https://example.test/mj-fasel/subscription',
+        currentUid: () => user.uid,
+      );
+      addTearDown(access.close);
+
+      final devicesBeforeSession = await access.devices(user);
+      expect(devicesBeforeSession?.ok, isTrue);
+      final devicesRequest = client.requests.last as http.Request;
+      expect(devicesRequest.url.path, '/mj-fasel/devices');
+      expect(devicesRequest.headers.containsKey('X-MJ-Session'), isFalse);
+
+      await access.startSession(user);
+      final devices = await access.devices(user);
+      expect(devices?.ok, isTrue);
+      expect(devices?.devices.single.isStreamingDevice, isTrue);
+      expect(
+        await access.selectStreamingDevice(user, devices!.devices.single.id),
+        isTrue,
+      );
+      expect(
+        await access.removeDevice(user, devices.devices.single.id),
+        isTrue,
+      );
+
+      final lease = await access.startStream(user);
+      expect(lease.allowed, isTrue);
+      expect(lease.leaseId, matches(RegExp(r'^[a-f0-9-]{36}$')));
+      final leaseRequest = client.requests.last as http.Request;
+      expect(leaseRequest.url.path, '/mj-fasel/stream/lease');
+      expect(leaseRequest.headers['X-MJ-Session'], 'a' * 43);
+      expect(jsonDecode(leaseRequest.body)['leaseId'], lease.leaseId);
+      expect(await access.renewStream(user, lease.leaseId!), isTrue);
+      expect(await access.stopStream(user, lease.leaseId!), isTrue);
+    },
+  );
 
   test(
     'clears cached code and asks for a new code after admin deletion',

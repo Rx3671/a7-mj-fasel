@@ -13,8 +13,8 @@ void main() {
       const MaterialApp(home: SubscriptionActivationPage()),
     );
 
-    expect(find.text('كود الاشتراك'), findsOneWidget);
-    expect(find.text('ما عندك كود اشتراك؟ اشترِ واحدًا'), findsOneWidget);
+    expect(find.text('رمز الاشتراك'), findsOneWidget);
+    expect(find.text('شراء اشتراك'), findsOneWidget);
     final activateButton = find.widgetWithText(
       ElevatedButton,
       'تفعيل الاشتراك',
@@ -23,7 +23,7 @@ void main() {
 
     await tester.tap(activateButton);
     await tester.pumpAndSettle();
-    expect(find.text('أدخل كود الاشتراك للمتابعة.'), findsOneWidget);
+    expect(find.text('أدخل رمز الاشتراك للمتابعة.'), findsOneWidget);
   });
 
   test('accepts only credential-free HTTPS purchase URLs', () {

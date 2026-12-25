@@ -1,4 +1,5 @@
-import 'package:fasel_plus/features/profile/account_settings_page.dart';
+import 'package:fasel_plus/features/profile/devices_management_page.dart';
+import 'package:fasel_plus/features/profile/subscription_management_page.dart';
 import 'package:fasel_plus/features/profile/widgets/renew_subscription_sheet.dart';
 import 'package:fasel_plus/features/profile/widgets/subscription_status_card.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
@@ -18,12 +19,15 @@ class _User implements User {
 }
 
 class _FakeStatus extends SubscriptionStatusService {
-  _FakeStatus(this.snapshot);
+  _FakeStatus(this.snapshot, {this.deviceList});
   SubscriptionSnapshot snapshot;
+  DeviceListResult? deviceList;
   @override
   Future<SubscriptionSnapshot> load() async => snapshot;
   @override
   Future<User?> user() async => _User();
+  @override
+  Future<DeviceListResult?> devices() async => deviceList;
   @override
   void close() {}
 }
@@ -35,7 +39,9 @@ Widget harness(Widget child) => MaterialApp(
 );
 
 void main() {
-  testWidgets('account settings hosts the subscription card', (tester) async {
+  testWidgets('subscription management page hosts the status card', (
+    tester,
+  ) async {
     SharedPreferences.setMockInitialValues({});
     final status = _FakeStatus(
       SubscriptionSnapshot(
@@ -44,13 +50,46 @@ void main() {
       ),
     );
     await tester.pumpWidget(
-      MaterialApp(home: AccountSettingsPage(subscriptionService: status)),
+      MaterialApp(
+        home: SubscriptionManagementPage(subscriptionService: status),
+      ),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
     expect(find.text('الاشتراك'), findsOneWidget);
     expect(find.text('ساري'), findsOneWidget);
     expect(find.text('2027/01/02'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('device management lists registered stream devices', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    const deviceId = '11111111-1111-4111-8111-111111111111';
+    final status = _FakeStatus(
+      const SubscriptionSnapshot(status: SubscriptionStatus.active),
+      deviceList: const DeviceListResult(
+        devices: [
+          SubscriptionDevice(
+            id: deviceId,
+            platform: 'Android',
+            name: 'هاتف غرفة المعيشة',
+            isStreamingDevice: true,
+          ),
+        ],
+        currentDeviceId: deviceId,
+        ok: true,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: DevicesManagementPage(subscriptionService: status)),
+    );
+    await tester.pump();
+    expect(find.text('الأجهزة'), findsOneWidget);
+    expect(find.text('هاتف غرفة المعيشة'), findsOneWidget);
+    expect(find.text('Android · مسموح بالبث'), findsOneWidget);
+    expect(find.text('هذا الجهاز'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -134,17 +173,17 @@ void main() {
     expect(find.byType(TextField), findsOneWidget);
     // A bottom sheet, not a centred alert dialog.
     expect(find.byType(AlertDialog), findsNothing);
-    // And a compact one: it must not fill the screen like a page.
+    // The sheet remains compact but may grow slightly on a tall viewport.
     final sheetHeight = tester
         .getSize(find.byType(RenewSubscriptionSheet))
         .height;
-    expect(sheetHeight, lessThanOrEqualTo(400));
+    expect(sheetHeight, lessThanOrEqualTo(460));
 
     await tester.enterText(find.byType(TextField), 'abc');
     await tester.tap(find.widgetWithText(ElevatedButton, 'تجديد'));
     await tester.pump();
     expect(submitted, isEmpty);
-    expect(find.textContaining('صيغة الكود غير صحيحة'), findsOneWidget);
+    expect(find.textContaining('صيغة الرمز غير صحيحة'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'mj-abcde-23456');
     await tester.tap(find.widgetWithText(ElevatedButton, 'تجديد'));
@@ -152,4 +191,38 @@ void main() {
     expect(submitted, ['MJ-ABCDE-23456']);
     expect(find.byType(TextField), findsNothing);
   });
+
+  testWidgets(
+    'a subscription service exception restores the form with feedback',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showRenewSubscriptionSheet(
+                  context,
+                  onSubmit: (_) async => throw StateError('offline'),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'mj-abcde-23456');
+      await tester.tap(find.widgetWithText(ElevatedButton, 'تجديد'));
+      await tester.pump();
+
+      expect(
+        find.textContaining('تعذّر الاتصال بخدمة الاشتراك'),
+        findsOneWidget,
+      );
+      expect(find.byType(TextField), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

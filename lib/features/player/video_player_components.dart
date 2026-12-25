@@ -1564,7 +1564,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               ],
             );
 
-            final serverOptions = group('السيرفر', [
+            final serverOptions = group('خادم البث', [
               for (final server in _shoofliveServers)
                 _playerChoice(
                   server.name,
@@ -2653,7 +2653,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'وصلت للنهاية تقريباً',
+                  'شارف الفيديو على الانتهاء',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Colors.white,
@@ -2664,9 +2664,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'حاب تكمل من النقطة اللي وقفت فيها '
-                  '(${_formatDuration(savedAt)}) ولا تعيد '
-                  '$kind من جديد؟',
+                  'هل تريد متابعة المشاهدة من الموضع المحفوظ '
+                  '(${_formatDuration(savedAt)}) أم إعادة '
+                  '$kind من البداية؟',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: Colors.white70,
@@ -2688,7 +2688,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                     ),
                     onPressed: () => Navigator.of(context).pop(false),
                     child: const Text(
-                      'تكملة من حيث وقفت',
+                      'متابعة المشاهدة',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
@@ -3242,7 +3242,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                             ),
                             const SizedBox(width: 8),
                             const Text(
-                              'البث على الشاشة (Cast)',
+                              'البث إلى شاشة',
                               style: TextStyle(
                                 color: Colors.white,
                                 fontSize: 16,
@@ -3667,7 +3667,6 @@ class _PlayerSeekFocus extends StatefulWidget {
 
 class _PlayerSeekFocusState extends State<_PlayerSeekFocus> {
   final FocusNode _focusNode = FocusNode(debugLabel: 'player timeline');
-  bool _focused = false;
 
   @override
   void dispose() {
@@ -3683,10 +3682,7 @@ class _PlayerSeekFocusState extends State<_PlayerSeekFocus> {
       child: Focus(
         focusNode: _focusNode,
         canRequestFocus: widget.canRequestFocus,
-        onFocusChange: (focused) {
-          setState(() => _focused = focused);
-          widget.onFocusChanged(focused);
-        },
+        onFocusChange: widget.onFocusChanged,
         onKeyEvent: (_, event) {
           if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
             return KeyEventResult.ignored;
@@ -3705,13 +3701,10 @@ class _PlayerSeekFocusState extends State<_PlayerSeekFocus> {
           onPointerDown: (_) => _focusNode.requestFocus(),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: _focused ? const Color(0xFFD8F4EE) : Colors.transparent,
-                width: 2,
-              ),
-            ),
+            // A rounded focus outline around the whole timeline looks like an
+            // unwanted selection box on touch devices. Keep D-pad focus and
+            // keyboard seeking semantics without drawing a frame around it.
+            decoration: const BoxDecoration(),
             child: widget.child,
           ),
         ),

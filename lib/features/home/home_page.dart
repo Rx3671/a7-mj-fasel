@@ -859,12 +859,12 @@ class _HomeContentState extends State<_HomeContent>
       null,
       null,
     );
-    final localByTitle = <String, ResumeEntry>{
-      for (final entry in _localResume) titleKey(entry.title): entry,
+    final latestLocal = ResumeStore.latestPerTitle(_localResume);
+    final localTitles = {
+      for (final entry in _localResume) titleKey(entry.title),
     };
-    final localTitles = localByTitle.keys.toSet();
     return [
-      for (final entry in _localResume)
+      for (final entry in latestLocal)
         if (!_hiddenContinueWatching.contains(entry.watchUrl ?? ''))
           (
             resume: entry,

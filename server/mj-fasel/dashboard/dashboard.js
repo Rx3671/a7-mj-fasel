@@ -60,6 +60,9 @@ async function loadSubscribers() {
     cell(row, String(Math.max(0, Math.ceil(
       (Date.parse(person.expiresAt) - Date.parse(people.serverTime)) / 86400000,
     ))));
+    cell(row, person.deviceName ? `${person.deviceName} · ${person.platform || ""}` : "—");
+    cell(row, `${person.deviceCount || 0} / 3`);
+    cell(row, person.streamActive ? "نشط" : "متوقف");
     const controls = row.insertCell();
     for (const [label, run] of [
       ["تجديد شهر", async () => {
@@ -94,21 +97,52 @@ async function loadCodes(options) {
   }));
 }
 
-function showTab(codes) {
-  get("codes").hidden = !codes;
-  get("subscribers").hidden = codes;
-  get("sub-tab").setAttribute("aria-pressed", String(!codes));
-  get("code-tab").setAttribute("aria-pressed", String(codes));
+function showTab(tab) {
+  get("subscribers").hidden = tab !== "subscribers";
+  get("codes").hidden = tab !== "codes";
+  get("settings").hidden = tab !== "settings";
+  get("sub-tab").setAttribute("aria-pressed", String(tab === "subscribers"));
+  get("code-tab").setAttribute("aria-pressed", String(tab === "codes"));
+  get("settings-tab").setAttribute("aria-pressed", String(tab === "settings"));
+}
+
+async function loadSettings() {
+  const response = await fetch("/mj-fasel/settings", { cache: "no-store" });
+  if (!response.ok) throw new Error("تعذّر تحميل إعدادات التطبيق.");
+  const values = await response.json();
+  get("local-mode").checked = values.localMode === true;
+  get("account-sync-enabled").checked = values.accountSyncEnabled !== false;
+  get("local-mode-message").value = values.localModeMessage || "";
+  get("user-message").value = values.userMessage || "";
 }
 
 get("sub-tab").addEventListener("click", () => action(get("sub-tab"), async () => {
-  showTab(false);
+  showTab("subscribers");
   await loadSubscribers();
 }));
 get("code-tab").addEventListener("click", () => action(get("code-tab"), async () => {
-  showTab(true);
+  showTab("codes");
   await loadCodes();
 }));
+get("settings-tab").addEventListener("click", () => action(get("settings-tab"), async () => {
+  showTab("settings");
+  await loadSettings();
+}));
+get("settings-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  action(event.submitter, async () => {
+    await api("/settings", {
+      method: "POST",
+      body: JSON.stringify({
+        localMode: get("local-mode").checked,
+        accountSyncEnabled: get("account-sync-enabled").checked,
+        localModeMessage: get("local-mode-message").value,
+        userMessage: get("user-message").value,
+      }),
+    });
+    message.textContent = "تم حفظ إعدادات التطبيق.";
+  });
+});
 get("generate").addEventListener("submit", (event) => {
   event.preventDefault();
   const count = Number(get("count").value);
@@ -140,7 +174,7 @@ try {
     if (!user) return;
     await action(get("logout"), async () => {
       await loadSubscribers();
-      showTab(false);
+      showTab("subscribers");
       get("admin").hidden = false;
     });
   });

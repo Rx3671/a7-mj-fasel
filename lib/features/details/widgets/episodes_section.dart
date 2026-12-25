@@ -296,6 +296,7 @@ class _EpisodesSectionState extends State<EpisodesSection> {
             posterUrl: widget.details.imageUrl,
             season: _seasonNumber ?? markers.season,
             episode: markers.episode,
+            seasonEpisodes: List.unmodifiable(_currentEpisodes),
           ),
         ),
       );
@@ -1420,7 +1421,7 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                     TopNotification.show(
                       context,
                       title: 'التحميلات',
-                      message: 'التحميل تحت التطوير',
+                      message: 'ميزة التحميل غير متاحة حاليًا.',
                       type: NotificationType.info,
                     );
                   },

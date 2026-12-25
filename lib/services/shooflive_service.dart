@@ -12,6 +12,7 @@ import 'package:fasel_plus/services/base_service.dart';
 import 'package:fasel_plus/services/hidden_webview/hidden_webview_bridge.dart';
 import 'package:fasel_plus/services/mirror_quality_extractor.dart';
 import 'package:fasel_plus/services/shooflive_packed_stream_extractor.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// One direct media stream resolved from an episode's published player.
 class ShoofliveServer {
@@ -45,9 +46,14 @@ class ShoofliveService {
 
   // Canonical site origin. Its public pages redirect to rotating Shooflive
   // worker subdomains; the old s1 host resets native TLS connections.
-  static const String baseUrl = 'https://shooflive.watch';
+  static const String canonicalBaseUrl = 'https://shooflive.watch';
+  static const String _resolvedOriginKey = 'shooflive_resolved_origin';
   static const Duration _timeout = Duration(seconds: 18);
   static const int _maxRedirectHops = 8;
+
+  String _baseUrl = canonicalBaseUrl;
+  Future<void>? _originInitialization;
+  String get baseUrl => _baseUrl;
 
   final Dio _dio;
   final Future<({String body, Uri uri})?> Function(Uri) _browserLoader;
@@ -55,6 +61,81 @@ class ShoofliveService {
   /// The native HTTP handshake can be reset even when the same public page
   /// opens in a browser. Reuse the app's single headless browser for catalogue
   /// HTML only; never copy browser cookies or disable TLS verification.
+  /// Rechecks the public catalogue origin once on every process launch. A
+  /// previously verified origin remains usable while the probe runs; only a
+  /// successful final document from an approved Shooflive host can replace it.
+  Future<void> initializeSourceOrigin() =>
+      _originInitialization ??= _refreshSourceOrigin();
+
+  Future<void> _refreshSourceOrigin() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cached = _validatedOrigin(prefs.getString(_resolvedOriginKey));
+      if (cached != null) _baseUrl = cached;
+
+      var current = Uri.parse(canonicalBaseUrl);
+      for (var hop = 0; hop < _maxRedirectHops; hop++) {
+        if (!isShoofliveUrl(current)) return;
+        final response = await _dio.get<String>(
+          current
+              .replace(path: '/turkish-series/', query: null, fragment: null)
+              .toString(),
+          options: Options(
+            responseType: ResponseType.plain,
+            followRedirects: false,
+            receiveTimeout: const Duration(seconds: 8),
+          ),
+        );
+        final title = html_parser
+            .parse(response.data ?? '')
+            .querySelector('title')
+            ?.text
+            .trim();
+        final challenge = RegExp(
+          r'just a moment|checking your browser|verify you are human',
+          caseSensitive: false,
+        ).hasMatch(title ?? '');
+        if (response.statusCode == 200 &&
+            response.data?.isNotEmpty == true &&
+            !challenge &&
+            isShoofliveUrl(current)) {
+          final resolved = current.origin;
+          if (resolved != cached) {
+            _baseUrl = resolved;
+            await prefs.setString(_resolvedOriginKey, resolved);
+          }
+          return;
+        }
+        final location = response.headers.value('location');
+        if (response.statusCode == null ||
+            response.statusCode! < 300 ||
+            response.statusCode! >= 400 ||
+            location == null) {
+          return;
+        }
+        final destination = current.resolve(location);
+        if (!isShoofliveUrl(destination)) return;
+        current = destination;
+      }
+    } catch (_) {
+      // Keep the last verified/canonical origin; a transient failure must not
+      // erase a good destination or block application startup.
+    }
+  }
+
+  static String? _validatedOrigin(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null ||
+        uri.path.isNotEmpty && uri.path != '/' ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        !isShoofliveUrl(uri)) {
+      return null;
+    }
+    return uri.origin;
+  }
+
   static Future<({String body, Uri uri})?> _loadBrowserHtml(
     Uri requested,
   ) async {
@@ -81,12 +162,14 @@ class ShoofliveService {
   }
 
   Future<({String body, Uri uri})?> _readHtml(Uri uri) async {
+    await initializeSourceOrigin();
     if (!isShoofliveUrl(uri)) return null;
-    // Old saved cards still point at s1; request the same path through the
-    // verified canonical origin instead of retrying its broken TLS endpoint.
-    var current = uri.host == 's1.shooflive.cyou'
-        ? uri.replace(host: Uri.parse(baseUrl).host)
-        : uri;
+    // Saved cards can point at the canonical host or a worker from a previous
+    // launch. Keep their path, but route them through the freshly verified host.
+    final activeOrigin = Uri.parse(baseUrl);
+    var current = uri.host == activeOrigin.host
+        ? uri
+        : uri.replace(host: activeOrigin.host);
     for (var attempt = 0; attempt < _maxRedirectHops; attempt++) {
       try {
         final response = await _dio.get<String>(
@@ -99,9 +182,9 @@ class ShoofliveService {
         );
         if (response.statusCode == 200) {
           final body = response.data;
-          return body == null || body.isEmpty
-              ? null
-              : (body: body, uri: current);
+          if (body == null || body.isEmpty) return null;
+          await _adoptResolvedOrigin(current);
+          return (body: body, uri: current);
         }
         final location = response.headers.value('location');
         if (response.statusCode != null &&
@@ -127,15 +210,29 @@ class ShoofliveService {
             !_isSafePublicProviderUri(page.uri)) {
           rethrow;
         }
+        await _adoptResolvedOrigin(page.uri);
         return page;
       }
     }
     throw StateError('Shooflive redirected too many times');
   }
 
+  Future<void> _adoptResolvedOrigin(Uri uri) async {
+    if (!isShoofliveUrl(uri)) return;
+    final origin = uri.origin;
+    if (_baseUrl == origin) return;
+    _baseUrl = origin;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_resolvedOriginKey, origin);
+    } catch (_) {
+      // Origin adoption remains useful in-memory when storage is unavailable.
+    }
+  }
+
   static Dio _createDio() => Dio(
     BaseOptions(
-      baseUrl: baseUrl,
+      baseUrl: canonicalBaseUrl,
       connectTimeout: const Duration(seconds: 8),
       receiveTimeout: _timeout,
       sendTimeout: const Duration(seconds: 8),
@@ -546,7 +643,7 @@ class ShoofliveService {
         node.text,
       ])?.replaceFirst(RegExp(r'^إعلان\s*'), '');
       result.add(
-        ShoofliveServer(name: name ?? 'السيرفر ${result.length + 1}', url: url),
+        ShoofliveServer(name: name ?? 'الخادم ${result.length + 1}', url: url),
       );
     }
     return List.unmodifiable(result);
@@ -691,6 +788,23 @@ class ShoofliveService {
     ).firstMatch(title);
     if (number != null) return 'الحلقة ${number.group(1)} مترجمة';
     return title.isEmpty ? raw.trim() : title;
+  }
+
+  /// Returns only the numerically immediate successor. Shooflive catalogue
+  /// markup can be newest-first, so using the adjacent DOM row may skip ahead.
+  static Episode? nextEpisodeAfter(
+    List<Episode> episodes,
+    int currentEpisode,
+  ) {
+    final expected = currentEpisode + 1;
+    for (final episode in episodes) {
+      final number =
+          episode.episodeNumber ??
+          episodeNumberFrom(episode.title) ??
+          episodeNumberFrom(episode.watchUrl);
+      if (number == expected) return episode;
+    }
+    return null;
   }
 
   static int? episodeNumberFrom(String text) {

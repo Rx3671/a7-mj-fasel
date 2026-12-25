@@ -120,13 +120,8 @@ class _ProfilesPageState extends State<ProfilesPage>
           ),
           const SizedBox(height: 24),
           const Text(
-            'لم يُعثر على ملفات شخصية',
+            'لا توجد ملفات شخصية لهذا الحساب',
             style: TextStyle(color: Colors.white, fontSize: 18),
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'تأكد من تسجيل الدخول بشكل صحيح',
-            style: TextStyle(color: Colors.grey, fontSize: 14),
           ),
           const SizedBox(height: 32),
           ElevatedButton(
@@ -142,7 +137,7 @@ class _ProfilesPageState extends State<ProfilesPage>
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
             ),
             child: const Text(
-              'تحديث',
+              'إعادة المحاولة',
               style: TextStyle(
                 fontWeight: FontWeight.bold,
                 fontFamily: 'ThmanyahSans',

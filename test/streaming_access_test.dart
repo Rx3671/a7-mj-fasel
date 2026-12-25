@@ -124,7 +124,7 @@ void main() {
       expect(find.text('انتهى الاشتراك'), findsOneWidget);
       expect(find.text('تجديد الاشتراك'), findsOneWidget);
       expect(
-        find.text('التصفح ومشاهدة الملفات المنزَّلة تعمل بدون اشتراك.'),
+        find.textContaining('شاهد المحتوى المنزّل على جهازك'),
         findsOneWidget,
       );
     });
@@ -200,7 +200,7 @@ void main() {
       expect(access.submittedCodes, isEmpty);
       expect(retried, isFalse);
       expect(
-        find.text('صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.'),
+        find.text('صيغة الرمز غير صحيحة. تحقّق من إدخاله وحاول مجددًا.'),
         findsOneWidget,
       );
     });

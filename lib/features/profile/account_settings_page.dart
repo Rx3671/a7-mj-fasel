@@ -1,196 +1,29 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:fasel_plus/core/theme/design_system.dart';
+import 'package:fasel_plus/features/profile/account_information_page.dart';
+import 'package:fasel_plus/features/profile/devices_management_page.dart';
+import 'package:fasel_plus/features/profile/subscription_management_page.dart';
+import 'package:fasel_plus/services/local_account_store.dart';
+import 'package:fasel_plus/services/subscription_status_service.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
-import 'package:cached_network_image/cached_network_image.dart';
-import 'package:fasel_plus/services/local_account_store.dart';
-import 'package:fasel_plus/core/theme/design_system.dart';
-import 'package:fasel_plus/core/utils/top_notification.dart';
-import 'package:fasel_plus/features/profile/widgets/renew_subscription_sheet.dart';
-import 'package:fasel_plus/features/profile/widgets/subscription_status_card.dart';
-import 'package:fasel_plus/services/services.dart';
-import 'package:fasel_plus/services/subscription_status_service.dart';
-
-/// Viewer account controls, separate from the invisible content transport.
-/// Profile data is local-first; credential changes and subscription status use
-/// their existing account services.
+/// Cloud/account settings index. Each row opens one focused management screen.
 class AccountSettingsPage extends StatefulWidget {
-  const AccountSettingsPage({super.key, this.subscriptionService});
+  const AccountSettingsPage({super.key, this.serviceFactory});
 
-  /// Injectable for tests; production uses the default server-backed reader.
-  final SubscriptionStatusService? subscriptionService;
+  /// Optional service factory for deterministic page-route tests.
+  final SubscriptionStatusService Function()? serviceFactory;
 
   @override
   State<AccountSettingsPage> createState() => _AccountSettingsPageState();
 }
 
 class _AccountSettingsPageState extends State<AccountSettingsPage> {
-  LocalAccount? _account;
-  bool _busy = false;
-
-  late final SubscriptionStatusService _subscriptionService =
-      widget.subscriptionService ?? SubscriptionStatusService();
-  SubscriptionSnapshot? _subscription;
-  bool _loadingSubscription = true;
-
-  final _email = TextEditingController();
-  final _oldPassword = TextEditingController();
-  final _newPassword = TextEditingController();
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-    _loadSubscription();
-  }
-
-  Future<void> _loadSubscription() async {
-    if (mounted) setState(() => _loadingSubscription = true);
-    final snapshot = await _subscriptionService.load();
-    if (!mounted) return;
-    setState(() {
-      _subscription = snapshot;
-      _loadingSubscription = false;
-    });
-  }
-
-  Future<void> _openRenewDialog() async {
-    final user = await _subscriptionService.user();
-    if (!mounted) return;
-    if (user == null) {
-      _toast('سجّل الدخول أولًا لتجديد الاشتراك.', false);
-      return;
-    }
-    final renewed = await showRenewSubscriptionSheet(
-      context,
-      onSubmit: (code) => _subscriptionService.redeem(user, code),
-    );
-    if (!mounted || renewed != true) return;
-    await _loadSubscription();
-    if (!mounted) return;
-    _toast('تم تجديد الاشتراك بنجاح.', true);
-  }
-
-  @override
-  void dispose() {
-    _subscriptionService.close();
-    _email.dispose();
-    _oldPassword.dispose();
-    _newPassword.dispose();
-    super.dispose();
-  }
-
-  Future<void> _load() async {
-    final account = await LocalAccountStore.current();
-    if (!mounted) return;
-    setState(() {
-      _account = account;
-      _email.text = account?.email ?? '';
-    });
-  }
-
-  Future<bool> _verify(String password) async {
-    // Cloud accounts reauthenticate with Firebase; no password is cached locally.
-    return LocalAccountStore.verifyPassword(password);
-  }
-
-  Future<void> _changeEmail() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    final error = await LocalAccountStore.changeEmail(
-      newEmail: _email.text,
-      password: _oldPassword.text,
-    );
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (error == null) {
-      _oldPassword.clear();
-      final account = await LocalAccountStore.current();
-      if (mounted && account != null) {
-        setState(() {
-          _account = account;
-          _email.text = account.email;
-        });
-      }
-    }
-    _toast(error ?? 'تم تغيير البريد الإلكتروني', error == null);
-  }
-
-  Future<void> _changePassword() async {
-    if (_busy) return;
-    if (_newPassword.text.length < 8) {
-      _toast('كلمة المرور الجديدة يجب ألا تقل عن 8 أحرف', false);
-      return;
-    }
-    setState(() => _busy = true);
-    final error = await LocalAccountStore.changePassword(
-      newPassword: _newPassword.text,
-      currentPassword: _oldPassword.text,
-    );
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (error == null) {
-      _oldPassword.clear();
-      _newPassword.clear();
-    }
-    _toast(error ?? 'تم تغيير كلمة المرور', error == null);
-  }
-
-  void _toast(String message, bool ok) {
-    TopNotification.show(
-      context,
-      title: ok ? 'تم' : 'تنبيه',
-      message: message,
-      type: ok ? NotificationType.success : NotificationType.error,
-    );
-  }
-
-  /// Confirms the destructive action before removing this viewer's account.
-  Future<void> _deleteAccount() async {
-    if (_busy) return;
-    final confirmed = await showCupertinoDialog<bool>(
-      context: context,
-      builder: (context) => CupertinoAlertDialog(
-        title: const Text(
-          'حذف الحساب',
-          style: TextStyle(fontFamily: 'ThmanyahSans'),
-        ),
-        content: const Text(
-          'سيُحذف الحساب وبياناته (قائمتي، متابعة المشاهدة) نهائياً. '
-          'لا يمكن التراجع.',
-          style: TextStyle(fontFamily: 'ThmanyahSans'),
-        ),
-        actions: [
-          CupertinoDialogAction(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('إلغاء'),
-          ),
-          CupertinoDialogAction(
-            isDestructiveAction: true,
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('حذف'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-
-    setState(() => _busy = true);
-    if (!await _verify(_oldPassword.text)) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      _toast('أدخل كلمة المرور الحالية للتأكيد', false);
-      return;
-    }
-    await LocalAccountStore.remove();
-    if (!mounted) return;
-    setState(() => _busy = false);
-    if (!mounted) return;
-    Navigator.pop(context);
-  }
+  late final Future<LocalAccount?> _accountFuture = LocalAccountStore.current();
 
   @override
   Widget build(BuildContext context) {
-    final account = _account;
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
@@ -204,222 +37,119 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
             style: TextStyle(fontFamily: 'ThmanyahSans', fontSize: 18),
           ),
         ),
-        body: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(
-            MediaQuery.sizeOf(context).width < 600 ? 20 : 32,
-            16,
-            MediaQuery.sizeOf(context).width < 600 ? 20 : 32,
-            40,
-          ),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 960),
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final overview = Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (account != null) _profileHeader(account),
-                      const SizedBox(height: 24),
-                      SubscriptionStatusCard(
-                        snapshot: _subscription,
-                        loading: _loadingSubscription,
-                        onRenew: _openRenewDialog,
-                      ),
-                    ],
-                  );
-                  final controls = account == null
-                      ? const Padding(
-                          padding: EdgeInsets.all(24),
-                          child: Text(
-                            'لا يوجد حساب مسجّل الدخول',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: AppColors.textSecondary),
-                          ),
-                        )
-                      : _accountControls();
-                  if (constraints.maxWidth >= 760) {
-                    return Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+        body: FutureBuilder<LocalAccount?>(
+          future: _accountFuture,
+          builder: (context, snapshot) {
+            final account = snapshot.data;
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
+              children: [
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(flex: 2, child: overview),
-                        const SizedBox(width: 32),
-                        Expanded(flex: 3, child: controls),
+                        _AccountIdentity(
+                          account: account,
+                          loading:
+                              snapshot.connectionState ==
+                              ConnectionState.waiting,
+                          failed: snapshot.hasError,
+                        ),
+                        const SizedBox(height: 20),
+                        Material(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                          clipBehavior: Clip.antiAlias,
+                          child: Column(
+                            children: [
+                              _SettingsRow(
+                                key: const ValueKey('settings-subscription'),
+                                icon: CupertinoIcons.creditcard,
+                                title: 'إدارة الاشتراك',
+                                subtitle: 'عرض حالة الاشتراك وتجديده',
+                                onTap: () => _open(
+                                  context,
+                                  SubscriptionManagementPage(
+                                    subscriptionService: widget.serviceFactory
+                                        ?.call(),
+                                  ),
+                                ),
+                              ),
+                              const _SettingsDivider(),
+                              _SettingsRow(
+                                key: const ValueKey('settings-devices'),
+                                icon: CupertinoIcons.device_phone_portrait,
+                                title: 'الأجهزة',
+                                subtitle:
+                                    'عرض الأجهزة المسجلة وتحديد جهاز البث',
+                                onTap: () => _open(
+                                  context,
+                                  DevicesManagementPage(
+                                    subscriptionService: widget.serviceFactory
+                                        ?.call(),
+                                  ),
+                                ),
+                              ),
+                              const _SettingsDivider(),
+                              _SettingsRow(
+                                key: const ValueKey('settings-account-info'),
+                                icon: CupertinoIcons.person_crop_circle,
+                                title: 'معلومات الحساب',
+                                subtitle:
+                                    'تغيير البريد الإلكتروني أو كلمة المرور',
+                                onTap: () => _open(
+                                  context,
+                                  const AccountInformationPage(),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
                       ],
-                    );
-                  }
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [overview, const SizedBox(height: 32), controls],
-                  );
-                },
-              ),
-            ),
-          ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
   }
 
-  Widget _accountControls() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _sectionTitle('تأكيد الهوية'),
-      _label('أدخل كلمة المرور الحالية لتأكيد أي تغيير في بيانات الحساب'),
-      const SizedBox(height: 4),
-      _field(
-        controller: _oldPassword,
-        label: 'كلمة المرور الحالية',
-        icon: CupertinoIcons.lock,
-        obscure: true,
-      ),
-      const SizedBox(height: 32),
-      _formSection(
-        icon: CupertinoIcons.mail,
-        title: 'البريد الإلكتروني',
-        description: 'عنوان البريد المستخدم لتسجيل الدخول إلى حسابك',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _field(
-              controller: _email,
-              label: 'البريد الإلكتروني الجديد',
-              icon: CupertinoIcons.mail,
-              keyboardType: TextInputType.emailAddress,
-            ),
-            const SizedBox(height: 16),
-            _primary('حفظ البريد الإلكتروني', _changeEmail),
-          ],
-        ),
-      ),
-      const SizedBox(height: 24),
-      _formSection(
-        icon: CupertinoIcons.lock_shield,
-        title: 'كلمة المرور',
-        description: 'استخدم كلمة مرور لا تقل عن 8 أحرف',
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _field(
-              controller: _newPassword,
-              label: 'كلمة المرور الجديدة',
-              icon: CupertinoIcons.lock_rotation,
-              obscure: true,
-            ),
-            const SizedBox(height: 16),
-            _primary('حفظ كلمة المرور', _changePassword),
-          ],
-        ),
-      ),
-      const SizedBox(height: 32),
-      const Divider(color: AppColors.border, height: 1),
-      const SizedBox(height: 24),
-      _sectionTitle('حذف الحساب'),
-      _label(
-        'يؤدي حذف الحساب إلى إزالة بياناته. يتطلب هذا الإجراء كلمة المرور الحالية.',
-      ),
-      const SizedBox(height: 8),
-      Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: TextButton.icon(
-          onPressed: _busy ? null : _deleteAccount,
-          style: TextButton.styleFrom(
-            foregroundColor: const Color(0xFFFF8A8A),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-          ),
-          icon: const Icon(CupertinoIcons.trash, size: 18),
-          label: const Text(
-            'حذف الحساب',
-            style: TextStyle(fontWeight: FontWeight.w500),
-          ),
-        ),
-      ),
-    ],
-  );
+  static void _open(BuildContext context, Widget page) {
+    Navigator.of(context).push(CupertinoPageRoute<void>(builder: (_) => page));
+  }
+}
 
-  Widget _formSection({
-    required IconData icon,
-    required String title,
-    required String description,
-    required Widget child,
-  }) => Container(
-    padding: const EdgeInsets.all(20),
-    decoration: BoxDecoration(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(AppRadius.lg),
-      border: Border.all(color: AppColors.border),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            Icon(icon, size: 18, color: AppColors.textSecondary),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                title,
-                style: const TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        _label(description),
-        const SizedBox(height: 12),
-        child,
-      ],
-    ),
-  );
+class _AccountIdentity extends StatelessWidget {
+  const _AccountIdentity({
+    required this.account,
+    required this.loading,
+    required this.failed,
+  });
 
-  Widget _field({
-    required TextEditingController controller,
-    required String label,
-    required IconData icon,
-    bool obscure = false,
-    TextInputType? keyboardType,
-  }) => TextField(
-    controller: controller,
-    obscureText: obscure,
-    enabled: !_busy,
-    keyboardType: keyboardType,
-    textDirection: TextDirection.ltr,
-    style: const TextStyle(color: AppColors.textPrimary, fontSize: 14),
-    decoration: InputDecoration(
-      labelText: label,
-      labelStyle: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
-      prefixIcon: Icon(icon, size: 18, color: AppColors.textSecondary),
-      filled: true,
-      fillColor: AppColors.background,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        borderSide: const BorderSide(color: AppColors.border),
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        borderSide: const BorderSide(color: AppColors.border),
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        borderSide: const BorderSide(color: AppColors.primary),
-      ),
-    ),
-  );
+  final LocalAccount? account;
+  final bool loading;
+  final bool failed;
 
-  /// Identity is the page's visual anchor, separate from credential controls.
-  Widget _profileHeader(LocalAccount account) {
-    final avatar = account.avatarUrl;
+  @override
+  Widget build(BuildContext context) {
+    final avatar = account?.avatarUrl ?? '';
     return Container(
-      padding: const EdgeInsets.symmetric(vertical: 16),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 16, 14),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: AppColors.border),
+      ),
       child: Row(
         children: [
           CircleAvatar(
-            radius: 36,
+            radius: 27,
             backgroundColor: AppColors.surfaceElevated,
             backgroundImage: avatar.isNotEmpty
                 ? CachedNetworkImageProvider(avatar)
@@ -428,82 +158,120 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                 ? const Icon(
                     CupertinoIcons.person_fill,
                     color: AppColors.primary,
+                    size: 22,
                   )
                 : null,
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 14),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  account.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w500,
-                    fontFamily: 'ThmanyahSans',
+            child: account == null
+                ? Text(
+                    loading
+                        ? 'جارٍ تحميل بيانات الحساب…'
+                        : failed
+                        ? 'تعذّر تحميل بيانات الحساب'
+                        : 'لا يوجد حساب مسجّل الدخول',
+                    style: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontFamily: 'ThmanyahSans',
+                      fontSize: 13,
+                    ),
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        account!.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontFamily: 'ThmanyahSans',
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        account!.email,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textDirection: TextDirection.ltr,
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  account.email,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textDirection: TextDirection.ltr,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12,
-                  ),
-                ),
-              ],
-            ),
           ),
+          const SizedBox(width: 12),
+          const Icon(CupertinoIcons.cloud, size: 18, color: AppColors.primary),
         ],
       ),
     );
   }
+}
 
-  Widget _sectionTitle(String text) => Padding(
-    padding: const EdgeInsets.only(bottom: 12, top: 4),
-    child: Text(
-      text,
+class _SettingsRow extends StatelessWidget {
+  const _SettingsRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+    minVerticalPadding: 14,
+    contentPadding: const EdgeInsetsDirectional.fromSTEB(18, 4, 18, 4),
+    leading: Container(
+      width: 42,
+      height: 42,
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+      ),
+      child: Icon(icon, color: AppColors.primary, size: 20),
+    ),
+    title: Text(
+      title,
       style: const TextStyle(
         color: AppColors.textPrimary,
         fontSize: 15,
-        fontWeight: FontWeight.w500,
+        fontWeight: FontWeight.w600,
         fontFamily: 'ThmanyahSans',
       ),
     ),
-  );
-
-  Widget _label(String text) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: Text(
-      text,
-      style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
-    ),
-  );
-
-  Widget _primary(String text, VoidCallback onTap) => SizedBox(
-    height: 48,
-    child: ElevatedButton(
-      onPressed: _busy ? null : onTap,
-      style: ElevatedButton.styleFrom(
-        backgroundColor: AppColors.textPrimary,
-        foregroundColor: AppColors.background,
-        disabledBackgroundColor: AppColors.surfaceElevated,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-        ),
-      ),
-      child: Text(
-        text,
-        style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 14),
+    subtitle: Text(
+      subtitle,
+      style: const TextStyle(
+        color: AppColors.textSecondary,
+        fontSize: 12,
+        fontFamily: 'ThmanyahSans',
       ),
     ),
+    trailing: const Icon(
+      CupertinoIcons.chevron_left,
+      color: AppColors.textMuted,
+      size: 17,
+    ),
+    onTap: onTap,
+  );
+}
+
+class _SettingsDivider extends StatelessWidget {
+  const _SettingsDivider();
+
+  @override
+  Widget build(BuildContext context) => const Padding(
+    padding: EdgeInsetsDirectional.only(start: 74),
+    child: Divider(height: 1, color: AppColors.border),
   );
 }

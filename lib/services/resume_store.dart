@@ -395,7 +395,7 @@ class ResumeStore {
     return entry;
   }
 
-  /// Everything unfinished, newest first — the continue-watching list.
+  /// Everything unfinished, newest first — the local playback history.
   static Future<List<ResumeEntry>> all() async {
     final entries = await _read();
     final list =
@@ -404,6 +404,24 @@ class ResumeStore {
             .toList()
           ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return list;
+  }
+
+  /// The home Continue Watching row shows one resume card per work, not one
+  /// card for every episode watched on Shooflive. Keep the newest episode for
+  /// each series; films already have a single title key, but remain separated
+  /// from a series with the same title.
+  static List<ResumeEntry> latestPerTitle(Iterable<ResumeEntry> entries) {
+    final latest = <String, ResumeEntry>{};
+    for (final entry in entries) {
+      final key = '${entry.isSeries}|${buildKey(entry.title, null, null)}';
+      final previous = latest[key];
+      if (previous == null || entry.updatedAt.isAfter(previous.updatedAt)) {
+        latest[key] = entry;
+      }
+    }
+    final result = latest.values.toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return List.unmodifiable(result);
   }
 
   /// Includes removal records so a stale device cannot restore deleted progress.

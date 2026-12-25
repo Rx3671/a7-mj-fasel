@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
+import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/features/profile/sign_up_page.dart';
@@ -23,6 +24,7 @@ class ShooflivePlayerPage extends StatefulWidget {
     this.posterUrl,
     this.season,
     this.episode,
+    this.seasonEpisodes = const [],
     this.shoofliveService,
   });
 
@@ -33,6 +35,7 @@ class ShooflivePlayerPage extends StatefulWidget {
   final String? posterUrl;
   final int? season;
   final int? episode;
+  final List<Episode> seasonEpisodes;
   final ShoofliveService? shoofliveService;
 
   /// Legacy destination guard. Native playback does not navigate embedded pages.
@@ -182,6 +185,7 @@ class _ShooflivePlayerPageState extends State<ShooflivePlayerPage> {
           dataType: 'series',
           season: widget.season,
           episode: widget.episode,
+          seasonEpisodes: widget.seasonEpisodes,
         ),
       ),
     );

@@ -116,13 +116,8 @@ class _LoginPageState extends State<LoginPage> {
 
     if (mounted && currentLoadId == _loginLoadId) {
       if (error == null) {
-        final sessionError = await _startSubscriptionSession();
+        await _startSubscriptionSession();
         if (!mounted || currentLoadId != _loginLoadId) return;
-        if (sessionError != null) {
-          setState(() => _isLoading = false);
-          _showErrorDialog(title: 'تعذّر بدء الجلسة', message: sessionError);
-          return;
-        }
         // Content APIs share the transport cookie/profile context; do not open
         // the home route until the fixed transport profile is selected.
         final bridgeReady = await SilentSessionService.instance.run();
@@ -204,43 +199,111 @@ class _LoginPageState extends State<LoginPage> {
     _showErrorDialog(
       title: sent ? 'تم الإرسال' : 'تعذّر الإرسال',
       message: sent
-          ? 'أرسلنا رابط استعادة كلمة المرور إلى .'
-          : 'لا يوجد حساب بهذا البريد. تأكد من العنوان أو أنشئ حسابًا جديدًا.',
+          ? 'أُرسل رابط استعادة كلمة المرور إلى $email.'
+          : 'تعذّر إرسال رابط استعادة كلمة المرور. تحقّق من البريد وحاول مجددًا.',
     );
   }
 
-  Future<String?> _startSubscriptionSession() async {
-    if (!SubscriptionAccess.configured) return null;
+  Future<void> _startSubscriptionSession() async {
+    if (!SubscriptionAccess.configured) return;
     final user = CloudAccount.instance.auth.currentUser;
-    if (user == null) return 'تعذّر تأكيد هوية الحساب مع الخدمة.';
+    if (user == null) {
+      _showSubscriptionNotice(
+        'تعذّر تأكيد الاشتراك الآن؛ يمكنك تسجيل الدخول والمتابعة.',
+      );
+      return;
+    }
     final access = SubscriptionAccess();
     try {
-      final result = await access.startSession(user);
-      if (result.status == SubscriptionStatus.unavailable ||
-          result.status == SubscriptionStatus.invalidCode ||
-          result.status == SubscriptionStatus.otherDevice) {
-        await LocalAccountStore.signOut(releaseSession: false);
-        return switch (result.status) {
-          SubscriptionStatus.invalidCode =>
-            'كود الاشتراك المرتبط بالحساب غير صالح. أعد تفعيل الاشتراك ثم حاول تسجيل الدخول.',
-          SubscriptionStatus.otherDevice =>
-            'هذا الحساب مرتبط بجهاز آخر. سجّل الخروج من الجهاز الآخر ثم حاول مجددًا.',
-          _ =>
-            'تعذّر الاتصال بخادم الاشتراك أو كانت استجابته غير صالحة. تحقق من الإنترنت وحاول مرة أخرى.',
-        };
-      }
-      if (result.otherDeviceSignedOut && mounted) {
-        TopNotification.show(
-          context,
-          title: 'تم نقل الجلسة',
-          message: 'تم تسجيل خروج الجهاز الآخر ودخولك على هذا الجهاز.',
-          type: NotificationType.success,
+      var result = await access.startSession(user);
+      if (result.status == SubscriptionStatus.deviceLimit) {
+        final devices = result.devices;
+        if (!mounted) return;
+        final replacementId = await _chooseDeviceToReplace(devices);
+        if (replacementId == null) {
+          _showSubscriptionNotice(
+            'تم تسجيل الدخول. لم يُستبدل أي جهاز، ولن يعمل البث على هذا الجهاز حتى تختار جهازًا لاستبداله.',
+          );
+          return;
+        }
+        result = await access.startSession(
+          user,
+          replaceDeviceId: replacementId,
         );
       }
-      return null;
+      if (result.status == SubscriptionStatus.active ||
+          result.status == SubscriptionStatus.required ||
+          result.status == SubscriptionStatus.expired) {
+        if (result.otherDeviceSignedOut && mounted) {
+          TopNotification.show(
+            context,
+            title: 'تم تحديث الأجهزة',
+            message: 'تم تسجيل هذا الجهاز ضمن أجهزة الحساب.',
+            type: NotificationType.success,
+          );
+        }
+        return;
+      }
+      final message = switch (result.status) {
+        SubscriptionStatus.deviceLimit =>
+          'تم تسجيل الدخول، لكن لم يكتمل استبدال الجهاز. أعد المحاولة من إعدادات الأجهزة.',
+        SubscriptionStatus.invalidCode =>
+          'تم تسجيل الدخول، لكن تعذّر التحقق من رمز الاشتراك.',
+        SubscriptionStatus.otherDevice =>
+          'تم تسجيل الدخول، لكن تعذّر تحديث جلسة الجهاز. أعد المحاولة لاحقًا.',
+        _ =>
+          'تم تسجيل الدخول، لكن تعذّر الاتصال بخادم الاشتراك. قد يتعذّر تشغيل البث حتى عودة الاتصال.',
+      };
+      _showSubscriptionNotice(message);
+      return;
+    } catch (_) {
+      _showSubscriptionNotice(
+        'تم تسجيل الدخول، لكن تعذّر التحقق من خدمة الاشتراك الآن.',
+      );
+      return;
     } finally {
       access.close();
     }
+  }
+
+  Future<String?> _chooseDeviceToReplace(List<SubscriptionDevice> devices) {
+    return showCupertinoDialog<String>(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        title: const Text(
+          'وصلت إلى حد الأجهزة',
+          style: TextStyle(fontFamily: 'ThmanyahSans'),
+        ),
+        content: const Padding(
+          padding: EdgeInsets.only(top: 8),
+          child: Text(
+            'يمكن تسجيل ثلاثة أجهزة كحد أقصى. اختر جهازًا لاستبداله بهذا الجهاز.',
+            style: TextStyle(fontFamily: 'ThmanyahSans'),
+          ),
+        ),
+        actions: [
+          for (final device in devices.take(3))
+            CupertinoDialogAction(
+              onPressed: () => Navigator.pop(context, device.id),
+              child: Text('${device.name} · ${device.platform}'),
+            ),
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('ليس الآن'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showSubscriptionNotice(String message) {
+    if (!mounted) return;
+    TopNotification.show(
+      context,
+      title: 'تنبيه الاشتراك',
+      message: message,
+      type: NotificationType.error,
+    );
   }
 
   Future<void> _openHome() async {

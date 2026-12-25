@@ -28,8 +28,9 @@ class SubscriptionSnapshot {
     SubscriptionStatus.active => 'ساري',
     SubscriptionStatus.expired => 'منتهي',
     SubscriptionStatus.required => 'لا يوجد اشتراك',
-    SubscriptionStatus.invalidCode => 'كود غير صالح',
+    SubscriptionStatus.invalidCode => 'رمز غير صالح',
     SubscriptionStatus.otherDevice => 'مفعّل على جهاز آخر',
+    SubscriptionStatus.deviceLimit => 'بلغ الحساب حد الأجهزة المسجلة',
     SubscriptionStatus.unavailable => 'تعذّر التحقق',
   };
 
@@ -110,6 +111,40 @@ class SubscriptionStatusService {
       );
     } on Exception {
       return const SubscriptionSnapshot(status: SubscriptionStatus.unavailable);
+    }
+  }
+
+  Future<DeviceListResult?> devices() async {
+    try {
+      final user = await _currentUser().timeout(const Duration(seconds: 8));
+      if (user == null || !await _matchesLocalAccount(user)) return null;
+      return _access.devices(user).timeout(const Duration(seconds: 8));
+    } on Exception {
+      return null;
+    }
+  }
+
+  Future<bool> selectStreamingDevice(String deviceId) async {
+    try {
+      final user = await _currentUser().timeout(const Duration(seconds: 8));
+      if (user == null || !await _matchesLocalAccount(user)) return false;
+      return _access
+          .selectStreamingDevice(user, deviceId)
+          .timeout(const Duration(seconds: 8));
+    } on Exception {
+      return false;
+    }
+  }
+
+  Future<bool> removeDevice(String deviceId) async {
+    try {
+      final user = await _currentUser().timeout(const Duration(seconds: 8));
+      if (user == null || !await _matchesLocalAccount(user)) return false;
+      return _access
+          .removeDevice(user, deviceId)
+          .timeout(const Duration(seconds: 8));
+    } on Exception {
+      return false;
     }
   }
 

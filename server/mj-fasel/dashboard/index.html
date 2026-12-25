@@ -19,10 +19,11 @@
         <nav aria-label="أقسام الاشتراكات">
           <button type="button" id="sub-tab" aria-pressed="true">المشتركون</button>
           <button type="button" id="code-tab" aria-pressed="false">أكواد الاشتراك</button>
+          <button type="button" id="settings-tab" aria-pressed="false">إعدادات التطبيق</button>
         </nav>
         <section class="table" id="subscribers" aria-label="المشتركون">
           <table>
-            <thead><tr><th>البريد الإلكتروني</th><th>كود الاشتراك</th><th>تاريخ الانتهاء</th><th>الأيام المتبقية</th><th>الإجراءات</th></tr></thead>
+            <thead><tr><th>البريد الإلكتروني</th><th>كود الاشتراك</th><th>تاريخ الانتهاء</th><th>الأيام المتبقية</th><th>جهاز البث المسموح</th><th>الأجهزة</th><th>البث الآن</th><th>الإجراءات</th></tr></thead>
             <tbody id="rows"></tbody>
           </table>
         </section>
@@ -33,6 +34,15 @@
             <button type="button" id="copy">نسخ كل الأكواد</button>
           </form>
           <ul id="code-list"></ul>
+        </section>
+        <section id="settings" aria-label="إعدادات التطبيق" hidden>
+          <form id="settings-form">
+            <label><input type="checkbox" id="local-mode"> وضع محلي فقط</label>
+            <label><input type="checkbox" id="account-sync-enabled"> السماح بمزامنة الحساب</label>
+            <label class="wide">رسالة الوضع المحلي<textarea id="local-mode-message" maxlength="500"></textarea></label>
+            <label class="wide">رسالة التطبيق<textarea id="user-message" maxlength="500"></textarea></label>
+            <button type="submit">حفظ الإعدادات</button>
+          </form>
         </section>
       </div>
     </main>

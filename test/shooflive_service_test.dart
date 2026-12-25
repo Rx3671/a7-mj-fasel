@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/shooflive_service.dart';
 import 'package:fasel_plus/services/shooflive_packed_stream_extractor.dart';
@@ -55,10 +56,9 @@ void main() {
       );
       expect(details?.title, 'مسلسل مترجم');
       expect(requested.map((uri) => uri.host), [
-        'shooflive.watch',
+        'shooflive.watch', // Startup destination check.
         'd2.shooflive.cfd',
-        'shooflive.watch',
-        'd2.shooflive.cfd',
+        'd2.shooflive.cfd', // Catalogue and legacy-card requests reuse it.
       ]);
     });
 
@@ -366,9 +366,123 @@ void main() {
       );
       expect(usedBrowser, isFalse);
     });
+
+    test(
+      'startup destination check replaces a changed persisted origin',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'shooflive_resolved_origin': 'https://d2.shooflive.cfd',
+        });
+        final requestedHosts = <String>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              requestedHosts.add(request.uri.host);
+              if (request.uri.host == 'shooflive.watch') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 302,
+                    headers: Headers.fromMap({
+                      'location': ['https://m4.shooflive.buzz/turkish-series/'],
+                    }),
+                  ),
+                );
+              } else {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data: '<html><head><title>Catalogue</title></head></html>',
+                  ),
+                );
+              }
+            },
+          ),
+        );
+
+        final service = ShoofliveService(dio: dio);
+        await service.initializeSourceOrigin();
+        await service.fetchSeriesDetails(
+          'https://d2.shooflive.cfd/series/old-worker/',
+        );
+
+        expect(service.baseUrl, 'https://m4.shooflive.buzz');
+        expect(requestedHosts, [
+          'shooflive.watch',
+          'm4.shooflive.buzz',
+          'm4.shooflive.buzz',
+        ]);
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString('shooflive_resolved_origin'), service.baseUrl);
+      },
+    );
+
+    test(
+      'startup destination check retains an unchanged persisted origin',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'shooflive_resolved_origin': 'https://d2.shooflive.cfd',
+        });
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: request.uri.host == 'shooflive.watch' ? 302 : 200,
+                  headers: request.uri.host == 'shooflive.watch'
+                      ? Headers.fromMap({
+                          'location': [
+                            'https://d2.shooflive.cfd/turkish-series/',
+                          ],
+                        })
+                      : Headers(),
+                  data: '<html><head><title>Catalogue</title></head></html>',
+                ),
+              );
+            },
+          ),
+        );
+
+        final service = ShoofliveService(dio: dio);
+        await service.initializeSourceOrigin();
+
+        expect(service.baseUrl, 'https://d2.shooflive.cfd');
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString('shooflive_resolved_origin'), service.baseUrl);
+      },
+    );
   });
 
   group('Shooflive catalogue parser', () {
+    test('selects the immediate Shooflive episode even when rows are newest-first', () {
+      final episodes = [
+        Episode(
+          title: 'الحلقة 3 مترجمة',
+          watchUrl: 'https://shooflive.watch/episode/sea-ep-3/servers/',
+          source: ContentSource.shooflive,
+        ),
+        Episode(
+          title: 'الحلقة 2 مترجمة',
+          watchUrl: 'https://shooflive.watch/episode/sea-ep-2/servers/',
+          source: ContentSource.shooflive,
+        ),
+      ];
+
+      expect(
+        ShoofliveService.nextEpisodeAfter(episodes, 1)?.watchUrl,
+        'https://shooflive.watch/episode/sea-ep-2/servers/',
+      );
+      expect(
+        ShoofliveService.nextEpisodeAfter(episodes, 3),
+        isNull,
+        reason: 'Do not substitute an out-of-order row for the exact successor',
+      );
+    });
+
     test('keeps category series and excludes cards marked dubbed', () {
       final movies = ShoofliveService.parseTurkishSeriesPage('''
         <main>
@@ -503,7 +617,8 @@ void main() {
       ).fetchPlaybackServers('https://shooflive.watch/episode/test-1/servers/');
 
       expect(requested.map((uri) => uri.host), [
-        'shooflive.watch',
+        'shooflive.watch', // Startup destination check.
+        'shooflive.watch', // Episode-page fetch.
         'shooof.online',
         'cdnplus.org',
         'cdnplus.buzz',
@@ -632,7 +747,8 @@ void main() {
         '720p': 'https://media.example/720p.m3u8?sig=sample',
       });
       expect(requestedHosts, [
-        'shooflive.watch',
+        'shooflive.watch', // Startup destination check.
+        'shooflive.watch', // Episode-page fetch.
         'provider.example',
         'media.example',
       ]);

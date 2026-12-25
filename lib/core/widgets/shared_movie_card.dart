@@ -163,7 +163,7 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
           } else if (!success && context.mounted) {
             TopNotification.show(
               context,
-              message: 'حدث خطأ أثناء الإزالة',
+              message: 'تعذّرت إزالة العنوان من سجل المشاهدة.',
               type: NotificationType.error,
             );
           }

@@ -502,6 +502,40 @@ void main() {
   });
 
   group('list and limits', () {
+    test('continue-watching projection keeps only newest episode per series', () {
+      ResumeEntry entry({
+        required int season,
+        required int episode,
+        required DateTime updatedAt,
+        bool isSeries = true,
+      }) => ResumeEntry(
+        key: ResumeStore.buildKey('Shoof series', season, episode),
+        title: 'Shoof series',
+        season: season,
+        episode: episode,
+        watchUrl: 'https://shooflive.watch/episode/sea-$episode/servers/',
+        isSeries: isSeries,
+        positionMs: 120000,
+        durationMs: 2400000,
+        updatedAt: updatedAt,
+      );
+
+      final older = entry(season: 1, episode: 2, updatedAt: DateTime(2026));
+      final newest = entry(season: 1, episode: 3, updatedAt: DateTime(2026, 2));
+      final sameNameFilm = entry(
+        season: 0,
+        episode: 0,
+        updatedAt: DateTime(2026, 3),
+        isSeries: false,
+      );
+
+      final rows = ResumeStore.latestPerTitle([older, newest, sameNameFilm]);
+
+      expect(rows, hasLength(2));
+      expect(rows.first, sameNameFilm);
+      expect(rows.last, newest);
+    });
+
     test('save replaces the previous position for the same key', () async {
       await save(watched);
       await save(watched + 60);

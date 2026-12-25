@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -67,6 +68,11 @@ void main() async {
 
   // Initialize shared session state and persistent cookie jar
   await BaseService.init();
+
+  // Recheck the final playback-source origins in the background on every
+  // launch. Their persisted verified origins remain available immediately, and
+  // the first source request shares any destination check still in progress.
+  unawaited(FaselService().initializeSourceOrigins());
 
   // Use an image cache that survives a non-writable app-data folder instead of
   // throwing PathAccessException from the default cache index.

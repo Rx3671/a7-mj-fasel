@@ -133,6 +133,36 @@ class MirrorStreamService {
   /// Base URL of the mirror renderer (exposed for diagnostics/tests).
   String get baseUrl => _base;
 
+  /// Starts source discovery during application startup. The same in-flight
+  /// discovery is shared with the first scrape/playback request.
+  Future<bool> initializeSourceOrigin() async {
+    await _legacyCleanup;
+    final cached = await _loadCachedBase();
+    if (cached != null) _base = cached;
+    return _discover(firstSeed: cached);
+  }
+
+  Future<String?> _loadCachedBase() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('mirror_resolved_base')?.trim();
+      if (raw == null || raw.isEmpty) return null;
+      final uri = Uri.tryParse(raw);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty ||
+          uri.hasQuery ||
+          uri.hasFragment ||
+          uri.path.isNotEmpty && uri.path != '/') {
+        return null;
+      }
+      return uri.origin;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Hosts that belong to the gateway, not to the content library.
   static bool _isGatewayHost(String url) =>
       isFaselGateway(Uri.tryParse(url)?.host ?? '');
@@ -1485,9 +1515,11 @@ class MirrorStreamService {
       }
     }
 
+    final cached = await _loadCachedBase();
     final next =
         await resolveFaselDestination([
           ?firstSeed,
+          ?cached,
           _primarySeed,
           _secondarySeed,
         ], (seed) => follow(seed, followRedirects: true)) ??
@@ -1499,6 +1531,14 @@ class MirrorStreamService {
     if (next != _base) {
       _searchCache.clear();
       _base = next;
+    }
+    if (next != cached) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('mirror_resolved_base', next);
+      } catch (error) {
+        AppLogger.warning('Mirror', 'Could not persist resolved base URL');
+      }
     }
     _discoveryDone = true;
     return true;

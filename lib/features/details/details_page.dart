@@ -368,6 +368,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
             posterUrl: _details?.imageUrl ?? widget.movie.imageUrl,
             season: season ?? markers.season,
             episode: episode ?? markers.episode,
+            seasonEpisodes: seasonEpisodes,
           ),
         ),
       );
@@ -1013,7 +1014,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                     const SizedBox(width: 24),
                                     _buildTabItem('طاقم العمل', 1),
                                     const SizedBox(width: 24),
-                                    _buildTabItem('ذا صلة', 2),
+                                    _buildTabItem('أعمال مشابهة', 2),
                                   ],
                                 ),
                                 const SizedBox(height: 8),
@@ -1052,7 +1053,7 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
                                   children: [
                                     _buildTabItem('طاقم العمل', 0),
                                     const SizedBox(width: 24),
-                                    _buildTabItem('ذا صلة', 1),
+                                    _buildTabItem('أعمال مشابهة', 1),
                                   ],
                                 ),
                                 const SizedBox(height: 8),

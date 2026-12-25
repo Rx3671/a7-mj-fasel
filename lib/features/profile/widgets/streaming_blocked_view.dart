@@ -47,6 +47,15 @@ class _StreamingBlockedViewState extends State<StreamingBlockedView> {
       widget.kind != StreamingAccessKind.unavailable &&
       widget.kind != StreamingAccessKind.otherDevice;
 
+  String get _primaryActionLabel => switch (widget.kind) {
+    StreamingAccessKind.expired => 'تجديد الاشتراك',
+    StreamingAccessKind.trialExpired || StreamingAccessKind.missing =>
+      'إدخال رمز الاشتراك',
+    StreamingAccessKind.otherDevice || StreamingAccessKind.unavailable =>
+      'إعادة المحاولة',
+    StreamingAccessKind.allowed => 'متابعة المشاهدة',
+  };
+
   ({IconData icon, String title, String body}) get _content => switch (widget
       .kind) {
     StreamingAccessKind.expired => (
@@ -59,24 +68,25 @@ class _StreamingBlockedViewState extends State<StreamingBlockedView> {
       icon: CupertinoIcons.time,
       title: 'انتهت فترة التجربة',
       body:
-          'انتهت أيام التجربة. أدخل كود اشتراك للمتابعة، أو شاهد ما نزّلته على جهازك.',
+          'انتهت الفترة التجريبية. أدخل رمز اشتراك للمتابعة، أو شاهد المحتوى الذي نزّلته على جهازك.',
     ),
     StreamingAccessKind.missing => (
       icon: CupertinoIcons.lock_shield,
       title: 'تفعيل الاشتراك',
       body:
-          'هذا الحساب بلا اشتراك. أدخل كود التفعيل لبدء المشاهدة، أو شاهد ما نزّلته على جهازك.',
+          'لا يوجد اشتراك فعّال لهذا الحساب. أدخل رمز الاشتراك لبدء المشاهدة، أو شاهد المحتوى الذي نزّلته على جهازك.',
     ),
     StreamingAccessKind.otherDevice => (
       icon: CupertinoIcons.device_phone_portrait,
-      title: 'الحساب مفعّل على جهاز آخر',
-      body: 'سجّل الخروج من الجهاز الآخر، ثم أعد المحاولة من هنا.',
+      title: 'البث غير متاح على هذا الجهاز',
+      body:
+          'قد يكون البث يعمل على جهاز آخر، أو قد يكون جهاز آخر هو المسموح له بالبث. أوقف البث الآخر أو غيّر الجهاز المسموح من إعدادات الأجهزة ثم أعد المحاولة.',
     ),
     StreamingAccessKind.unavailable => (
       icon: CupertinoIcons.wifi_slash,
       title: 'تعذّر التحقق من اشتراكك',
       body:
-          'لم يستجب خادم الاشتراك. تحقق من الاتصال ثم أعد المحاولة، أو أدخل كودًا جديدًا.',
+          'تعذّر التحقق من الاشتراك. تحقّق من اتصالك ثم أعد المحاولة.',
     ),
     StreamingAccessKind.allowed => (
       icon: CupertinoIcons.checkmark_shield,
@@ -190,7 +200,7 @@ class _StreamingBlockedViewState extends State<StreamingBlockedView> {
                               shape: const StadiumBorder(),
                             ),
                             child: Text(
-                              _canRenew ? 'تجديد الاشتراك' : 'إعادة المحاولة',
+                              _primaryActionLabel,
                               style: const TextStyle(
                                 fontSize: 15,
                                 fontWeight: FontWeight.w700,
@@ -215,7 +225,7 @@ class _StreamingBlockedViewState extends State<StreamingBlockedView> {
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          'التصفح ومشاهدة الملفات المنزَّلة تعمل بدون اشتراك.',
+                          'يمكنك تصفح المحتوى ومشاهدة التنزيلات دون اشتراك.',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             color: AppColors.textMuted,
@@ -273,7 +283,7 @@ class _StreamingCodeCardState extends State<_StreamingCodeCard> {
     }
     final code = _code.text.trim().toUpperCase();
     if (!SubscriptionAccess.validCodeFormat(code)) {
-      setState(() => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.');
+      setState(() => _error = 'صيغة الرمز غير صحيحة. تحقّق من إدخاله وحاول مجددًا.');
       return;
     }
     setState(() {
@@ -290,10 +300,10 @@ class _StreamingCodeCardState extends State<_StreamingCodeCard> {
     setState(() {
       _checking = false;
       _error = switch (snapshot.status) {
-        SubscriptionStatus.invalidCode => 'الكود غير صالح أو سبق استخدامه.',
+        SubscriptionStatus.invalidCode => 'الرمز غير صالح أو سبق استخدامه.',
         SubscriptionStatus.otherDevice => 'الحساب مفعّل على جهاز آخر.',
         SubscriptionStatus.required => 'لم يُعثر على اشتراك لهذا الحساب.',
-        _ => 'تعذّر التحقق من الكود. تحقق من الاتصال وحاول مرة أخرى.',
+        _ => 'تعذّر التحقق من الرمز. تحقّق من اتصالك وحاول مجددًا.',
       };
     });
   }
@@ -353,7 +363,7 @@ class _StreamingCodeCardState extends State<_StreamingCodeCard> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'أدخل كود الاشتراك لمواصلة المشاهدة.',
+                  'أدخل رمز الاشتراك لمواصلة المشاهدة.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppColors.textSecondary,
@@ -388,7 +398,7 @@ class _StreamingCodeCardState extends State<_StreamingCodeCard> {
                     fontFamily: 'ThmanyahSans',
                   ),
                   decoration: InputDecoration(
-                    hintText: 'أدخل كود الاشتراك',
+                    hintText: 'أدخل رمز الاشتراك',
                     hintStyle: const TextStyle(
                       color: AppColors.textMuted,
                       letterSpacing: 0,
