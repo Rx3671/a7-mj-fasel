@@ -262,6 +262,20 @@ class ShoofliveService {
     );
   }
 
+  /// Searches Shooflive's public server-rendered search page (`/?s=query`).
+  /// The observed search page has no usable next-page link or page parameter,
+  /// so only page one is exposed until the site publishes pagination evidence.
+  Future<List<Movie>> search(String query, {int page = 1}) async {
+    final exact = query.trim();
+    if (exact.isEmpty || page != 1) return const [];
+    final uri = Uri.parse(
+      baseUrl,
+    ).replace(path: '/', queryParameters: {'s': exact}, fragment: null);
+    final fetched = await _readHtml(uri);
+    if (fetched == null) return const [];
+    return parseSearchPage(fetched.body, pageUri: fetched.uri);
+  }
+
   /// Loads a Shooflive series page and keeps only explicitly translated episodes.
   Future<ContentDetails?> fetchSeriesDetails(String url) async {
     final uri = Uri.tryParse(url);
@@ -843,6 +857,50 @@ class ShoofliveService {
       query: null,
       fragment: null,
     );
+  }
+
+  /// Parses the live Shooflive search cards (`.slv2-grid .slv2-card`).
+  /// Search results currently expose series links; reject other content paths
+  /// because the app's Shooflive detail route is series/episode based.
+  static List<Movie> parseSearchPage(String body, {required Uri pageUri}) {
+    final document = html_parser.parse(body);
+    final seen = <String>{};
+    final movies = <Movie>[];
+
+    for (final link in document.querySelectorAll(
+      '.slv2-grid a.slv2-card[href]',
+    )) {
+      final href = link.attributes['href']?.trim();
+      if (href == null || href.isEmpty) continue;
+
+      final contentUri = pageUri.resolve(href);
+      if (!_isAllowedPageLink(contentUri, pageUri) ||
+          !contentUri.path.contains('/series/')) {
+        continue;
+      }
+      final title = _firstNonEmpty([
+        link.attributes['title'],
+        link.querySelector('.slv2-name')?.text,
+        link.text,
+      ]);
+      if (title == null || _isDubbed(title) || _isDubbed(contentUri.path)) {
+        continue;
+      }
+
+      final identity = _withoutQueryAndFragment(contentUri);
+      if (!seen.add(identity)) continue;
+      final image = _imageUrl(link.querySelector('img')?.attributes);
+      movies.add(
+        Movie(
+          title: title,
+          imageUrl: image == null ? '' : pageUri.resolve(image).toString(),
+          contentUrl: identity,
+          dataType: 'series',
+          source: ContentSource.shooflive,
+        ),
+      );
+    }
+    return List.unmodifiable(movies);
   }
 
   static List<Movie> parseTurkishSeriesPage(

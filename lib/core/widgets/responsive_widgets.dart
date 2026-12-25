@@ -44,6 +44,9 @@ class PosterCard extends StatelessWidget {
   /// Shooflive uses a real horizontal card rather than a portrait letterbox.
   final bool landscapeArtwork;
 
+  /// Optional fit for landscape catalogue artwork; cover remains the default.
+  final BoxFit landscapeFit;
+
   static const double landscapeAspectRatio = 16 / 9;
 
   /// Frame ratio for this card.
@@ -62,6 +65,7 @@ class PosterCard extends StatelessWidget {
     this.onTap,
     this.showTitle = false,
     this.landscapeArtwork = false,
+    this.landscapeFit = BoxFit.cover,
     this.ratio = AppSizes.posterAspectRatio,
   });
 
@@ -127,7 +131,7 @@ class PosterCard extends StatelessWidget {
                 children: [
                   // Shooflive artwork fills the horizontal card.
                   if (landscapeArtwork)
-                    LandscapePosterArt(imageUrl: imageUrl)
+                    LandscapePosterArt(imageUrl: imageUrl, fit: landscapeFit)
                   else
                     ColoredBox(
                       color: AppColors.surface,

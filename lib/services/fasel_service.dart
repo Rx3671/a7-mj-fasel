@@ -174,6 +174,8 @@ class FaselService extends BaseService {
     String type = 'all',
     int page = 1,
   }) => home.search(query, type: type, page: page);
+  Future<List<Movie>> searchShooflive(String query, {int page = 1}) =>
+      shooflive.search(query, page: page);
   Future<List<Movie>> fetchSectionContent(String requestKey) =>
       home.fetchSectionContent(requestKey);
 

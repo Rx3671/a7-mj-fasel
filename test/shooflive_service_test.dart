@@ -457,6 +457,91 @@ void main() {
     );
   });
 
+  group('Shooflive search', () {
+    test(
+      'parses the server-rendered result cards and rejects unsafe entries',
+      () {
+        final results = ShoofliveService.parseSearchPage('''
+        <section class="slv2-grid">
+          <a class="slv2-card" href="/series/honey/" title="مسلسل Honey">
+            <img data-src="/posters/honey.webp">
+            <div class="slv2-name">مسلسل Honey</div>
+          </a>
+          <a class="slv2-card" href="/series/honey/?ref=duplicate">
+            <div class="slv2-name">مسلسل Honey (نسخة مكررة)</div>
+          </a>
+          <a class="slv2-card" href="/series/dubbed/" title="مسلسل مدبلج">
+            <div class="slv2-name">مسلسل مدبلج</div>
+          </a>
+          <a class="slv2-card" href="/movie/example/" title="فيلم">
+            <div class="slv2-name">فيلم</div>
+          </a>
+          <a class="slv2-card" href="https://outside.example/series/unsafe/">
+            <div class="slv2-name">رابط خارجي</div>
+          </a>
+        </section>
+        ''', pageUri: Uri.parse('https://d7.shooflive.cfd/?s=Honey'));
+
+        expect(results, hasLength(1));
+        expect(results.single.title, 'مسلسل Honey');
+        expect(results.single.source, ContentSource.shooflive);
+        expect(results.single.dataType, 'series');
+        expect(
+          results.single.contentUrl,
+          'https://d7.shooflive.cfd/series/honey/',
+        );
+        expect(
+          results.single.imageUrl,
+          'https://d7.shooflive.cfd/posters/honey.webp',
+        );
+      },
+    );
+
+    test(
+      'requests the encoded public search parameter and does not invent pages',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final requested = <Uri>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              requested.add(request.uri);
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: 200,
+                  data: request.uri.queryParameters.containsKey('s')
+                      ? '''<section class="slv2-grid">
+                         <a class="slv2-card" href="/series/the-pitt/"
+                           title="مسلسل The Pitt">
+                           <img src="/posters/the-pitt.webp">
+                           <div class="slv2-name">مسلسل The Pitt</div>
+                         </a>
+                       </section>'''
+                      : '<html><head><title>Catalogue</title></head></html>',
+                ),
+              );
+            },
+          ),
+        );
+
+        final service = ShoofliveService(dio: dio);
+        final results = await service.search('The Pitt');
+        final noNextPage = await service.search('The Pitt', page: 2);
+
+        expect(results, hasLength(1));
+        expect(results.single.source, ContentSource.shooflive);
+        expect(requested.last.queryParameters, {'s': 'The Pitt'});
+        expect(
+          requested.where((uri) => uri.queryParameters.containsKey('s')),
+          hasLength(1),
+        );
+        expect(noNextPage, isEmpty);
+      },
+    );
+  });
+
   group('Shooflive catalogue parser', () {
     test('selects the immediate Shooflive episode even when rows are newest-first', () {
       final episodes = [
