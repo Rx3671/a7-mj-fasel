@@ -37,7 +37,9 @@ Future<void> showAppUpdateDialog(
                   update.forced
                       ? CupertinoIcons.exclamationmark_triangle_fill
                       : CupertinoIcons.arrow_down_circle_fill,
-                  color: update.forced ? Colors.orangeAccent : AppColors.primary,
+                  color: update.forced
+                      ? Colors.orangeAccent
+                      : AppColors.primary,
                   size: 44,
                 ),
                 const SizedBox(height: 14),

@@ -24,7 +24,8 @@ class AiRecommendationsPage extends StatefulWidget {
   State<AiRecommendationsPage> createState() => _AiRecommendationsPageState();
 }
 
-class _AiRecommendationsPageState extends State<AiRecommendationsPage> with SingleTickerProviderStateMixin {
+class _AiRecommendationsPageState extends State<AiRecommendationsPage>
+    with SingleTickerProviderStateMixin {
   bool _isLoading = false; // Do not auto-run on open
   bool _hasGenerated = false;
   bool _isRecalculating = false;
@@ -36,8 +37,24 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
   String _selectedType = 'الكل';
   String _selectedGenre = 'الكل';
 
-  final List<String> _typesList = ['الكل', 'أفلام', 'مسلسلات', 'برامج تلفزيونية', 'أنمي'];
-  final List<String> _genresList = ['الكل', 'أكشن', 'مغامرة', 'دراما', 'كوميدي', 'رعب', 'خيال علمي', 'رومانسية', 'عائلي'];
+  final List<String> _typesList = [
+    'الكل',
+    'أفلام',
+    'مسلسلات',
+    'برامج تلفزيونية',
+    'أنمي',
+  ];
+  final List<String> _genresList = [
+    'الكل',
+    'أكشن',
+    'مغامرة',
+    'دراما',
+    'كوميدي',
+    'رعب',
+    'خيال علمي',
+    'رومانسية',
+    'عائلي',
+  ];
 
   AnimationController? _bgController;
 
@@ -58,9 +75,9 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
 
   bool _isSeries(Movie candidate) {
     return candidate.dataType == 'series' ||
-           candidate.dataType == 'anime' ||
-           candidate.contentUrl.contains('/series/') ||
-           candidate.contentUrl.contains('/anime/');
+        candidate.dataType == 'anime' ||
+        candidate.contentUrl.contains('/series/') ||
+        candidate.contentUrl.contains('/anime/');
   }
 
   Future<void> _generateRecommendations() async {
@@ -74,10 +91,16 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
       final pool = <Movie>[];
 
       final dataResults = await Future.wait([
-        widget.service.fetchMoviesPageData().catchError((_) => <SliderSection>[]),
-        widget.service.fetchSeriesPageData().catchError((_) => <SliderSection>[]),
+        widget.service.fetchMoviesPageData().catchError(
+          (_) => <SliderSection>[],
+        ),
+        widget.service.fetchSeriesPageData().catchError(
+          (_) => <SliderSection>[],
+        ),
         widget.service.fetchHomeData().catchError((_) => <SliderSection>[]),
-        widget.service.fetchHomeFeaturedContent().catchError((_) => <FeaturedContent>[]),
+        widget.service.fetchHomeFeaturedContent().catchError(
+          (_) => <FeaturedContent>[],
+        ),
       ]);
 
       final movieSections = dataResults[0] as List<SliderSection>;
@@ -104,7 +127,9 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
       for (final sec in sectionsToFetch) {
         if (sec.initialMovies.isEmpty) {
           fetchFutures.add(
-            widget.service.fetchSectionContent(sec.requestKey).catchError((_) => <Movie>[])
+            widget.service
+                .fetchSectionContent(sec.requestKey)
+                .catchError((_) => <Movie>[]),
           );
         }
       }
@@ -136,7 +161,9 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
           } else if (_selectedType == 'مسلسلات') {
             return type == 'series';
           } else if (_selectedType == 'برامج تلفزيونية') {
-            return type == 'show' || type == 'shows' || movie.contentUrl.contains('/show/');
+            return type == 'show' ||
+                type == 'shows' ||
+                movie.contentUrl.contains('/show/');
           } else if (_selectedType == 'أنمي') {
             return type == 'anime' || movie.contentUrl.contains('/anime/');
           }
@@ -159,7 +186,11 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
         filteredPool = filteredPool.where((movie) {
           final hasGenre = movie.genres.any((g) => g.contains(_selectedGenre));
           final titleLower = movie.title.toLowerCase();
-          final hasKeyword = genreKeywords[_selectedGenre]?.any((k) => titleLower.contains(k)) ?? false;
+          final hasKeyword =
+              genreKeywords[_selectedGenre]?.any(
+                (k) => titleLower.contains(k),
+              ) ??
+              false;
           return hasGenre || hasKeyword;
         }).toList();
       }
@@ -227,7 +258,11 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
             children: [
               const ShaderMask(
                 shaderCallback: _brandShader,
-                child: Icon(CupertinoIcons.sparkles, color: Colors.white, size: 22),
+                child: Icon(
+                  CupertinoIcons.sparkles,
+                  color: Colors.white,
+                  size: 22,
+                ),
               ),
               const SizedBox(width: 10),
               Text(
@@ -409,7 +444,9 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
               : null,
           color: isSelected ? null : Colors.white.withValues(alpha: 0.04),
           border: Border.all(
-            color: isSelected ? Colors.transparent : Colors.white.withValues(alpha: 0.1),
+            color: isSelected
+                ? Colors.transparent
+                : Colors.white.withValues(alpha: 0.1),
             width: 1,
           ),
           boxShadow: isSelected
@@ -486,7 +523,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
             ),
           ),
           const SizedBox(height: 28),
-          
+
           // Section 1: Type Selection
           Row(
             children: [
@@ -525,7 +562,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
               );
             }).toList(),
           ),
-          
+
           const SizedBox(height: 24),
 
           // Section 2: Genre Selection
@@ -599,7 +636,11 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(CupertinoIcons.sparkles, color: Colors.white, size: 18),
+                    Icon(
+                      CupertinoIcons.sparkles,
+                      color: Colors.white,
+                      size: 18,
+                    ),
                     SizedBox(width: 8),
                     Text(
                       'عرض الاقتراحات',
@@ -633,7 +674,9 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
     final resultsList = uniqueResults.values.toList();
 
     final size = MediaQuery.of(context).size;
-    final int crossAxisCount = size.width > 900 ? 5 : (size.width > 600 ? 4 : 3);
+    final int crossAxisCount = size.width > 900
+        ? 5
+        : (size.width > 600 ? 4 : 3);
     final double childAspectRatio = AppSizes.posterAspectRatio;
 
     return SingleChildScrollView(
@@ -648,7 +691,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
         children: [
           _buildTasteProfile(),
           const SizedBox(height: 16),
-          
+
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
@@ -666,10 +709,17 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
                     _hasGenerated = false;
                   });
                 },
-                icon: const Icon(CupertinoIcons.slider_horizontal_3, color: Color(0xFFFFC107), size: 16),
+                icon: const Icon(
+                  CupertinoIcons.slider_horizontal_3,
+                  color: Color(0xFFFFC107),
+                  size: 16,
+                ),
                 label: const Text(
                   'تعديل الفلاتر',
-                  style: TextStyle(color: Color(0xFFFFC107), fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                    color: Color(0xFFFFC107),
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
             ],
@@ -768,16 +818,11 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
     );
 
     final pageTheme = Theme.of(context).copyWith(
-      textTheme: Theme.of(context).textTheme.apply(
-            fontFamily: 'ThmanyahSans',
-          ),
+      textTheme: Theme.of(context).textTheme.apply(fontFamily: 'ThmanyahSans'),
     );
 
     if (widget.embedded) {
-      return Theme(
-        data: pageTheme,
-        child: animatedBackgroundWithBody,
-      );
+      return Theme(data: pageTheme, child: animatedBackgroundWithBody);
     }
 
     return Theme(

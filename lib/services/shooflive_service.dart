@@ -449,7 +449,9 @@ class ShoofliveService {
       }
       if (streams.isNotEmpty) return (streams: streams, children: children);
       final candidates = <String, String>{};
-      for (final entry in MirrorQualityExtractor.parse(body).qualities.entries) {
+      for (final entry in MirrorQualityExtractor.parse(
+        body,
+      ).qualities.entries) {
         final media = Uri.tryParse(entry.value);
         if (media != null && _isDirectMediaUri(media)) {
           candidates[entry.key] = media.toString();
@@ -792,10 +794,7 @@ class ShoofliveService {
 
   /// Returns only the numerically immediate successor. Shooflive catalogue
   /// markup can be newest-first, so using the adjacent DOM row may skip ahead.
-  static Episode? nextEpisodeAfter(
-    List<Episode> episodes,
-    int currentEpisode,
-  ) {
+  static Episode? nextEpisodeAfter(List<Episode> episodes, int currentEpisode) {
     final expected = currentEpisode + 1;
     for (final episode in episodes) {
       final number =

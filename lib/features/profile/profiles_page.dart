@@ -188,7 +188,9 @@ class _ProfilesPageState extends State<ProfilesPage>
                   ),
                 ),
                 SizedBox(
-                  height: MediaQuery.of(context).orientation == Orientation.landscape
+                  height:
+                      MediaQuery.of(context).orientation ==
+                          Orientation.landscape
                       ? 12.0
                       : AppSizes.responsiveValue(context, 24, 36, 44),
                 ),
@@ -198,43 +200,63 @@ class _ProfilesPageState extends State<ProfilesPage>
                   child: _isLoading
                       ? const SizedBox.shrink()
                       : _profiles.isEmpty
-                          ? _buildNoProfilesState()
-                          : FadeTransition(
-                              opacity: _fadeAnimation,
-                              child: Align(
-                                alignment: Alignment.topCenter,
-                                child: ConstrainedBox(
-                                  constraints: const BoxConstraints(maxWidth: 700),
-                                  child: Padding(
-                                    padding: EdgeInsets.symmetric(
-                                      horizontal: AppSizes.responsiveValue(context, 24, 40, 56),
-                                      vertical: MediaQuery.of(context).orientation == Orientation.landscape ? 8.0 : 20.0,
-                                    ),
-                                    child: SingleChildScrollView(
-                                      child: Wrap(
-                                        spacing: MediaQuery.of(context).orientation == Orientation.landscape
-                                            ? 16.0
-                                            : AppSizes.responsiveValue(context, 20, 28, 36),
-                                        runSpacing: MediaQuery.of(context).orientation == Orientation.landscape
-                                            ? 16.0
-                                            : AppSizes.responsiveValue(context, 24, 30, 36),
-                                        alignment: WrapAlignment.center,
-                                        children: _profiles.map((profile) {
-                                          return _buildProfileCard(profile);
-                                        }).toList(),
-                                      ),
-                                    ),
+                      ? _buildNoProfilesState()
+                      : FadeTransition(
+                          opacity: _fadeAnimation,
+                          child: Align(
+                            alignment: Alignment.topCenter,
+                            child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 700),
+                              child: Padding(
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: AppSizes.responsiveValue(
+                                    context,
+                                    24,
+                                    40,
+                                    56,
+                                  ),
+                                  vertical:
+                                      MediaQuery.of(context).orientation ==
+                                          Orientation.landscape
+                                      ? 8.0
+                                      : 20.0,
+                                ),
+                                child: SingleChildScrollView(
+                                  child: Wrap(
+                                    spacing:
+                                        MediaQuery.of(context).orientation ==
+                                            Orientation.landscape
+                                        ? 16.0
+                                        : AppSizes.responsiveValue(
+                                            context,
+                                            20,
+                                            28,
+                                            36,
+                                          ),
+                                    runSpacing:
+                                        MediaQuery.of(context).orientation ==
+                                            Orientation.landscape
+                                        ? 16.0
+                                        : AppSizes.responsiveValue(
+                                            context,
+                                            24,
+                                            30,
+                                            36,
+                                          ),
+                                    alignment: WrapAlignment.center,
+                                    children: _profiles.map((profile) {
+                                      return _buildProfileCard(profile);
+                                    }).toList(),
                                   ),
                                 ),
                               ),
                             ),
+                          ),
+                        ),
                 ),
               ],
             ),
-            if (_isLoading)
-              const Center(
-                child: AppLoader(),
-              ),
+            if (_isLoading) const Center(child: AppLoader()),
           ],
         ),
       ),
@@ -243,8 +265,11 @@ class _ProfilesPageState extends State<ProfilesPage>
 
   Widget _buildProfileCard(UserProfile profile) {
     final bool isCurrentProfile = widget.currentProfileUuid == profile.uuid;
-    final isLandscape = MediaQuery.of(context).orientation == Orientation.landscape;
-    final avatarSize = isLandscape ? 76.0 : AppSizes.responsiveValue(context, 82, 105, 125);
+    final isLandscape =
+        MediaQuery.of(context).orientation == Orientation.landscape;
+    final avatarSize = isLandscape
+        ? 76.0
+        : AppSizes.responsiveValue(context, 82, 105, 125);
 
     return GestureDetector(
       onTap: () => _selectProfile(profile),
@@ -267,7 +292,9 @@ class _ProfilesPageState extends State<ProfilesPage>
           Text(
             profile.name,
             style: TextStyle(
-              fontSize: isLandscape ? 11.5 : AppSizes.responsiveValue(context, 13.5, 15.5, 17.5),
+              fontSize: isLandscape
+                  ? 11.5
+                  : AppSizes.responsiveValue(context, 13.5, 15.5, 17.5),
               color: CupertinoColors.systemGrey,
               fontWeight: FontWeight.w500,
               letterSpacing: 0.5,
@@ -336,7 +363,10 @@ class _AnimatedGradientBorderState extends State<AnimatedGradientBorder>
 
   @override
   Widget build(BuildContext context) {
-    final double innerRadius = (widget.borderRadius - widget.borderWidth).clamp(0.0, widget.borderRadius);
+    final double innerRadius = (widget.borderRadius - widget.borderWidth).clamp(
+      0.0,
+      widget.borderRadius,
+    );
 
     if (!widget.animate) {
       return Container(
@@ -384,10 +414,7 @@ class _AnimatedGradientBorderState extends State<AnimatedGradientBorder>
             gradient: LinearGradient(
               begin: alignment,
               end: oppositeAlignment,
-              colors: const [
-                Color(0xFFFF4081),
-                Color(0xFF00B0FF),
-              ],
+              colors: const [Color(0xFFFF4081), Color(0xFF00B0FF)],
             ),
             boxShadow: [
               BoxShadow(

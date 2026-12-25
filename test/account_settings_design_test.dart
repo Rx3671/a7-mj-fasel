@@ -145,6 +145,8 @@ void main() {
     expect(find.text('إدارة الاشتراك'), findsOneWidget);
     expect(find.text('الأجهزة'), findsOneWidget);
     expect(find.text('معلومات الحساب'), findsOneWidget);
+      expect(find.textContaining('السحابة'), findsNothing);
+      expect(find.textContaining('جهاز البث'), findsNothing);
     expect(find.text('حفظ البريد الإلكتروني'), findsNothing);
     expect(find.text('تجديد الاشتراك'), findsNothing);
 
@@ -239,8 +241,10 @@ void main() {
       expect(find.byType(ListTile), findsNWidgets(3));
       expect(find.text('الملف الشخصي للمشاهد'), findsOneWidget);
       expect(find.text('إعدادات الحساب'), findsOneWidget);
-       expect(find.text('إدارة الحساب والسحابة'), findsNothing);
+      expect(find.text('إدارة الحساب والسحابة'), findsNothing);
       expect(find.text('معلومات الحساب'), findsOneWidget);
+      expect(find.textContaining('السحابة'), findsNothing);
+      expect(find.textContaining('جهاز البث'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 

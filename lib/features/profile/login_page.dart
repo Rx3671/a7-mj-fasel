@@ -12,7 +12,6 @@ import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/features/profile/widgets/auth_screen_shell.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/config/fixed_account.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 class LoginPage extends StatefulWidget {
   final FaselService? service;
@@ -51,28 +50,6 @@ class _LoginPageState extends State<LoginPage> {
     _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
-  }
-
-  /// MJ TV support team on Telegram.
-  static const String supportChatUrl = 'https://t.me/pzll0';
-
-  Future<void> _openSupportChat() async {
-    final uri = Uri.parse(supportChatUrl);
-    try {
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-        return;
-      }
-    } catch (_) {
-      // Fall through to the notice below.
-    }
-    if (!mounted) return;
-    TopNotification.show(
-      context,
-      title: 'الدعم',
-      message: 'تعذّر فتح تلغرام على هذا الجهاز',
-      type: NotificationType.error,
-    );
   }
 
   Future<void> _checkAutoLogin() async {
@@ -452,33 +429,6 @@ class _LoginPageState extends State<LoginPage> {
                 ),
               ],
             ),
-          ),
-        ),
-        const Divider(color: AppColors.border, height: 16),
-        Center(
-          child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 5,
-            children: [
-              const Text(
-                'تحتاج مساعدة؟',
-                style: TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 13,
-                  fontFamily: 'ThmanyahSans',
-                ),
-              ),
-              TextButton.icon(
-                onPressed: _openSupportChat,
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.primary,
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  minimumSize: const Size(0, 34),
-                ),
-                icon: const Icon(CupertinoIcons.chat_bubble_text, size: 16),
-                label: const Text('تواصل مع الدعم'),
-              ),
-            ],
           ),
         ),
         const SizedBox(height: 4),

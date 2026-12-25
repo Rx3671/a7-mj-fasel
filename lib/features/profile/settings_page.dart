@@ -13,12 +13,13 @@ import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/features/profile/profile_settings_page.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/core/widgets/app_back_button.dart';
-import 'package:fasel_plus/features/profile/contact_page.dart';
-import 'package:fasel_plus/features/profile/request_content_page.dart';
 import 'package:fasel_plus/features/profile/local_list_page.dart';
 import 'package:fasel_plus/features/profile/local_backup_page.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class SettingsPage extends StatefulWidget {
+  static const String channelUrl = 'https://t.me/mjtvapp';
+
   final FaselService service;
   final UserProfile? profile;
   final bool embedded;
@@ -88,6 +89,19 @@ class _SettingsPageState extends State<SettingsPage> {
       MaterialPageRoute(
         builder: (_) => LoginPage(service: widget.service, allowBack: true),
       ),
+    );
+  }
+
+  Future<void> _openChannel() async {
+    final uri = Uri.parse(SettingsPage.channelUrl);
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // Show a user-facing message below when no external handler is available.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تعذّر فتح تيليجرام على هذا الجهاز.')),
     );
   }
 
@@ -314,10 +328,15 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: CircleAvatar(
                     backgroundImage: _currentProfile!.avatarUrl.isEmpty
                         ? null
-                        : CachedNetworkImageProvider(_currentProfile!.avatarUrl),
+                        : CachedNetworkImageProvider(
+                            _currentProfile!.avatarUrl,
+                          ),
                     radius: 35,
                     child: _currentProfile!.avatarUrl.isEmpty
-                        ? const Icon(CupertinoIcons.person, color: Colors.white70)
+                        ? const Icon(
+                            CupertinoIcons.person,
+                            color: Colors.white70,
+                          )
                         : null,
                   ),
                 ),
@@ -420,7 +439,9 @@ class _SettingsPageState extends State<SettingsPage> {
               onTap: () {
                 Navigator.push(
                   context,
-                  CupertinoPageRoute(builder: (_) => const AccountSettingsPage()),
+                  CupertinoPageRoute(
+                    builder: (_) => const AccountSettingsPage(),
+                  ),
                 );
               },
               showDivider: false,
@@ -445,169 +466,154 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ]),
 
-        _sectionLabel('الدعم'),
-        // Support Section — MJ TV's own support team on Telegram.
+        _sectionLabel('القناة'),
         _buildSettingsGroup([
           _buildSettingsTile(
             icon: CupertinoIcons.paperplane_fill,
             iconColor: Colors.grey,
-            title: 'فريق الدعم (@pzll0)',
-            subtitle: 'الدعم الفني على تلغرام',
-            showDivider: true,
-            onTap: () {
-              Navigator.push(
-                context,
-                CupertinoPageRoute(builder: (_) => const ContactPage()),
-              );
-            },
-          ),
-          _buildSettingsTile(
-            icon: CupertinoIcons.plus_app,
-            iconColor: Colors.grey,
-            title: 'طلب مسلسل أو فيلم',
+            title: 'قناة MJ TV',
+            subtitle: 'انضم إلى القناة على تيليجرام',
             showDivider: false,
-            onTap: () {
-              Navigator.push(
-                context,
-                CupertinoPageRoute(builder: (_) => const RequestContentPage()),
-              );
-            },
+            onTap: _openChannel,
           ),
         ]),
 
         // Only a signed-in account has a session to end.
-        if (_accountReady && !_isGuest) _buildSettingsGroup([
-          _buildSettingsTile(
-            icon: CupertinoIcons.square_arrow_right,
-            iconColor: Colors.grey,
-            title: 'تسجيل الخروج',
-            textColor: Colors.red,
-            onTap: () async {
-              final confirm = await showDialog<bool>(
-                context: context,
-                builder: (BuildContext context) {
-                  return Directionality(
-                    textDirection: TextDirection.rtl,
-                    child: Dialog(
-                      backgroundColor: const Color(0xFF1C1C1E),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(28),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(28.0),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const Text(
-                              'تسجيل الخروج',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 22,
-                                fontWeight: FontWeight.bold,
-                                fontFamily: 'ThmanyahSans',
+        if (_accountReady && !_isGuest)
+          _buildSettingsGroup([
+            _buildSettingsTile(
+              icon: CupertinoIcons.square_arrow_right,
+              iconColor: Colors.grey,
+              title: 'تسجيل الخروج',
+              textColor: Colors.red,
+              onTap: () async {
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (BuildContext context) {
+                    return Directionality(
+                      textDirection: TextDirection.rtl,
+                      child: Dialog(
+                        backgroundColor: const Color(0xFF1C1C1E),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(28),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(28.0),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Text(
+                                'تسجيل الخروج',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 22,
+                                  fontWeight: FontWeight.bold,
+                                  fontFamily: 'ThmanyahSans',
+                                ),
+                                textAlign: TextAlign.center,
                               ),
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 16),
-                            const Text(
-                              'هل ترغب في تسجيل الخروج من حسابك؟ ستبقى بياناتك المحفوظة على هذا الجهاز.',
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: 15,
-                                fontFamily: 'ThmanyahSans',
+                              const SizedBox(height: 16),
+                              const Text(
+                                'هل ترغب في تسجيل الخروج من حسابك؟ ستبقى بياناتك المحفوظة على هذا الجهاز.',
+                                style: TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 15,
+                                  fontFamily: 'ThmanyahSans',
+                                ),
+                                textAlign: TextAlign.center,
                               ),
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 28),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                              children: [
-                                Expanded(
-                                  child: TextButton(
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: Colors.red,
-                                    ),
-                                    onPressed: () =>
-                                        Navigator.of(context).pop(true),
-                                    child: const Text(
-                                      'تسجيل الخروج',
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                        fontFamily: 'ThmanyahSans',
+                              const SizedBox(height: 28),
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceEvenly,
+                                children: [
+                                  Expanded(
+                                    child: TextButton(
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: Colors.red,
+                                      ),
+                                      onPressed: () =>
+                                          Navigator.of(context).pop(true),
+                                      child: const Text(
+                                        'تسجيل الخروج',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.bold,
+                                          fontFamily: 'ThmanyahSans',
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                                const SizedBox(width: 16),
-                                Expanded(
-                                  child: TextButton(
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: Colors.white60,
-                                    ),
-                                    onPressed: () =>
-                                        Navigator.of(context).pop(false),
-                                    child: const Text(
-                                      'إلغاء',
-                                      style: TextStyle(
-                                        fontSize: 16,
-                                        fontFamily: 'ThmanyahSans',
+                                  const SizedBox(width: 16),
+                                  Expanded(
+                                    child: TextButton(
+                                      style: TextButton.styleFrom(
+                                        foregroundColor: Colors.white60,
+                                      ),
+                                      onPressed: () =>
+                                          Navigator.of(context).pop(false),
+                                      child: const Text(
+                                        'إلغاء',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontFamily: 'ThmanyahSans',
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                              ],
-                            ),
-                          ],
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
+                    );
+                  },
+                );
+
+                if (confirm != true) return;
+
+                if (!context.mounted) return;
+                final navigator = Navigator.of(context);
+
+                // Show loading
+                showDialog(
+                  context: context,
+                  barrierDismissible: false,
+                  builder: (ctx) => const Center(child: AppLoader()),
+                );
+
+                // Local sign-out only: the transport bridge keeps its own
+                // session, so no server logout is needed here.
+                await LocalAuthPath.signOut();
+
+                if (mounted) {
+                  navigator.pop(); // Close loading
+                  final guest = UserProfile(
+                    uuid: 'guest',
+                    name: 'زائر',
+                    avatarUrl: '',
                   );
-                },
-              );
-
-              if (confirm != true) return;
-
-              if (!context.mounted) return;
-              final navigator = Navigator.of(context);
-
-              // Show loading
-              showDialog(
-                context: context,
-                barrierDismissible: false,
-                builder: (ctx) => const Center(child: AppLoader()),
-              );
-
-              // Local sign-out only: the transport bridge keeps its own
-              // session, so no server logout is needed here.
-              await LocalAuthPath.signOut();
-
-              if (mounted) {
-                navigator.pop(); // Close loading
-                final guest = UserProfile(
-                  uuid: 'guest',
-                  name: 'زائر',
-                  avatarUrl: '',
-                );
-                widget.service.auth.setCurrentProfile(guest);
-                navigator.pushAndRemoveUntil(
-                  MaterialPageRoute(
-                    builder: (_) => HomePage(service: widget.service, profile: guest),
-                  ),
-                  (route) => false,
-                );
-              }
-            },
-            showDivider: false,
-          ),
-        ]),
+                  widget.service.auth.setCurrentProfile(guest);
+                  navigator.pushAndRemoveUntil(
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          HomePage(service: widget.service, profile: guest),
+                    ),
+                    (route) => false,
+                  );
+                }
+              },
+              showDivider: false,
+            ),
+          ]),
 
         const SizedBox(height: 24),
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: AppSizes.paddingMedium),
           child: Text(
-            'هذا التطبيق مستقل وغير تابع لفاصل بلس.',
+            'هذا التطبيق مستقل.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: AppColors.textSecondary,

@@ -49,10 +49,10 @@ class _StreamingBlockedViewState extends State<StreamingBlockedView> {
 
   String get _primaryActionLabel => switch (widget.kind) {
     StreamingAccessKind.expired => 'تجديد الاشتراك',
-    StreamingAccessKind.trialExpired || StreamingAccessKind.missing =>
-      'إدخال رمز الاشتراك',
-    StreamingAccessKind.otherDevice || StreamingAccessKind.unavailable =>
-      'إعادة المحاولة',
+    StreamingAccessKind.trialExpired ||
+    StreamingAccessKind.missing => 'إدخال رمز الاشتراك',
+    StreamingAccessKind.otherDevice ||
+    StreamingAccessKind.unavailable => 'إعادة المحاولة',
     StreamingAccessKind.allowed => 'متابعة المشاهدة',
   };
 
@@ -85,8 +85,7 @@ class _StreamingBlockedViewState extends State<StreamingBlockedView> {
     StreamingAccessKind.unavailable => (
       icon: CupertinoIcons.wifi_slash,
       title: 'تعذّر التحقق من اشتراكك',
-      body:
-          'تعذّر التحقق من الاشتراك. تحقّق من اتصالك ثم أعد المحاولة.',
+      body: 'تعذّر التحقق من الاشتراك. تحقّق من اتصالك ثم أعد المحاولة.',
     ),
     StreamingAccessKind.allowed => (
       icon: CupertinoIcons.checkmark_shield,
@@ -283,7 +282,9 @@ class _StreamingCodeCardState extends State<_StreamingCodeCard> {
     }
     final code = _code.text.trim().toUpperCase();
     if (!SubscriptionAccess.validCodeFormat(code)) {
-      setState(() => _error = 'صيغة الرمز غير صحيحة. تحقّق من إدخاله وحاول مجددًا.');
+      setState(
+        () => _error = 'صيغة الرمز غير صحيحة. تحقّق من إدخاله وحاول مجددًا.',
+      );
       return;
     }
     setState(() {

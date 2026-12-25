@@ -83,7 +83,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                                 icon: CupertinoIcons.device_phone_portrait,
                                 title: 'الأجهزة',
                                 subtitle:
-                                    'عرض الأجهزة المسجلة وتحديد جهاز البث',
+                                    'الأجهزة المسجلة في حسابك',
                                 onTap: () => _open(
                                   context,
                                   DevicesManagementPage(
@@ -107,7 +107,6 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                             ],
                           ),
                         ),
-
                       ],
                     ),
                   ),

@@ -77,7 +77,9 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
     }
     final code = _controller.text.trim().toUpperCase();
     if (!SubscriptionAccess.validCodeFormat(code)) {
-      setState(() => _error = 'صيغة الرمز غير صحيحة. تحقّق من إدخاله وحاول مجددًا.');
+      setState(
+        () => _error = 'صيغة الرمز غير صحيحة. تحقّق من إدخاله وحاول مجددًا.',
+      );
       return;
     }
     setState(() {
@@ -106,8 +108,7 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
       _nextAttemptAt = DateTime.now().add(_retryDelay);
       setState(() {
         _checking = false;
-        _error =
-            'تعذّر الاتصال بخدمة الاشتراك. تحقّق من اتصالك وحاول مجددًا.';
+        _error = 'تعذّر الاتصال بخدمة الاشتراك. تحقّق من اتصالك وحاول مجددًا.';
       });
     }
   }
