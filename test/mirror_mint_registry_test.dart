@@ -127,6 +127,39 @@ void main() {
     );
 
     test(
+      'fallback mints a new player page from the exact content-page referer',
+      () async {
+        const context = 's|series|1|2';
+        const content = 'https://mirror.example/episodes/series-s1-e2';
+        const consumed =
+            'https://mirror.example/video_player?player_token=consumed';
+        const fresh = 'https://mirror.example/video_player?player_token=fresh';
+        final registry = MirrorMintRegistry();
+        registry.remember(
+          contextKey: context,
+          contentPage: content,
+          playerPage: consumed,
+          streamUrls: const ['https://cdn.example/old/master.m3u8'],
+        );
+
+        String? requestedFrom;
+        final fallback = await registry.freshPlayerPageForFallback(
+          contextKey: context,
+          previouslyUsedPlayerPage: consumed,
+          loadPlayerTokens: (page) async {
+            requestedFrom = page;
+            return const [consumed, fresh];
+          },
+        );
+
+        expect(requestedFrom, content);
+        expect(fallback?.contentPage, content);
+        expect(fallback?.playerPage, fresh);
+        expect(fallback?.playerPage, isNot(consumed));
+      },
+    );
+
+    test(
       'missing or failed fresh association never returns cached qualities',
       () async {
         final registry = MirrorMintRegistry();

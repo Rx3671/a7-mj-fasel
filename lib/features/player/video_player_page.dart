@@ -113,6 +113,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   bool _authorizationFailureSeen = false;
   bool _useSourcePlayerFallback = false;
   String? _sourcePlayerFallbackUrl;
+  String? _sourcePlayerFallbackReferer;
 
   // Granular notifiers — only rebuild the widgets that listen to them
   final ValueNotifier<Duration> _positionNotifier = ValueNotifier(
@@ -787,6 +788,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _authorizationFailureSeen = false;
     _useSourcePlayerFallback = false;
     _sourcePlayerFallbackUrl = null;
+    _sourcePlayerFallbackReferer = null;
     _hasError = false;
     _errorMessage = '';
     _showSkipIntro = false;
@@ -1565,17 +1567,62 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _stallTimer?.cancel();
     _errorHandled = true;
 
-    // AVPlayer can reject a signed HLS URL even though the source's own JWPlayer
-    // can play that same item. The source browser path is a bounded fallback,
-    // not an auth bypass: it loads the exact same-origin player page already
-    // minted for this item, and the source still enforces its own entitlement.
+    // A source player fallback is useful only after the native player was
+    // refused. Its old token was already consumed while extracting qualities,
+    // so fetch a fresh token from the exact episode page before opening it.
+    if (_authorizationFailureSeen && widget.directStreamUrl == null) {
+      setState(() {
+        _isLoading = true;
+        _hasError = false;
+        _errorMessage = '';
+      });
+      unawaited(
+        _startFreshSourcePlayerFallback(
+          message,
+          loadId: loadId,
+          initId: initId,
+          recoveryGeneration: recoveryGeneration,
+        ),
+      );
+      return;
+    }
+    _showPlaybackFailure(message);
+  }
+
+  Future<void> _startFreshSourcePlayerFallback(
+    String? message, {
+    required int loadId,
+    required int initId,
+    required int recoveryGeneration,
+  }) async {
+    final mirror = MirrorStreamService();
+    final data =
+        _watchData ??
+        WatchPageData(
+          title: widget.title ?? '',
+          subtitle: widget.subtitle,
+          titlePageUrl: widget.watchUrl,
+        );
+    final minted = await mirror.freshSourcePlayerPageForFallback(
+      data: data,
+      isSeriesHint: _seriesHint(),
+      seriesTitleHint: widget.title,
+      subtitleHint: widget.subtitle,
+      watchUrlHint: widget.watchUrl,
+      seasonHint: _resumeSeasonNumber(),
+      episodeHint: _resumeEpisodeNumber(),
+    );
+    if (!_isCurrentPlaybackOperation(loadId, initId, recoveryGeneration)) {
+      return;
+    }
+
     final playerPage = sourcePlayerFallbackForFailure(
       authorizationFailed: _authorizationFailureSeen,
       isDirectStream: widget.directStreamUrl != null,
-      playerPage: _watchData?.streamReferer,
-      mirrorBaseUrl: MirrorStreamService().baseUrl,
+      playerPage: minted?.playerPage,
+      mirrorBaseUrl: mirror.baseUrl,
     );
-    if (playerPage != null) {
+    if (playerPage != null && minted != null) {
       _disposeController();
       _disposePreviewController();
       setState(() {
@@ -1583,10 +1630,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         _hasError = false;
         _useSourcePlayerFallback = true;
         _sourcePlayerFallbackUrl = playerPage;
+        _sourcePlayerFallbackReferer = minted.contentPage;
       });
       return;
     }
 
+    _showPlaybackFailure(message);
+  }
+
+  void _showPlaybackFailure(String? message) {
     unawaited(_releaseStreamLease());
     setState(() {
       _isLoading = false;
@@ -1615,7 +1667,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       key: ValueKey<String>('source-player-${uri.host}${uri.path}'),
       initialUrlRequest: URLRequest(
         url: WebUri(uri.toString()),
-        headers: {'Referer': '${uri.origin}/'},
+        headers: {'Referer': _sourcePlayerFallbackReferer ?? '${uri.origin}/'},
       ),
       initialSettings: InAppWebViewSettings(
         javaScriptEnabled: true,
@@ -1632,11 +1684,21 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
             : NavigationActionPolicy.CANCEL;
       },
       onReceivedError: (controller, request, error) {
-        if (request.isForMainFrame == true) reportFallbackLoadError();
+        if (request.isForMainFrame == true) {
+          VideoLogger.log(
+            PlayerOp.network,
+            'Source player main-frame load failed (${error.type})',
+          );
+          reportFallbackLoadError();
+        }
       },
       onReceivedHttpError: (controller, request, response) {
         if (request.isForMainFrame == true &&
             (response.statusCode ?? 0) >= 400) {
+          VideoLogger.log(
+            PlayerOp.network,
+            'Source player main-frame returned HTTP ${response.statusCode}',
+          );
           reportFallbackLoadError();
         }
       },

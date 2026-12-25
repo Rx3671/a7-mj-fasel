@@ -538,6 +538,65 @@ class MirrorStreamService {
   Future<String?> mintPageFor(String streamUrl) async =>
       _mintRegistry.playerPageFor(streamUrl);
 
+  /// Mints an unused player-token page for the source-player fallback.
+  ///
+  /// The `streamReferer` retained with a resolved stream is the page that was
+  /// already fetched to extract qualities. Player tokens are single-use, so a
+  /// fallback must re-open the associated content page, mint a fresh token, and
+  /// send that content page as the player document's Referer.
+  Future<MirrorMintReference?> freshSourcePlayerPageForFallback({
+    required WatchPageData data,
+    bool? isSeriesHint,
+    String? seriesTitleHint,
+    String? subtitleHint,
+    String? watchUrlHint,
+    int? seasonHint,
+    int? episodeHint,
+  }) async {
+    final context = _contextFrom(
+      data,
+      isSeriesHint,
+      seriesTitleHint,
+      subtitleHint,
+      watchUrlHint: watchUrlHint,
+      seasonHint: seasonHint,
+      episodeHint: episodeHint,
+    );
+    if (context == null) return null;
+
+    final contextKey = _mintContextKey(
+      context.seriesTitle,
+      context.isSeries,
+      context.seasonNumber,
+      context.episodeNumber,
+    );
+    try {
+      // _playerTokens cache-busts the content page by default so the mirror
+      // issues a fresh token pair instead of returning the consumed one.
+      final fresh = await _mintRegistry
+          .freshPlayerPageForFallback(
+            contextKey: contextKey,
+            previouslyUsedPlayerPage: data.streamReferer,
+            loadPlayerTokens: _playerTokens,
+            maxPlayerServers: _maxPlayerServers,
+          )
+          .timeout(const Duration(seconds: 15), onTimeout: () => null);
+      if (fresh == null) {
+        AppLogger.warning(
+          'Mirror',
+          'No fresh player token for source fallback',
+        );
+      }
+      return fresh;
+    } catch (error) {
+      AppLogger.warning(
+        'Mirror',
+        'Fresh source-player token request failed (${error.runtimeType})',
+      );
+      return null;
+    }
+  }
+
   /// Scrapes season view counts from the mirror's series overview cards.
   ///
   /// Counts are keyed by explicit season number, never card order, because the
