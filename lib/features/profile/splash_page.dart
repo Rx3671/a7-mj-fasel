@@ -109,7 +109,7 @@ class _SplashPageState extends State<SplashPage>
             height: 184,
             fit: BoxFit.contain,
             filterQuality: FilterQuality.high,
-            semanticLabel: 'MJ TV',
+            semanticLabel: 'MJTV',
           ),
         ),
       ),

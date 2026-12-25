@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/widgets/molecules/mj_tv_wordmark.dart';
 
-/// Backwards-compatible entry point for the MJ TV brand molecule.
+/// Backwards-compatible entry point for the MJTV brand molecule.
 class MjFaselLogo extends StatelessWidget {
   const MjFaselLogo({
     super.key,

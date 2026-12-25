@@ -17,18 +17,18 @@ void main() {
       );
       await tester.pump();
       await tester.scrollUntilVisible(
-        find.text('قناة MJ TV'),
+        find.text('قناة MJTV'),
         220,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('قناة MJ TV'), findsOneWidget);
+      expect(find.text('قناة MJTV'), findsOneWidget);
       expect(find.text('انضم إلى القناة على تيليجرام'), findsOneWidget);
-      await tester.ensureVisible(find.text('قناة MJ TV'));
+      await tester.ensureVisible(find.text('قناة MJTV'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('قناة MJ TV'));
+      await tester.tap(find.text('قناة MJTV'));
       await tester.pump();
       expect(find.byType(SettingsPage), findsOneWidget);
-      expect(find.text('قناة MJ TV'), findsOneWidget);
+      expect(find.text('قناة MJTV'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('هذا التطبيق مستقل.'),
         220,

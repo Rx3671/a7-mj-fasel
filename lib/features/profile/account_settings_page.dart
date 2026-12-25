@@ -2,7 +2,9 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/features/profile/account_information_page.dart';
 import 'package:fasel_plus/features/profile/devices_management_page.dart';
+import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/features/profile/subscription_management_page.dart';
+import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
 import 'package:flutter/cupertino.dart';
@@ -21,6 +23,108 @@ class AccountSettingsPage extends StatefulWidget {
 
 class _AccountSettingsPageState extends State<AccountSettingsPage> {
   late final Future<LocalAccount?> _accountFuture = LocalAccountStore.current();
+  bool _deleting = false;
+
+  Future<void> _deleteAccount() async {
+    if (_deleting) return;
+    final confirmed = await showCupertinoDialog<bool>(
+      context: context,
+      builder: (dialogContext) => CupertinoAlertDialog(
+        title: const Text('حذف الحساب نهائيًا؟'),
+        content: const Text(
+          'سيُحذف حساب Firebase واشتراك MJTV والأجهزة وبيانات التطبيق. '
+          'الأكواد المستهلكة ستبقى مستهلكة، وملفات التنزيلات المُصدّرة تبقى. لا يمكن التراجع.',
+        ),
+        actions: [
+          CupertinoDialogAction(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('إلغاء'),
+          ),
+          CupertinoDialogAction(
+            isDestructiveAction: true,
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('متابعة الحذف'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final passwordController = TextEditingController();
+    String? password;
+    try {
+      password = await showCupertinoDialog<String>(
+        context: context,
+        builder: (dialogContext) => CupertinoAlertDialog(
+          title: const Text('تأكيد كلمة المرور'),
+          content: Padding(
+            padding: const EdgeInsets.only(top: 14),
+            child: CupertinoTextField(
+              controller: passwordController,
+              obscureText: true,
+              autofocus: true,
+              placeholder: 'كلمة المرور الحالية',
+              textDirection: TextDirection.ltr,
+              textInputAction: TextInputAction.done,
+              onSubmitted: (value) => Navigator.pop(dialogContext, value),
+            ),
+          ),
+          actions: [
+            CupertinoDialogAction(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('إلغاء'),
+            ),
+            CupertinoDialogAction(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, passwordController.text),
+              child: const Text('تأكيد'),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      passwordController.dispose();
+    }
+    if (password == null || !mounted) return;
+
+    setState(() => _deleting = true);
+    bool verified;
+    try {
+      verified = await LocalAccountStore.verifyPassword(password);
+    } catch (_) {
+      verified = false;
+    }
+    if (!mounted) return;
+    if (!verified) {
+      setState(() => _deleting = false);
+      _notifyDeletion('كلمة المرور الحالية غير صحيحة.');
+      return;
+    }
+
+    String? error;
+    try {
+      error = await LocalAccountStore.remove();
+    } catch (_) {
+      error = 'تعذّر إكمال حذف الحساب. أعد المحاولة.';
+    }
+    if (!mounted) return;
+    if (error != null) {
+      setState(() => _deleting = false);
+      _notifyDeletion(error);
+      return;
+    }
+    Navigator.of(context).pushAndRemoveUntil(
+      CupertinoPageRoute<void>(builder: (_) => const LoginPage()),
+      (_) => false,
+    );
+  }
+
+  void _notifyDeletion(String message) => TopNotification.show(
+    context,
+    title: 'تعذّر حذف الحساب',
+    message: message,
+    type: NotificationType.error,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -35,6 +139,21 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
           title: const Text(
             'إعدادات الحساب',
             style: TextStyle(fontFamily: 'ThmanyahSans', fontSize: 18),
+          ),
+        ),
+        bottomNavigationBar: SafeArea(
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(20, 8, 20, 12),
+            child: TextButton.icon(
+              key: const ValueKey('settings-delete-account'),
+              onPressed: _deleting ? null : _deleteAccount,
+              style: TextButton.styleFrom(
+                foregroundColor: const Color(0xFFFF8A8A),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+              ),
+              icon: const Icon(CupertinoIcons.trash, size: 18),
+              label: const Text('حذف الحساب'),
+            ),
           ),
         ),
         body: FutureBuilder<LocalAccount?>(
@@ -82,8 +201,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
                                 key: const ValueKey('settings-devices'),
                                 icon: CupertinoIcons.device_phone_portrait,
                                 title: 'الأجهزة',
-                                subtitle:
-                                    'الأجهزة المسجلة في حسابك',
+                                subtitle: 'الأجهزة المسجلة في حسابك',
                                 onTap: () => _open(
                                   context,
                                   DevicesManagementPage(

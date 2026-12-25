@@ -647,10 +647,46 @@ class LocalAccountStore {
     DownloadManager.resumeCurrentAccount();
   }
 
-  /// Deletes the account and the session.
-  static Future<void> remove() async {
-    await CloudAccount.instance.prepareForIdentityChange();
-    await CloudAccount.instance.remove();
+  /// Deletes the authenticated MJ subscription before removing the Firebase
+  /// identity and local data. A server failure leaves the local account intact.
+  static Future<String?> remove() async {
+    final account = await current();
+    try {
+      await CloudAccount.instance.prepareForIdentityChange();
+    } catch (_) {
+      CloudAccount.instance.resumeAfterFailedIdentityChange();
+      return 'تعذّر تجهيز بيانات الحساب للحذف. أعد المحاولة.';
+    }
+    final user = CloudAccount.instance.auth.currentUser;
+    if (SubscriptionAccess.configured &&
+        account?.activated == true &&
+        user == null) {
+      CloudAccount.instance.resumeAfterFailedIdentityChange();
+      return 'تعذّر تأكيد حساب Firebase؛ سجّل الدخول مجددًا ثم حاول حذف الحساب.';
+    }
+    if (user != null) {
+      final localEmail = account?.email.trim().toLowerCase();
+      if (localEmail != null &&
+          user.email?.trim().toLowerCase() != localEmail) {
+        CloudAccount.instance.resumeAfterFailedIdentityChange();
+        return 'تعذّر مطابقة حساب التطبيق مع حساب Firebase.';
+      }
+      final access = SubscriptionAccess();
+      bool serverDeleted;
+      try {
+        serverDeleted = await access.deleteAccount(user);
+      } finally {
+        access.close();
+      }
+      if (!serverDeleted) {
+        CloudAccount.instance.resumeAfterFailedIdentityChange();
+        return 'تعذّر حذف الاشتراك والأجهزة من الخادم. لم تُحذف بيانات التطبيق؛ أعد المحاولة.';
+      }
+      if (!await CloudAccount.instance.remove()) {
+        CloudAccount.instance.resumeAfterFailedIdentityChange();
+        return 'حُذف اشتراك MJ من الخادم، لكن تعذّر حذف حساب Firebase. أعد المحاولة.';
+      }
+    }
     await DownloadManager.clearCurrentAccountIndex();
     await LocalBackupService.instance.clearCurrentAccountBackup();
     final prefs = await SharedPreferences.getInstance();
@@ -659,10 +695,12 @@ class LocalAccountStore {
     await WatchlistStore.clear();
     await AccountDataScope.activate(null);
     PlaybackSyncQueue.resetForAccountChange();
+    if (account != null) await _dropPendingRegistration(account.email);
     await prefs.remove(_kAccount);
     await prefs.remove(_kPassword);
     await prefs.remove(_kSignedIn);
     CloudAccount.instance.onIdentityChanged();
+    return null;
   }
 
   /// The stored account, if any.

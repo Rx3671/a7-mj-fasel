@@ -7,7 +7,7 @@ StartLimitBurst=5
 [Service]
 User=mj-fasel
 Group=mj-fasel
-WorkingDirectory=/opt/mj-fasel
+WorkingDirectory=/opt/mj-fasel/current
 EnvironmentFile=/etc/mj-fasel/service.env
 ExecStart=/opt/mj-fasel/.venv/bin/gunicorn --workers 2 --timeout 30 --graceful-timeout 15 --bind 127.0.0.1:8091 app:app
 MemoryMax=384M

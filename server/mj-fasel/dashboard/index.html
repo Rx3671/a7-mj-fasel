@@ -3,18 +3,22 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>اشتراكات MJ TV</title>
+    <title>اشتراكات MJTV</title>
     <link rel="stylesheet" href="/mj-fasel/admin/dashboard/dashboard.css">
     <script type="module" src="/mj-fasel/admin/dashboard/dashboard.js"></script>
   </head>
   <body>
     <main>
       <header>
-        <h1>اشتراكات MJ TV</h1>
-        <button id="login" type="button">تسجيل الدخول عبر Google</button>
+        <h1>اشتراكات MJTV</h1>
         <button id="logout" type="button" hidden>تسجيل الخروج</button>
       </header>
       <p role="status" id="message"></p>
+      <form id="login-form" autocomplete="on">
+        <label>اسم المستخدم <input id="username" name="username" autocomplete="username" required maxlength="128"></label>
+        <label>كلمة المرور <input id="password" name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">دخول لوحة الإدارة</button>
+      </form>
       <div id="admin" hidden>
         <nav aria-label="أقسام الاشتراكات">
           <button type="button" id="sub-tab" aria-pressed="true">المشتركون</button>
@@ -30,9 +34,16 @@
         <section id="codes" aria-label="أكواد الاشتراك" hidden>
           <form id="generate">
             <label>عدد الأكواد <input type="number" id="count" value="1" min="1" max="200" required></label>
-            <button type="submit">إنشاء الأكواد</button>
-            <button type="button" id="copy">نسخ كل الأكواد</button>
+            <button type="submit">إنشاء الأكواد العادية</button>
+            <button type="submit" id="generate-trials">إنشاء أكواد تجريبية (3 أيام)</button>
           </form>
+          <div class="code-actions" aria-label="إدارة الأكواد">
+            <label class="select-all"><input id="select-all-codes" type="checkbox"> تحديد الكل</label>
+            <span id="selection-count" role="status">0 محدد</span>
+            <button type="button" id="copy-selected" disabled>نسخ المحدد</button>
+            <button type="button" id="delete-selected" disabled>حذف المحدد</button>
+            <button type="button" id="copy">نسخ كل الأكواد</button>
+          </div>
           <ul id="code-list"></ul>
         </section>
         <section id="settings" aria-label="إعدادات التطبيق" hidden>

@@ -148,7 +148,13 @@ void main() {
       expect(find.text('تجديد الاشتراك'), findsNothing);
     });
 
-    for (final code in ['MJ-AAAAA-BBBBB', 'MJ-TRAIL-AAAAA']) {
+    for (final code in [
+      'MJTV-ABCDE-12345',
+      'MJTV-TRAIL-ABCD-12345',
+      'MJ-AAAAA-BBBBB',
+      'MJ-TRAIL-ABCD-12345',
+      'MJ-TRAIL-AAAAA',
+    ]) {
       testWidgets('a redeemed $code asks the player to retry', (tester) async {
         var retried = false;
         final access = _FakeAccess(

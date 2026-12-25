@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 
 /// Shared auth composition inspired by the supplied indigo/mint reference while
-/// retaining the MJ TV mark and the app's existing Arabic typeface.
+/// retaining the MJTV mark and the app's existing Arabic typeface.
 class AuthScreenShell extends StatelessWidget {
   const AuthScreenShell({
     super.key,
@@ -107,7 +107,7 @@ class AuthScreenShell extends StatelessWidget {
                                   const SizedBox(height: 8),
                                   Semantics(
                                     image: true,
-                                    label: 'شعار MJ TV',
+                                    label: 'شعار MJTV',
                                     child: Image.asset(
                                       'assets/images/icon.png',
                                       width: 78,

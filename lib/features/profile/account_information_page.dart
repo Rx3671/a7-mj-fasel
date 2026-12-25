@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
+import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -84,7 +85,7 @@ class _AccountInformationPageState extends State<AccountInformationPage> {
       builder: (dialogContext) => CupertinoAlertDialog(
         title: const Text('حذف الحساب'),
         content: const Text(
-          'سيُحذف الحساب وبياناته (قائمتي ومتابعة المشاهدة) نهائيًا. لا يمكن التراجع.',
+          'سيُحذف حساب Firebase واشتراك MJTV وأجهزتك وبيانات التطبيق نهائيًا. الأكواد المستهلكة تبقى مستهلكة، وملفات التنزيلات المُصدّرة تبقى.',
         ),
         actions: [
           CupertinoDialogAction(
@@ -107,10 +108,17 @@ class _AccountInformationPageState extends State<AccountInformationPage> {
       _notify('أدخل كلمة المرور الحالية للتأكيد.', false);
       return;
     }
-    await LocalAccountStore.remove();
+    final error = await LocalAccountStore.remove();
     if (!mounted) return;
-    setState(() => _busy = false);
-    Navigator.of(context).pop();
+    if (error != null) {
+      setState(() => _busy = false);
+      _notify(error, false);
+      return;
+    }
+    Navigator.of(context).pushAndRemoveUntil(
+      CupertinoPageRoute<void>(builder: (_) => const LoginPage()),
+      (_) => false,
+    );
   }
 
   void _notify(String message, bool success) {

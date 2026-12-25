@@ -170,8 +170,8 @@ class SubscriptionAccess {
        _configuredEndpoint = endpoint,
        _currentUid = currentUid ?? _firebaseUid;
 
-  // An explicit release configuration is required. A missing URL does not
-  // provide server-enforced authorization over the external media provider.
+  // Use the hosted MJ subscription service by default; deployments can override
+  // it at build time. Invalid or empty endpoints fail closed for network play.
   static const endpoint = String.fromEnvironment(
     'MJ_FASEL_SUBSCRIPTION_URL',
     defaultValue: 'https://84.13.153.108.sslip.io/mj-fasel/subscription',
@@ -260,7 +260,7 @@ class SubscriptionAccess {
   }
 
   static bool validCodeFormat(String code) => RegExp(
-    r'^(?:MF-[A-F0-9]{32}|MJ-(?:TRAIL-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5}))$',
+    r'^(?:MJTV-(?:TRAIL-[A-Z0-9]{4}-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5})|MJ-(?:TRAIL-(?:[A-Z0-9]{4}-[A-Z0-9]{5}|[A-Z0-9]{5})|[A-Z0-9]{5}-[A-Z0-9]{5}))$',
   ).hasMatch(code);
 
   Future<SubscriptionCheck> _startSession(
@@ -290,14 +290,26 @@ class SubscriptionAccess {
           'replaceDeviceId': ?replaceDeviceId,
         };
         final url = _sessionUrl(endpoint);
-        var response = await _send('POST', url, user: user, body: body);
+        var response = await _send(
+          'POST',
+          url,
+          user: user,
+          body: body,
+          email: email,
+        );
         // Older subscription servers require an already redeemed code.
         if (legacyCode == null &&
             (response?.statusCode == 400 || response?.statusCode == 422)) {
           final savedCode = await _store.read(_codeKey(user.uid));
           if (savedCode == null || savedCode.isEmpty) return unavailable;
           body['code'] = savedCode;
-          response = await _send('POST', url, user: user, body: body);
+          response = await _send(
+            'POST',
+            url,
+            user: user,
+            body: body,
+            email: email,
+          );
         }
         if (response == null) return unavailable;
         final result = response.body;
@@ -645,6 +657,35 @@ class SubscriptionAccess {
     }
   }
 
+  /// Deletes the MJ-side account footprint after Firebase reauthentication.
+  /// The server accepts this only when the refreshed ID token has a recent
+  /// `auth_time`; local tokens are cleared only after an acknowledged deletion.
+  Future<bool> deleteAccount(User user) async {
+    final url = _route('/account');
+    final email = user.email?.trim().toLowerCase();
+    if (url == null || email == null || email.isEmpty) return false;
+    if (_currentUid() != user.uid) return false;
+    try {
+      final response = await _send(
+        'DELETE',
+        url,
+        user: user,
+        email: email,
+        forceTokenRefresh: true,
+      ).timeout(const Duration(seconds: 12));
+      if (response?.statusCode != 200 ||
+          response?.body?['status'] != 'deleted') {
+        return false;
+      }
+      await _store.delete(_sessionKey(user.uid));
+      await _store.delete(_codeKey(user.uid));
+      await _store.delete(_leaseKey(user.uid));
+      return true;
+    } on Exception {
+      return false;
+    }
+  }
+
   Future<({int statusCode, Map<String, dynamic>? body})?> _send(
     String method,
     Uri uri, {
@@ -653,8 +694,9 @@ class SubscriptionAccess {
     String? sessionToken,
     String? deviceId,
     String? email,
+    bool forceTokenRefresh = false,
   }) async {
-    final idToken = await user.getIdToken();
+    final idToken = await user.getIdToken(forceTokenRefresh);
     if (idToken == null || idToken.isEmpty) return null;
     final request = http.Request(method, uri)
       ..followRedirects = false

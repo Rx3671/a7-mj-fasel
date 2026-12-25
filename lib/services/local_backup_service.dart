@@ -124,7 +124,7 @@ class LocalBackupService {
   }
 
   Future<void> shareFile(String path) => SharePlus.instance.share(
-    ShareParams(files: [XFile(path)], subject: 'نسخة احتياطية — MJ TV'),
+    ShareParams(files: [XFile(path)], subject: 'نسخة احتياطية — MJTV'),
   );
 
   /// Restores an encrypted backup file the user picked from Files.

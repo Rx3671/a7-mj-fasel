@@ -123,7 +123,7 @@ class _SignUpPageState extends State<SignUpPage> {
   Widget build(BuildContext context) {
     final success = _step == 4;
     return AuthScreenShell(
-      title: success ? 'تم إنشاء حسابك' : 'انضم إلى MJ TV',
+      title: success ? 'تم إنشاء حسابك' : 'انضم إلى MJTV',
       subtitle: success
           ? 'أصبح حسابك جاهزًا. ابدأ متابعة ما تحب.'
           : 'أنشئ حسابًا لمتابعة أفلامك ومسلسلاتك المفضلة.',

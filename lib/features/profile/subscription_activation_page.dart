@@ -284,7 +284,8 @@ class _SubscriptionActivationPageState
               autocorrect: false,
               enableSuggestions: false,
               textCapitalization: TextCapitalization.characters,
-              maxLength: 15,
+              // New MJTV trial codes are 21 characters; legacy MJ codes are shorter.
+              maxLength: 21,
               onSubmitted: (_) => _activate(),
               decoration: InputDecoration(
                 hintText: 'أدخل رمز الاشتراك',

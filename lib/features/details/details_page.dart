@@ -8,6 +8,7 @@ import 'package:fasel_plus/core/navigation/route_observer.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/mirror_stream_service.dart';
+import 'package:fasel_plus/services/streaming_access.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
 import 'package:fasel_plus/features/player/shooflive_player_page.dart';
@@ -275,6 +276,18 @@ class _ContentDetailsPageState extends State<ContentDetailsPage>
 
   Future<void> _initializeTrailer(String trailerId, int loadId) async {
     try {
+      // Trailer previews are network streams too: do not resolve or start one
+      // until the same server-side email subscription check used by playback
+      // has returned an active subscription. Unavailable is denied as well.
+      final access = StreamingAccess();
+      late final StreamingAccessResult permission;
+      try {
+        permission = await access.check();
+      } finally {
+        access.close();
+      }
+      if (!permission.isAllowed || loadId != _detailsLoadId || !mounted) return;
+
       final trailerUrl = await widget.service.fetchTrailerUrl(trailerId);
       if (loadId != _detailsLoadId || !mounted) return;
       if (trailerUrl == null) return;

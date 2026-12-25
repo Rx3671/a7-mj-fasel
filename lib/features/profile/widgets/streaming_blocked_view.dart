@@ -390,7 +390,8 @@ class _StreamingCodeCardState extends State<_StreamingCodeCard> {
                   textAlignVertical: TextAlignVertical.center,
                   autocorrect: false,
                   enableSuggestions: false,
-                  maxLength: 15,
+                  // New MJTV trial codes are 21 characters; legacy MJ codes are shorter.
+                  maxLength: 21,
                   textCapitalization: TextCapitalization.characters,
                   style: const TextStyle(
                     color: AppColors.textPrimary,

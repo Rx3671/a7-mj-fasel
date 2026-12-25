@@ -26,7 +26,7 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(Image), findsNothing);
-    expect(find.text('MJ TV'), findsOneWidget);
+    expect(find.text('MJTV'), findsOneWidget);
   });
 
   testWidgets('default logo uses the vector MJ mark', (tester) async {
@@ -44,6 +44,6 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('MJ TV'), findsOneWidget);
+    expect(find.text('MJTV'), findsOneWidget);
   });
 }

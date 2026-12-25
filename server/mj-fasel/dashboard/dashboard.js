@@ -1,28 +1,19 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
-import {
-  GoogleAuthProvider, getAuth, inMemoryPersistence, onAuthStateChanged,
-  setPersistence, signInWithPopup, signOut,
-} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
-
 const base = "/mj-fasel/admin";
 const get = (id) => document.getElementById(id);
 const message = get("message");
-let identity;
+let csrfToken = "";
 let listedCodes = [];
+let selectedCodes = new Set();
 
 async function api(path, options = {}) {
-  if (!identity?.currentUser) throw new Error("سجّل الدخول أولًا.");
-  const token = await identity.currentUser.getIdToken();
+  const method = options.method || "GET";
+  const headers = { ...(options.body ? { "Content-Type": "application/json" } : {}) };
+  if (!["GET", "HEAD", "OPTIONS"].includes(method)) headers["X-CSRF-Token"] = csrfToken;
   const response = await fetch(base + path, {
-    ...options,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-    },
-    cache: "no-store",
-    redirect: "error",
+    ...options, method, headers, credentials: "same-origin", cache: "no-store", redirect: "error",
   });
-  if (response.status === 403) throw new Error("الحساب لا يملك صلاحية إدارة الاشتراكات.");
+  if (response.status === 401) throw new Error("انتهت الجلسة أو يلزم تسجيل الدخول.");
+  if (response.status === 403) throw new Error("تعذّر التحقق من الطلب الآمن.");
   if (!response.ok) throw new Error("تعذّر تنفيذ الطلب.");
   return response.status === 204 ? null : response.json();
 }
@@ -85,16 +76,47 @@ async function loadSubscribers() {
   }
 }
 
+function updateCodeSelection() {
+  const selectedCount = selectedCodes.size;
+  get("selection-count").textContent = `${selectedCount} محدد`;
+  get("copy-selected").disabled = selectedCount === 0;
+  get("delete-selected").disabled = selectedCount === 0;
+  const selectAll = get("select-all-codes");
+  selectAll.checked = listedCodes.length > 0 && selectedCount === listedCodes.length;
+  selectAll.indeterminate = selectedCount > 0 && selectedCount < listedCodes.length;
+  for (const checkbox of get("code-list").querySelectorAll(".code-select")) {
+    checkbox.checked = selectedCodes.has(checkbox.dataset.code);
+  }
+}
+
 async function loadCodes(options) {
   const codes = await api("/codes", options);
   listedCodes = codes.map((entry) => entry.code);
+  selectedCodes = new Set([...selectedCodes].filter((code) => listedCodes.includes(code)));
   get("code-list").replaceChildren(...codes.map((entry) => {
     const row = document.createElement("li");
+    row.className = "code-row";
+    const checkbox = document.createElement("input");
+    checkbox.className = "code-select";
+    checkbox.type = "checkbox";
+    checkbox.dataset.code = entry.code;
+    checkbox.setAttribute("aria-label", `تحديد الكود ${entry.code}`);
+    checkbox.addEventListener("change", () => {
+      if (checkbox.checked) selectedCodes.add(entry.code);
+      else selectedCodes.delete(entry.code);
+      updateCodeSelection();
+    });
     const code = document.createElement("code");
     code.textContent = entry.code;
-    row.append(code, entry.usedAt ? " · مستخدم" : " · متاح");
+    const kind = document.createElement("span");
+    kind.className = "code-kind";
+    kind.textContent = (
+      entry.code.startsWith("MJTV-TRAIL-") || entry.code.startsWith("MJ-TRAIL-")
+    ) ? "تجريبي · 3 أيام" : "اشتراك · 30 يومًا";
+    row.append(checkbox, code, kind);
     return row;
   }));
+  updateCodeSelection();
 }
 
 function showTab(tab) {
@@ -146,38 +168,86 @@ get("settings-form").addEventListener("submit", (event) => {
 get("generate").addEventListener("submit", (event) => {
   event.preventDefault();
   const count = Number(get("count").value);
+  const type = event.submitter?.id === "generate-trials" ? "trial" : "standard";
   action(event.submitter, () => loadCodes({
-    method: "POST", body: JSON.stringify({ count }),
+    method: "POST", body: JSON.stringify({ count, type }),
   }));
 });
+get("select-all-codes").addEventListener("change", (event) => {
+  selectedCodes = event.currentTarget.checked ? new Set(listedCodes) : new Set();
+  updateCodeSelection();
+});
+get("copy-selected").addEventListener("click", () => action(get("copy-selected"), async () => {
+  const codes = listedCodes.filter((code) => selectedCodes.has(code));
+  if (!codes.length) return;
+  await navigator.clipboard.writeText(codes.join("\n"));
+  message.textContent = `نُسخ ${codes.length} كودًا محددًا.`;
+}));
+get("delete-selected").addEventListener("click", () => action(get("delete-selected"), async () => {
+  const codes = listedCodes.filter((code) => selectedCodes.has(code));
+  if (!codes.length || !confirm(`حذف ${codes.length} كودًا غير مستخدم؟`)) return;
+  let deleted = 0;
+  for (let index = 0; index < codes.length; index += 50) {
+    const result = await api("/codes", {
+      method: "DELETE", body: JSON.stringify({ codes: codes.slice(index, index + 50) }),
+    });
+    deleted += result.deleted;
+  }
+  selectedCodes.clear();
+  await loadCodes();
+  message.textContent = `حُذف ${deleted} كودًا غير مستخدم.`;
+}));
 get("copy").addEventListener("click", () => action(get("copy"), async () => {
   if (!listedCodes.length) return;
   await navigator.clipboard.writeText(listedCodes.join("\n"));
   message.textContent = `نُسخ ${listedCodes.length} كودًا.`;
 }));
 
-try {
-  const response = await fetch(`${base}/config`);
-  if (!response.ok) throw new Error("تعذّر تحميل إعدادات تسجيل الدخول.");
-  identity = getAuth(initializeApp(await response.json()));
-  await setPersistence(identity, inMemoryPersistence);
-  get("login").addEventListener("click", () => action(get("login"), () =>
-    signInWithPopup(identity, new GoogleAuthProvider())));
-  get("logout").addEventListener("click", () => action(get("logout"), () => signOut(identity)));
-  onAuthStateChanged(identity, async (user) => {
-    get("admin").hidden = true;
-    get("login").hidden = Boolean(user);
-    get("logout").hidden = !user;
-    get("rows").replaceChildren();
-    get("code-list").replaceChildren();
-    listedCodes = [];
-    if (!user) return;
-    await action(get("logout"), async () => {
-      await loadSubscribers();
-      showTab("subscribers");
-      get("admin").hidden = false;
+async function showAdmin() {
+  get("login-form").hidden = true;
+  get("admin").hidden = false;
+  get("logout").hidden = false;
+  await loadSubscribers();
+  showTab("subscribers");
+}
+
+get("login-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const button = event.submitter;
+  action(button, async () => {
+    const response = await fetch(`${base}/login`, {
+      method: "POST", credentials: "same-origin", cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: get("username").value, password: get("password").value }),
     });
+    if (!response.ok) throw new Error("اسم المستخدم أو كلمة المرور غير صحيحة، أو تعذّر تسجيل الدخول.");
+    const result = await response.json();
+    csrfToken = result.csrfToken;
+    get("password").value = "";
+    await showAdmin();
   });
+});
+get("logout").addEventListener("click", () => action(get("logout"), async () => {
+  await api("/logout", { method: "POST" });
+  csrfToken = "";
+  get("admin").hidden = true;
+  get("login-form").hidden = false;
+  get("logout").hidden = true;
+  get("rows").replaceChildren();
+  get("code-list").replaceChildren();
+  listedCodes = [];
+  selectedCodes.clear();
+  updateCodeSelection();
+}));
+
+try {
+  const response = await fetch(`${base}/session`, {
+    credentials: "same-origin", cache: "no-store", redirect: "error",
+  });
+  if (response.ok) {
+    csrfToken = (await response.json()).csrfToken;
+    await showAdmin();
+  }
 } catch (error) {
   message.textContent = error.message;
 }

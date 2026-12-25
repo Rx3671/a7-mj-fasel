@@ -336,8 +336,9 @@ class CloudAccount {
     final user = auth.currentUser;
     final revision = _identityRevision;
     final email = user?.email;
-    if (user == null || email == null || !_matchesLocalOwner(email))
+    if (user == null || email == null || !_matchesLocalOwner(email)) {
       return false;
+    }
     try {
       await user.reauthenticateWithCredential(
         EmailAuthProvider.credential(email: email, password: password),
@@ -545,15 +546,34 @@ class CloudAccount {
     }
   }
 
-  Future<void> remove() async {
-    if (!await init()) return;
+  Future<bool> remove() async {
+    if (!await init()) return false;
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    if (user == null) return true;
     try {
+      final deviceDocs = await firestore
+          .collection('devices')
+          .where('ownerUid', isEqualTo: user.uid)
+          .get();
+      for (var start = 0; start < deviceDocs.docs.length; start += 400) {
+        final batch = firestore.batch();
+        final end = start + 400 < deviceDocs.docs.length
+            ? start + 400
+            : deviceDocs.docs.length;
+        for (final document in deviceDocs.docs.sublist(start, end)) {
+          batch.delete(document.reference);
+        }
+        await batch.commit();
+      }
       await _doc(user.uid).delete();
       await user.delete();
-    } catch (e) {
-      debugPrint('[Cloud] account removal failed: $e');
+      return true;
+    } on FirebaseAuthException catch (error) {
+      debugPrint('[Cloud] account removal failed (${error.code})');
+      return false;
+    } catch (_) {
+      debugPrint('[Cloud] account removal failed');
+      return false;
     }
   }
 

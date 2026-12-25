@@ -66,7 +66,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('مرحبًا بعودتك'), findsOneWidget);
-    expect(find.bySemanticsLabel('شعار MJ TV'), findsOneWidget);
+    expect(find.bySemanticsLabel('شعار MJTV'), findsOneWidget);
     expect(find.text('البريد الإلكتروني'), findsOneWidget);
     expect(find.text('كلمة المرور'), findsOneWidget);
     expect(find.text('تسجيل الدخول'), findsOneWidget);
@@ -107,7 +107,7 @@ void main() {
           textDirection: TextDirection.rtl,
           child: AuthScreenShell(
             allowBack: true,
-            title: 'انضم إلى MJ TV',
+            title: 'انضم إلى MJTV',
             subtitle: 'أنشئ حسابًا لمتابعة ما تحب.',
             child: _SignUpFixture(email: email, name: name, password: password),
           ),
@@ -122,9 +122,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.bySemanticsLabel('شعار MJ TV'), findsOneWidget);
+    expect(find.bySemanticsLabel('شعار MJTV'), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.chevron_forward), findsOneWidget);
-    expect(find.text('انضم إلى MJ TV'), findsOneWidget);
+    expect(find.text('انضم إلى MJTV'), findsOneWidget);
     expect(find.text('اسم الملف الشخصي'), findsOneWidget);
     expect(find.text('إنشاء الحساب'), findsOneWidget);
     if (!Platform.isMacOS) {

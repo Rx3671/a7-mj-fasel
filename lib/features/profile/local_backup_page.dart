@@ -393,7 +393,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
             _actionTile(
               icon: CupertinoIcons.folder,
               title: 'استعادة من ملف',
-              subtitle: 'اختر ملف MJ TV ثم استعد بياناتك منه',
+              subtitle: 'اختر ملف MJTV ثم استعد بياناتك منه',
               onTap: _busy ? null : _pickAndRestore,
             ),
             _actionTile(

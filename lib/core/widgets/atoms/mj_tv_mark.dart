@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 
-/// The single visual atom used by the MJ TV wordmark.
+/// The single visual atom used by the MJTV wordmark.
 ///
 /// Designed as a "transmission plate": a hairline-ruled plate holding an
 /// interlocked MJ monogram riding on a signal sweep. Deliberately outlined
@@ -18,7 +18,7 @@ class MjTvMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Semantics(
-      label: 'MJ TV mark',
+      label: 'MJTV mark',
       image: true,
       excludeSemantics: true,
       child: SizedBox.square(

@@ -198,7 +198,8 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                     textAlignVertical: TextAlignVertical.center,
                     autocorrect: false,
                     enableSuggestions: false,
-                    maxLength: 35,
+                    // Maximum length of a new MJTV trial code.
+                    maxLength: 21,
                     textCapitalization: TextCapitalization.characters,
                     style: const TextStyle(
                       color: AppColors.textPrimary,

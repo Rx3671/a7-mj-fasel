@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fasel_plus/core/theme/design_system.dart';
 
-/// First-run visual introduction to MJ TV's main features.
+/// First-run visual introduction to MJTV's main features.
 class WelcomePage extends StatefulWidget {
   const WelcomePage({super.key});
 

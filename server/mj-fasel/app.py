@@ -1,6 +1,8 @@
 import calendar
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
+
+UTC = timezone.utc
 import hashlib
 import hmac
 import os
@@ -13,7 +15,7 @@ from uuid import UUID
 from cryptography.fernet import Fernet
 import firebase_admin
 from firebase_admin import auth
-from flask import Flask, abort, g, jsonify, request, send_from_directory
+from flask import Flask, abort, g, jsonify, make_response, request, send_from_directory
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 4096
@@ -24,6 +26,18 @@ digest_key = hmac.digest(key, b"mj-fasel-v1", hashlib.sha256)
 database = os.environ["MJ_FASEL_DB"]
 public_origin = os.environ["MJ_FASEL_ORIGIN"].rstrip("/")
 auth_domain = os.environ["FIREBASE_AUTH_DOMAIN"]
+LICENSE_CODE_RE = re.compile(
+    r"(?:MJTV-(?:TRAIL-[A-Z0-9]{4}-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5})|"
+    r"MJ-(?:TRAIL-(?:[A-Z0-9]{4}-[A-Z0-9]{5}|[A-Z0-9]{5})|"
+    r"[A-Z0-9]{5}-[A-Z0-9]{5}))"
+)
+admin_user = os.environ.get("MJ_FASEL_ADMIN_USER", "")
+admin_password = os.environ.get("MJ_FASEL_ADMIN_PASS", "")
+if not admin_user or len(admin_user) > 128 or len(admin_password) < 13:
+    raise RuntimeError("MJ_FASEL_ADMIN_USER and a 13+ character MJ_FASEL_ADMIN_PASS are required")
+ADMIN_SESSION_SECONDS = 8 * 60 * 60
+ADMIN_LOGIN_WINDOW_SECONDS = 15 * 60
+ADMIN_LOGIN_MAX_ATTEMPTS = 8
 if not public_origin.startswith("https://"):
     raise RuntimeError("MJ_FASEL_ORIGIN must use HTTPS")
 if not re.fullmatch(r"[a-zA-Z0-9.-]+", auth_domain):
@@ -51,6 +65,26 @@ def store(write=False):
         raise
     finally:
         db.close()
+
+
+def purge_unused_mf_codes(db):
+    """Remove unused legacy MF licenses without changing redeemed history."""
+    rows = db.execute(
+        "SELECT digest, encrypted FROM license_codes WHERE used_by IS NULL"
+    ).fetchall()
+    removed = 0
+    for row in rows:
+        try:
+            code = cipher.decrypt(row["encrypted"].encode()).decode()
+        except Exception:
+            continue
+        if code.strip().upper().startswith("MF-"):
+            result = db.execute(
+                "DELETE FROM license_codes WHERE digest=? AND used_by IS NULL",
+                (row["digest"],),
+            )
+            removed += result.rowcount
+    return removed
 
 
 with store() as db:
@@ -100,7 +134,17 @@ with store() as db:
         CREATE TABLE IF NOT EXISTS schema_migrations (
             version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS admin_sessions (
+            token_digest TEXT PRIMARY KEY, csrf_digest TEXT NOT NULL,
+            created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS admin_sessions_expiry ON admin_sessions(expires_at);
+        CREATE TABLE IF NOT EXISTS admin_login_attempts (
+            timestamp INTEGER NOT NULL
+        );
     """)
+    # Serialize migration startup when multiple WSGI workers import this module.
+    db.execute("BEGIN IMMEDIATE")
     # Existing installations may have been created before device binding.
     columns = {row[1] for row in db.execute("PRAGMA table_info(license_codes)")}
     for name, sql_type in (
@@ -124,6 +168,12 @@ with store() as db:
                        FROM device_sessions""")
         db.execute("INSERT INTO schema_migrations(version, applied_at) VALUES (1, ?)",
                    (datetime.now(UTC).isoformat(),))
+    if db.execute("SELECT 1 FROM schema_migrations WHERE version=2").fetchone() is None:
+        purge_unused_mf_codes(db)
+        db.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES (2, ?)",
+            (datetime.now(UTC).isoformat(),),
+        )
     db.execute("""INSERT OR IGNORE INTO streaming_devices(uid, device_id)
                SELECT d.uid, d.device_id FROM registered_devices d
                WHERE NOT EXISTS (SELECT 1 FROM streaming_devices s WHERE s.uid=d.uid)
@@ -136,8 +186,36 @@ with store() as db:
 
 @app.before_request
 def authorize():
+    if request.path.startswith("/mj-fasel/admin/"):
+        if request.endpoint in {
+            "dashboard", "dashboard_asset", "admin_login", "admin_logout", "admin_session",
+        }:
+            return
+        raw = request.cookies.get("mj_fasel_admin", "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}", raw):
+            abort(401)
+        digest = hashlib.sha256(raw.encode()).hexdigest()
+        now = int(datetime.now(UTC).timestamp())
+        with store(write=True) as db:
+            db.execute("DELETE FROM admin_sessions WHERE expires_at <= ?", (now,))
+            session = db.execute(
+                "SELECT csrf_digest FROM admin_sessions WHERE token_digest=? AND expires_at>?",
+                (digest, now),
+            ).fetchone()
+        if session is None:
+            abort(401)
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            if request.headers.get("Origin") != public_origin:
+                abort(403)
+            csrf = request.headers.get("X-CSRF-Token", "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{43}", csrf) or not hmac.compare_digest(
+                hashlib.sha256(csrf.encode()).hexdigest(), session["csrf_digest"]
+            ):
+                abort(403)
+        return
+
     header = request.headers.get("Authorization", "")
-    token = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
+    token = header[len("Bearer "):] if header.startswith("Bearer ") else ""
     # The dashboard shell serves static code. Its data and mutations require
     # a verified account with an admin claim on every call.
     if request.endpoint in {
@@ -152,6 +230,17 @@ def authorize():
         abort(503)
     except (ValueError, auth.InvalidIdTokenError, auth.UserDisabledError):
         abort(401)
+    # MJ owns subscription records by normalized email. Firebase only proves
+    # the signed-in identity; no Firebase UID lookup is used as a subscription key.
+    email = g.identity.get("email")
+    if not isinstance(email, str) or not email.strip():
+        abort(401)
+    email = email.strip().lower()
+    supplied_email = request.headers.get("X-MJ-Email")
+    if supplied_email is not None and supplied_email.strip().lower() != email:
+        abort(403)
+    g.identity["email"] = email
+    g.identity["uid"] = email
     if request.path.startswith("/mj-fasel/admin/") and not (
         g.identity.get("mj_fasel_admin") is True and g.identity.get("email_verified") is True
     ):
@@ -238,7 +327,7 @@ def subscription_for_user(db, uid, now):
     except Exception:
         value = ""
     return subscription(row, now,
-                        value.startswith("MJ-TRAIL-") or
+                        value.startswith(("MJ-TRAIL-", "MJTV-TRAIL-")) or
                         (isinstance(code["days"], int) and code["days"] <= 3))
 
 
@@ -274,6 +363,12 @@ def start_session():
         abort(400)
     if "code" in data:
         return {"status": "invalid_code"}, 422
+    supplied_email = data.get("email")
+    if supplied_email is not None and (
+        not isinstance(supplied_email, str)
+        or supplied_email.strip().lower() != g.identity["email"]
+    ):
+        abort(403)
     device_id = data.get("deviceId")
     platform = data.get("platform", "other")
     device_name = data.get("deviceName", "")
@@ -510,9 +605,8 @@ def status():
 def redeem():
     data = request.get_json(silent=True)
     code = data.get("code") if isinstance(data, dict) else None
-    if not isinstance(code, str) or not re.fullmatch(
-        r"(?:MF-[0-9A-F]{32}|MJ-(?:TRAIL-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5}))",
-        code.strip().upper(),
+    if not isinstance(code, str) or not LICENSE_CODE_RE.fullmatch(
+        code.strip().upper()
     ):
         return {"status": "invalid_code"}, 422
     uid, email = g.identity["uid"], g.identity.get("email")
@@ -547,6 +641,29 @@ def redeem():
         return subscription_for_user(db, uid, now)
 
 
+@app.delete("/mj-fasel/account")
+def delete_account():
+    """Delete the authenticated user's MJ subscription and device footprint."""
+    auth_time = g.identity.get("auth_time")
+    now = int(datetime.now(UTC).timestamp())
+    if (
+        type(auth_time) is not int
+        or auth_time > now + 60
+        or now - auth_time > 300
+    ):
+        return {"status": "reauth_required"}, 401
+
+    uid = g.identity["uid"]
+    with store(write=True) as db:
+        db.execute("DELETE FROM subscribers WHERE uid = ?", (uid,))
+        db.execute("DELETE FROM stream_leases WHERE uid = ?", (uid,))
+        db.execute("DELETE FROM streaming_devices WHERE uid = ?", (uid,))
+        db.execute("DELETE FROM registered_devices WHERE uid = ?", (uid,))
+        db.execute("DELETE FROM device_sessions WHERE uid = ?", (uid,))
+        db.execute("DELETE FROM attempts WHERE uid = ?", (uid,))
+    return {"status": "deleted"}
+
+
 def extend(db, uid, email, previous, now, digest, code_row=None, *, force_month=False):
     start = max(now, datetime.fromisoformat(previous["ends_at"])) if previous else now
     code = (
@@ -554,10 +671,10 @@ def extend(db, uid, email, previous, now, digest, code_row=None, *, force_month=
         if code_row is not None and not force_month
         else ""
     )
-    if code.startswith("MJ-"):
+    if code.startswith(("MJ-", "MJTV-")):
         days = code_row["days"]
         if not isinstance(days, int) or days < 1:
-            days = 3 if code.startswith("MJ-TRAIL-") else 30
+            days = 3 if code.startswith(("MJ-TRAIL-", "MJTV-TRAIL-")) else 30
         ends_at = (start + timedelta(days=days)).isoformat()
     else:
         ends_at = next_month(start).isoformat()
@@ -580,6 +697,70 @@ def app_settings():
         "accountSyncEnabled": values.get("account_sync_enabled", "1") == "1",
         "userMessage": values.get("user_message", ""),
     }
+
+
+@app.post("/mj-fasel/admin/login")
+def admin_login():
+    if request.headers.get("Origin") != public_origin:
+        abort(403)
+    data = request.get_json(silent=True)
+    username = data.get("username") if isinstance(data, dict) else None
+    password = data.get("password") if isinstance(data, dict) else None
+    now = int(datetime.now(UTC).timestamp())
+    with store(write=True) as db:
+        db.execute("DELETE FROM admin_login_attempts WHERE timestamp < ?",
+                   (now - ADMIN_LOGIN_WINDOW_SECONDS,))
+        attempts = db.execute("SELECT count(*) FROM admin_login_attempts").fetchone()[0]
+        if attempts >= ADMIN_LOGIN_MAX_ATTEMPTS:
+            return {"status": "login_failed"}, 429
+        db.execute("INSERT INTO admin_login_attempts(timestamp) VALUES (?)", (now,))
+    valid_user = isinstance(username, str) and hmac.compare_digest(username, admin_user)
+    valid_password = isinstance(password, str) and hmac.compare_digest(password, admin_password)
+    if not (valid_user and valid_password):
+        return {"status": "login_failed"}, 401
+    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    expires = now + ADMIN_SESSION_SECONDS
+    with store(write=True) as db:
+        db.execute("INSERT INTO admin_sessions VALUES (?, ?, ?, ?)",
+                   (hashlib.sha256(token.encode()).hexdigest(),
+                    hashlib.sha256(csrf.encode()).hexdigest(), now, expires))
+        db.execute("DELETE FROM admin_login_attempts")
+    response = make_response({"status": "ok", "csrfToken": csrf})
+    response.set_cookie("mj_fasel_admin", token, max_age=ADMIN_SESSION_SECONDS,
+                        secure=True, httponly=True, samesite="Strict", path="/mj-fasel/admin/")
+    response.set_cookie("mj_fasel_csrf", csrf, max_age=ADMIN_SESSION_SECONDS,
+                        secure=True, httponly=False, samesite="Strict", path="/mj-fasel/admin/")
+    return response
+
+
+@app.get("/mj-fasel/admin/session")
+def admin_session():
+    csrf = request.cookies.get("mj_fasel_csrf", "")
+    raw = request.cookies.get("mj_fasel_admin", "")
+    digest = hashlib.sha256(raw.encode()).hexdigest()
+    now = int(datetime.now(UTC).timestamp())
+    with store() as db:
+        row = db.execute("SELECT csrf_digest FROM admin_sessions WHERE token_digest=? AND expires_at>?",
+                         (digest, now)).fetchone()
+    if row is None or not re.fullmatch(r"[A-Za-z0-9_-]{43}", csrf) or not hmac.compare_digest(
+        hashlib.sha256(csrf.encode()).hexdigest(), row["csrf_digest"]
+    ):
+        abort(401)
+    return {"csrfToken": csrf}
+
+
+@app.post("/mj-fasel/admin/logout")
+def admin_logout():
+    raw = request.cookies.get("mj_fasel_admin", "")
+    with store(write=True) as db:
+        db.execute("DELETE FROM admin_sessions WHERE token_digest=?",
+                   (hashlib.sha256(raw.encode()).hexdigest(),))
+    response = make_response({"status": "ok"})
+    response.delete_cookie("mj_fasel_admin", path="/mj-fasel/admin/", secure=True,
+                           httponly=True, samesite="Strict")
+    response.delete_cookie("mj_fasel_csrf", path="/mj-fasel/admin/", secure=True,
+                           samesite="Strict")
+    return response
 
 
 @app.post("/mj-fasel/admin/settings")
@@ -616,16 +797,6 @@ def dashboard():
 @app.get("/mj-fasel/admin/dashboard/<any(dashboard.js,dashboard.css):asset>")
 def dashboard_asset(asset):
     return send_from_directory(Path(__file__).parent / "dashboard", asset)
-
-
-@app.get("/mj-fasel/admin/config")
-def dashboard_config():
-    return {
-        "apiKey": os.environ["FIREBASE_WEB_API_KEY"],
-        "authDomain": auth_domain,
-        "appId": os.environ["FIREBASE_WEB_APP_ID"],
-        "projectId": os.environ["FIREBASE_PROJECT_ID"],
-    }
 
 
 @app.get("/mj-fasel/admin/subscribers")
@@ -676,21 +847,55 @@ def delete(uid):
     return "", 204
 
 
-@app.route("/mj-fasel/admin/codes", methods=["GET", "POST"])
+@app.route("/mj-fasel/admin/codes", methods=["GET", "POST", "DELETE"])
 def codes():
+    if request.method == "DELETE":
+        data = request.get_json(silent=True)
+        codes = data.get("codes") if isinstance(data, dict) else None
+        if (not isinstance(codes, list) or not 1 <= len(codes) <= 80 or
+                any(not isinstance(code, str) for code in codes)):
+            abort(400)
+        normalized = {code.strip().upper() for code in codes}
+        if any(not LICENSE_CODE_RE.fullmatch(code) for code in normalized):
+            abort(400)
+        deleted = 0
+        with store(write=True) as db:
+            for code in normalized:
+                digest = hmac.digest(digest_key, code.encode(), "sha256").hex()
+                result = db.execute(
+                    "DELETE FROM license_codes WHERE digest=? AND used_by IS NULL", (digest,)
+                )
+                deleted += result.rowcount
+        return {"deleted": deleted}
+
     if request.method == "POST":
         data = request.get_json(silent=True)
         count = data.get("count") if isinstance(data, dict) else None
-        if type(count) is not int or not 1 <= count <= 200:
+        code_type = data.get("type", "standard") if isinstance(data, dict) else None
+        if (type(count) is not int or not 1 <= count <= 200 or
+                not isinstance(code_type, str) or code_type not in {"standard", "trial"}):
             abort(400)
         now = datetime.now(UTC).isoformat()
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
         with store(write=True) as db:
             for _ in range(count):
-                code = f"MF-{secrets.token_hex(16).upper()}"
-                digest = hmac.digest(digest_key, code.encode(), "sha256").hex()
-                db.execute("""INSERT INTO license_codes (digest, encrypted, created_at)
-                           VALUES (?, ?, ?)""",
-                           (digest, cipher.encrypt(code.encode()).decode(), now))
+                while True:
+                    if code_type == "trial":
+                        code = "MJTV-TRAIL-" + "".join(
+                            secrets.choice(alphabet) for _ in range(4)
+                        ) + "-" + "".join(secrets.choice(alphabet) for _ in range(5))
+                        days = 3
+                    else:
+                        code = "MJTV-" + "".join(
+                            secrets.choice(alphabet) for _ in range(5)
+                        ) + "-" + "".join(secrets.choice(alphabet) for _ in range(5))
+                        days = 30
+                    digest = hmac.digest(digest_key, code.encode(), "sha256").hex()
+                    if db.execute("SELECT 1 FROM license_codes WHERE digest=?", (digest,)).fetchone() is None:
+                        break
+                db.execute("""INSERT INTO license_codes (digest, encrypted, created_at, days)
+                           VALUES (?, ?, ?, ?)""",
+                           (digest, cipher.encrypt(code.encode()).decode(), now, days))
     with store() as db:
         rows = db.execute("""SELECT encrypted FROM license_codes WHERE used_by IS NULL
                            ORDER BY created_at DESC""").fetchall()

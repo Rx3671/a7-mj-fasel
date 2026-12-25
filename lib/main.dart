@@ -11,7 +11,8 @@ import 'package:device_preview/device_preview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Conditional imports for non-web platforms
-import 'package:fasel_plus/core/platform/platform_init.dart' if (dart.library.html) 'package:fasel_plus/core/platform/platform_init_web.dart';
+import 'package:fasel_plus/core/platform/platform_init.dart'
+    if (dart.library.html) 'package:fasel_plus/core/platform/platform_init_web.dart';
 
 import 'package:fasel_plus/features/profile/splash_page.dart';
 import 'package:fasel_plus/core/utils/app_cache_manager.dart';
@@ -46,7 +47,8 @@ void main() async {
   }
 
   // On desktop platforms (Windows, macOS, Linux) allow all orientations unconditionally.
-  final isDesktopPlatform = defaultTargetPlatform == TargetPlatform.windows ||
+  final isDesktopPlatform =
+      defaultTargetPlatform == TargetPlatform.windows ||
       defaultTargetPlatform == TargetPlatform.macOS ||
       defaultTargetPlatform == TargetPlatform.linux;
 
@@ -85,8 +87,7 @@ void main() async {
   // change.
   final prefs = await SharedPreferences.getInstance();
   await AccountDataScope.initialize();
-  useDevicePreviewNotifier.value =
-      prefs.getBool('use_device_preview') ?? true;
+  useDevicePreviewNotifier.value = prefs.getBool('use_device_preview') ?? true;
 
   // Set Status Bar Style (only on mobile)
   if (!kIsWeb) {
@@ -142,12 +143,14 @@ class FaselplusApp extends StatelessWidget {
         final width = MediaQuery.of(context).size.width;
         final tabletBoost = width >= 600 ? 1.12 : 1.0;
         final scale =
-            (MediaQuery.of(context).textScaler.scale(1.0) * tabletBoost)
-                .clamp(0.85, 1.35);
+            (MediaQuery.of(context).textScaler.scale(1.0) * tabletBoost).clamp(
+              0.85,
+              1.35,
+            );
         wrappedChild = MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            textScaler: TextScaler.linear(scale),
-          ),
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(scale)),
           child: wrappedChild,
         );
         // ThmanyahSans everywhere, including text that is not under a Material
@@ -164,10 +167,7 @@ class FaselplusApp extends StatelessWidget {
         // the mirror stream source (no visible UI: zero-size + IgnorePointer).
         wrappedChild = Stack(
           alignment: Alignment.topLeft,
-          children: [
-            wrappedChild,
-            HiddenWebViewBridge.instance.buildHost(),
-          ],
+          children: [wrappedChild, HiddenWebViewBridge.instance.buildHost()],
         );
         // Then wrap with our Connectivity listener
         return ConnectivityWrapper(child: wrappedChild);
@@ -180,7 +180,7 @@ class FaselplusApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
 
-      title: 'MJ TV',
+      title: 'MJTV',
       debugShowCheckedModeBanner: false,
 
       // iOS-style scroll behavior
@@ -191,7 +191,6 @@ class FaselplusApp extends StatelessWidget {
         scrollbars: false,
       ),
 
-
       theme: ThemeData(
         brightness: Brightness.dark,
         fontFamily: 'ThmanyahSans',
@@ -201,19 +200,25 @@ class FaselplusApp extends StatelessWidget {
           textTheme: CupertinoTextThemeData(
             textStyle: TextStyle(fontFamily: 'ThmanyahSans'),
             actionTextStyle: TextStyle(fontFamily: 'ThmanyahSans'),
-            navTitleTextStyle: TextStyle(fontFamily: 'ThmanyahSans', fontWeight: FontWeight.w600),
-            navLargeTitleTextStyle: TextStyle(fontFamily: 'ThmanyahSans', fontWeight: FontWeight.bold),
+            navTitleTextStyle: TextStyle(
+              fontFamily: 'ThmanyahSans',
+              fontWeight: FontWeight.w600,
+            ),
+            navLargeTitleTextStyle: TextStyle(
+              fontFamily: 'ThmanyahSans',
+              fontWeight: FontWeight.bold,
+            ),
             tabLabelTextStyle: TextStyle(fontFamily: 'ThmanyahSans'),
             pickerTextStyle: TextStyle(fontFamily: 'ThmanyahSans'),
           ),
         ),
         scaffoldBackgroundColor: AppColors.background,
-        textTheme: Typography.material2021(platform: TargetPlatform.iOS).white.apply(
-          fontFamily: 'ThmanyahSans',
-        ),
-        primaryTextTheme: Typography.material2021(platform: TargetPlatform.iOS).white.apply(
-          fontFamily: 'ThmanyahSans',
-        ),
+        textTheme: Typography.material2021(
+          platform: TargetPlatform.iOS,
+        ).white.apply(fontFamily: 'ThmanyahSans'),
+        primaryTextTheme: Typography.material2021(
+          platform: TargetPlatform.iOS,
+        ).white.apply(fontFamily: 'ThmanyahSans'),
         appBarTheme: const AppBarTheme(
           backgroundColor: Colors.transparent,
           elevation: 0,
@@ -299,5 +304,3 @@ class FaselplusApp extends StatelessWidget {
     );
   }
 }
-
-

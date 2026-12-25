@@ -145,8 +145,12 @@ void main() {
     expect(find.text('إدارة الاشتراك'), findsOneWidget);
     expect(find.text('الأجهزة'), findsOneWidget);
     expect(find.text('معلومات الحساب'), findsOneWidget);
-      expect(find.textContaining('السحابة'), findsNothing);
-      expect(find.textContaining('جهاز البث'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('settings-delete-account')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('السحابة'), findsNothing);
+    expect(find.textContaining('جهاز البث'), findsNothing);
     expect(find.text('حفظ البريد الإلكتروني'), findsNothing);
     expect(find.text('تجديد الاشتراك'), findsNothing);
 
@@ -171,6 +175,20 @@ void main() {
     expect(find.text('حفظ البريد الإلكتروني'), findsOneWidget);
     expect(find.text('حفظ كلمة المرور'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('account deletion asks for confirmation before any action', (
+    tester,
+  ) async {
+    await pumpAccount(tester, const Size(390, 844), 1);
+    await tester.tap(find.byKey(const ValueKey('settings-delete-account')));
+    await tester.pumpAndSettle();
+    expect(find.text('حذف الحساب نهائيًا؟'), findsOneWidget);
+    await tester.tap(find.text('إلغاء'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AccountSettingsPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('device radio changes the only permitted streaming device', (
@@ -243,6 +261,10 @@ void main() {
       expect(find.text('إعدادات الحساب'), findsOneWidget);
       expect(find.text('إدارة الحساب والسحابة'), findsNothing);
       expect(find.text('معلومات الحساب'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('settings-delete-account')),
+        findsOneWidget,
+      );
       expect(find.textContaining('السحابة'), findsNothing);
       expect(find.textContaining('جهاز البث'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());

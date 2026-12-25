@@ -471,7 +471,7 @@ class _SettingsPageState extends State<SettingsPage> {
           _buildSettingsTile(
             icon: CupertinoIcons.paperplane_fill,
             iconColor: Colors.grey,
-            title: 'قناة MJ TV',
+            title: 'قناة MJTV',
             subtitle: 'انضم إلى القناة على تيليجرام',
             showDivider: false,
             onTap: _openChannel,
