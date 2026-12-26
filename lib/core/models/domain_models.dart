@@ -230,6 +230,9 @@ class FeaturedContent {
   final String title;
   final String description;
   final String backdropUrl;
+  final String? mobileBackdropUrl;
+  final String? logoUrl;
+  final String? tagline;
   final String? category;
   final String? year;
   final String? rating;
@@ -238,13 +241,18 @@ class FeaturedContent {
   final String contentUrl;
   final String? watchUrl;
   final String? watchSubtext;
+  final String? watchButtonLabel;
   final String? contentType; // tv or movies
   final String? section;
+  final ContentSource? source;
 
   FeaturedContent({
     required this.title,
     required this.description,
     required this.backdropUrl,
+    this.mobileBackdropUrl,
+    this.logoUrl,
+    this.tagline,
     this.category,
     this.year,
     this.rating,
@@ -253,7 +261,9 @@ class FeaturedContent {
     required this.contentUrl,
     this.watchUrl,
     this.watchSubtext,
+    this.watchButtonLabel,
     this.contentType,
     this.section,
+    this.source = ContentSource.faselPlus,
   });
 }

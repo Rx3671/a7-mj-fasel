@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
@@ -11,29 +9,51 @@ import 'package:fasel_plus/core/widgets/shared_movie_card.dart';
 import 'package:fasel_plus/core/widgets/responsive_widgets.dart';
 import 'package:fasel_plus/services/services.dart';
 
-/// Standalone Shooflive Turkish-subtitled catalogue, styled like the app's
-/// existing dark series listing pages.
-class TurkishSeriesPage extends StatefulWidget {
-  const TurkishSeriesPage({
+/// Standalone Shooflive series catalogue, styled like the app's existing dark
+/// listing pages. Each category archive is fetched lazily as its home section
+/// enters view, and its grid loads more pages as the user scrolls.
+class ShoofliveSeriesPage extends StatefulWidget {
+  const ShoofliveSeriesPage({
     super.key,
     required this.service,
     this.profile,
+    this.initialCategory = ShoofliveSeriesCategory.turkish,
     this.fetchSeries,
+    this.fetchSeriesForCategory,
   });
 
   final FaselService service;
   final UserProfile? profile;
+  final ShoofliveSeriesCategory initialCategory;
 
-  /// Optional catalogue loader, allowing this screen's states to be tested
-  /// without issuing requests to a live third-party site.
+  /// Legacy/test loader used by the translated-Turkish listing.
   final Future<List<Movie>> Function({int page})? fetchSeries;
 
+  /// Optional category-aware loader for isolated page tests.
+  final Future<List<Movie>> Function({
+    required ShoofliveSeriesCategory category,
+    required int page,
+  })?
+  fetchSeriesForCategory;
+
   @override
-  State<TurkishSeriesPage> createState() => _TurkishSeriesPageState();
+  State<ShoofliveSeriesPage> createState() => _ShoofliveSeriesPageState();
 }
 
-class _TurkishSeriesPageState extends State<TurkishSeriesPage> {
+/// Keeps the existing public screen name and one-category behaviour intact.
+class TurkishSeriesPage extends ShoofliveSeriesPage {
+  const TurkishSeriesPage({
+    super.key,
+    required super.service,
+    super.profile,
+    super.fetchSeries,
+  });
+}
+
+class _ShoofliveSeriesPageState extends State<ShoofliveSeriesPage> {
   final List<Movie> _series = <Movie>[];
+  late ShoofliveSeriesCategory _category;
+  int _loadId = 0;
   int _page = 0;
   bool _fetching = false;
   bool _loading = true;
@@ -43,12 +63,15 @@ class _TurkishSeriesPageState extends State<TurkishSeriesPage> {
   @override
   void initState() {
     super.initState();
+    _category = widget.initialCategory;
     _loadPage(reset: true);
   }
 
   Future<void> _loadPage({bool reset = false}) async {
     if (_fetching || (!reset && !_hasMore)) return;
     _fetching = true;
+    final requestId = ++_loadId;
+    final requestedCategory = _category;
     final nextPage = reset ? 1 : _page + 1;
     setState(() {
       _error = null;
@@ -57,32 +80,49 @@ class _TurkishSeriesPageState extends State<TurkishSeriesPage> {
     });
 
     try {
-      final items =
-          await (widget.fetchSeries ?? widget.service.fetchTurkishSeries)(
-            page: nextPage,
-          );
-      if (!mounted) return;
+      final items = widget.fetchSeries != null
+          ? await widget.fetchSeries!(page: nextPage)
+          : widget.fetchSeriesForCategory != null
+          ? await widget.fetchSeriesForCategory!(
+              category: requestedCategory,
+              page: nextPage,
+            )
+          : await widget.service.fetchSeriesCategory(
+              requestedCategory,
+              page: nextPage,
+            );
+      if (!mounted || requestId != _loadId) return;
       setState(() {
         // Old posters stay on screen until the refreshed ones arrive.
         if (reset) _series.clear();
-        _series.addAll(items);
+        final seen = _series.map((movie) => movie.contentUrl).toSet();
+        final newItems = items
+            .where((movie) => seen.add(movie.contentUrl))
+            .toList(growable: false);
+        _series.addAll(newItems);
         _page = nextPage;
-        _hasMore = items.isNotEmpty;
+        _hasMore = items.isNotEmpty && newItems.isNotEmpty;
       });
     } catch (_) {
-      if (!mounted) return;
+      if (!mounted || requestId != _loadId) return;
       if (reset && _series.isNotEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('تعذّر تحديث القائمة.')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('تعذّر تحديث القائمة.')));
       } else {
-        setState(() => _error = 'تعذّر تحميل المسلسلات التركية المترجمة.');
+        setState(() => _error = _errorMessage);
       }
     } finally {
-      _fetching = false;
-      if (mounted) setState(() => _loading = false);
+      if (mounted && requestId == _loadId) {
+        _fetching = false;
+        setState(() => _loading = false);
+      }
     }
   }
+
+  String get _errorMessage => _category == ShoofliveSeriesCategory.turkish
+      ? 'تعذّر تحميل المسلسلات التركية المترجمة.'
+      : 'تعذّر تحميل مسلسلات ${_category.label}.';
 
   /// Called while the grid builds a poster from the last row.
   void _scheduleNextPage() {
@@ -96,30 +136,17 @@ class _TurkishSeriesPageState extends State<TurkishSeriesPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      extendBodyBehindAppBar: true,
+      extendBodyBehindAppBar: false,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: Colors.black,
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         elevation: 0,
         automaticallyImplyLeading: false,
-        flexibleSpace: ClipRect(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.55),
-                border: const Border(
-                  bottom: BorderSide(color: Colors.white10, width: 0.5),
-                ),
-              ),
-            ),
-          ),
-        ),
         leading: const AppBackButton(),
-        title: const Text(
-          'مسلسلات تركية مترجمة',
-          style: TextStyle(
+        title: Text(
+          'مسلسلات ${_category.label}',
+          style: const TextStyle(
             fontFamily: 'ThmanyahSans',
             fontSize: 17,
             fontWeight: FontWeight.w700,
@@ -128,10 +155,14 @@ class _TurkishSeriesPageState extends State<TurkishSeriesPage> {
         ),
         centerTitle: true,
       ),
-      // Builder: reads the padding that already includes the app bar height.
+      // The grid starts below the opaque app bar and respects remaining insets.
       body: Builder(builder: _buildBody),
     );
   }
+
+  String get _emptyMessage => _category == ShoofliveSeriesCategory.turkish
+      ? 'لا توجد مسلسلات تركية مترجمة للعرض حاليًا.'
+      : 'لا توجد مسلسلات ${_category.label} للعرض حاليًا.';
 
   Widget _buildBody(BuildContext context) {
     final insets = MediaQuery.paddingOf(context);
@@ -165,7 +196,7 @@ class _TurkishSeriesPageState extends State<TurkishSeriesPage> {
         icon: _error != null
             ? CupertinoIcons.wifi_exclamationmark
             : CupertinoIcons.tv,
-        message: _error ?? 'لا توجد مسلسلات تركية مترجمة للعرض حاليًا.',
+        message: _error ?? _emptyMessage,
         actionLabel: 'إعادة المحاولة',
         onAction: () => _loadPage(reset: true),
       );
@@ -175,7 +206,10 @@ class _TurkishSeriesPageState extends State<TurkishSeriesPage> {
       edgeOffset: insets.top,
       color: Colors.white,
       backgroundColor: const Color(0xFF1E1E24),
-      onRefresh: () => _loadPage(reset: true),
+      onRefresh: () {
+        widget.service.invalidateSeriesCategoryCache(category: _category);
+        return _loadPage(reset: true);
+      },
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(
           parent: BouncingScrollPhysics(),

@@ -457,6 +457,49 @@ void main() {
     );
   });
 
+  group('Shooflive non-foreign archive transport', () {
+    test('requests category pagination and tags returned series', () async {
+      SharedPreferences.setMockInitialValues({});
+      final requested = <Uri>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            requested.add(request.uri);
+            handler.resolve(
+              Response<String>(
+                requestOptions: request,
+                statusCode: 200,
+                data: '''
+                  <article class="postEp">
+                    <a href="/series/arabic/" title="مسلسل عربي">
+                      <img src="/posters/arabic.webp">
+                    </a>
+                  </article>
+                ''',
+              ),
+            );
+          },
+        ),
+      );
+
+      final cards = await ShoofliveService(
+        dio: dio,
+      ).fetchSeriesCategory(ShoofliveSeriesCategory.arabic, page: 2);
+
+      expect(requested.map((uri) => uri.path), [
+        '/turkish-series/', // Redirect-origin verification.
+        '/arabic-series/page/2/',
+      ]);
+      expect(
+        cards.single.contentUrl,
+        '${ShoofliveService.canonicalBaseUrl}/series/arabic/',
+      );
+      expect(cards.single.sourceCategory, 'arabic-series');
+      expect(cards.single.source, ContentSource.shooflive);
+    });
+  });
+
   group('Shooflive search', () {
     test(
       'parses the server-rendered result cards and rejects unsafe entries',
@@ -543,30 +586,164 @@ void main() {
   });
 
   group('Shooflive catalogue parser', () {
-    test('selects the immediate Shooflive episode even when rows are newest-first', () {
-      final episodes = [
-        Episode(
-          title: 'الحلقة 3 مترجمة',
-          watchUrl: 'https://shooflive.watch/episode/sea-ep-3/servers/',
-          source: ContentSource.shooflive,
-        ),
-        Episode(
-          title: 'الحلقة 2 مترجمة',
-          watchUrl: 'https://shooflive.watch/episode/sea-ep-2/servers/',
-          source: ContentSource.shooflive,
-        ),
-      ];
+    test('parses a non-foreign category page with category metadata', () {
+      final movies = ShoofliveService.parseSeriesCategoryPage(
+        '''
+        <main>
+          <article class="postEp">
+            <a href="/series/arabic/" title="مسلسل عربي أصلي">
+              <img data-src="/posters/arabic.webp">
+            </a>
+          </article>
+          <article class="postEp">
+            <a href="/series/dubbed/" title="مسلسل مدبلج">
+              <img src="/posters/dubbed.webp">
+            </a>
+          </article>
+          <article class="postEp">
+            <a href="/series/dubbed/?ref=duplicate">نسخة مكررة</a>
+          </article>
+          <article class="postEp">
+            <a href="/movies/not-a-series/">فيلم</a>
+          </article>
+          <article class="postEp">
+            <a href="https://outside.example/series/foreign/">رابط خارجي</a>
+          </article>
+        </main>
+        ''',
+        pageUri: Uri.parse('$base/arabic-series/'),
+        category: ShoofliveSeriesCategory.arabic,
+      );
 
+      expect(movies, hasLength(2));
+      expect(movies.map((movie) => movie.title), [
+        'مسلسل عربي أصلي',
+        'مسلسل مدبلج',
+      ]);
       expect(
-        ShoofliveService.nextEpisodeAfter(episodes, 1)?.watchUrl,
-        'https://shooflive.watch/episode/sea-ep-2/servers/',
+        movies.every((movie) => movie.source == ContentSource.shooflive),
+        isTrue,
       );
       expect(
-        ShoofliveService.nextEpisodeAfter(episodes, 3),
-        isNull,
-        reason: 'Do not substitute an out-of-order row for the exact successor',
+        movies.every((movie) => movie.sourceCategory == 'arabic-series'),
+        isTrue,
+      );
+      expect(movies.first.imageUrl, '$base/posters/arabic.webp');
+      expect(
+        ShoofliveSeriesCategory.values.map((category) => category.slug),
+        isNot(contains('foreign-series')),
       );
     });
+
+    test('parses current short-series card markup and lazy posters', () {
+      final movies = ShoofliveService.parseSeriesCategoryPage(
+        '''
+        <section class="slv2-grid">
+          <a class="slv2-card" href="/series/after-divorce/"
+            title="مسلسل عاد يطاردني بعد الطلاق مترجم">
+            <img data-src="/posters/after-divorce.webp">
+            <div class="slv2-name">مسلسل عاد يطاردني بعد الطلاق مترجم</div>
+          </a>
+          <a class="slv2-card" href="/series/after-divorce/?duplicate=1">
+            <div class="slv2-name">نسخة مكررة</div>
+          </a>
+          <a class="slv2-card" href="/episode/not-a-series/">
+            <div class="slv2-name">حلقة غير مؤهلة</div>
+          </a>
+          <a class="slv2-card" href="https://outside.example/series/unsafe/">
+            <div class="slv2-name">رابط خارجي</div>
+          </a>
+        </section>
+        ''',
+        pageUri: Uri.parse('$base/short-series/'),
+        category: ShoofliveSeriesCategory.short,
+      );
+
+      expect(movies, hasLength(1));
+      expect(movies.single.title, 'مسلسل عاد يطاردني بعد الطلاق مترجم');
+      expect(movies.single.contentUrl, '$base/series/after-divorce/');
+      expect(movies.single.imageUrl, '$base/posters/after-divorce.webp');
+      expect(movies.single.sourceCategory, 'short-series');
+      expect(movies.single.source, ContentSource.shooflive);
+    });
+
+    test('parses short-series posts that use movie permalinks', () {
+      const page = '''
+        <main>
+          <article class="post">
+            <div class="block-post">
+              <a href="/movies/short-translated/"
+                title="مسلسل قصير مترجم">
+                <div class="posterThumb"><img class="imgBg"
+                  src="/posters/short-translated.webp"></div>
+                <div class="title">مسلسل قصير مترجم</div>
+              </a>
+            </div>
+          </article>
+          <article class="post">
+            <div class="block-post">
+              <a href="/movies/short-dubbed/"
+                title="مسلسل قصير مدبلج">
+                <div class="posterThumb"><img class="imgBg"
+                  src="/posters/short-dubbed.webp"></div>
+                <div class="title">مسلسل قصير مدبلج</div>
+              </a>
+            </div>
+          </article>
+        </main>
+      ''';
+      final pageUri = Uri.parse('$base/short-series/');
+
+      final shortSeries = ShoofliveService.parseSeriesCategoryPage(
+        page,
+        pageUri: pageUri,
+        category: ShoofliveSeriesCategory.short,
+      );
+      final arabicSeries = ShoofliveService.parseSeriesCategoryPage(
+        page,
+        pageUri: pageUri,
+        category: ShoofliveSeriesCategory.arabic,
+      );
+
+      expect(shortSeries, hasLength(2));
+      expect(shortSeries.first.contentUrl, '$base/movies/short-translated/');
+      expect(shortSeries.first.imageUrl, '$base/posters/short-translated.webp');
+      expect(shortSeries.every((movie) => movie.dataType == 'series'), isTrue);
+      expect(
+        shortSeries.every((movie) => movie.sourceCategory == 'short-series'),
+        isTrue,
+      );
+      expect(arabicSeries, isEmpty);
+    });
+
+    test(
+      'selects the immediate Shooflive episode even when rows are newest-first',
+      () {
+        final episodes = [
+          Episode(
+            title: 'الحلقة 3 مترجمة',
+            watchUrl: 'https://shooflive.watch/episode/sea-ep-3/servers/',
+            source: ContentSource.shooflive,
+          ),
+          Episode(
+            title: 'الحلقة 2 مترجمة',
+            watchUrl: 'https://shooflive.watch/episode/sea-ep-2/servers/',
+            source: ContentSource.shooflive,
+          ),
+        ];
+
+        expect(
+          ShoofliveService.nextEpisodeAfter(episodes, 1)?.watchUrl,
+          'https://shooflive.watch/episode/sea-ep-2/servers/',
+        );
+        expect(
+          ShoofliveService.nextEpisodeAfter(episodes, 3),
+          isNull,
+          reason:
+              'Do not substitute an out-of-order row for the exact successor',
+        );
+      },
+    );
 
     test('keeps category series and excludes cards marked dubbed', () {
       final movies = ShoofliveService.parseTurkishSeriesPage('''
@@ -576,11 +753,12 @@ void main() {
               <div class="poster"><img data-src="/posters/sea.webp"></div>
             </a>
           </article>
-          <article class="postEp">
-            <a href="/series/sea-dub/" title="مسلسل هذا البحر مدبلج">
+          <section class="slv2-grid">
+            <a class="slv2-card" href="/series/sea-dub/">
               <img src="/posters/dub.webp">
+              <div class="slv2-name">مسلسل هذا البحر مدبلج</div>
             </a>
-          </article>
+          </section>
           <article class="postEp">
             <a href="/title/legacy/">غير مسلسل</a>
           </article>
@@ -630,6 +808,70 @@ void main() {
       expect(details.episodes.first.episodeNumber, 43);
       expect(details.episodes.first.imageUrl, '$base/posters/43.webp');
       expect(details.episodes.last.watchUrl, '$base/episode/sea-42/servers/');
+    });
+
+    test('non-Turkish categories retain local and dubbed episode labels', () {
+      const detailPage = '''
+        <main>
+          <div class="info"><h1>مسلسل عربي</h1></div>
+          <article><a href="/episode/arabic-2/" title="الحلقة 2">
+            الحلقة 2
+          </a></article>
+          <article><a href="/episode/dubbed-1/" title="الحلقة 1 مدبلجة">
+            الحلقة 1 مدبلجة
+          </a></article>
+          <article><a href="/episode/subtitled-1/" title="الحلقة 1 مترجمة">
+            الحلقة 1 مترجمة
+          </a></article>
+        </main>
+      ''';
+      final arabicDetails = ShoofliveService.parseSeriesDetails(
+        detailPage,
+        pageUri: Uri.parse('$base/series/arabic/'),
+        requireTranslatedEpisodes: false,
+      );
+      final turkishDetails = ShoofliveService.parseSeriesDetails(
+        detailPage,
+        pageUri: Uri.parse('$base/series/arabic/'),
+      );
+
+      expect(arabicDetails?.episodes, hasLength(3));
+      expect(
+        arabicDetails!.episodes.map((episode) => episode.watchUrl),
+        contains('$base/episode/arabic-2/servers/'),
+      );
+      expect(
+        arabicDetails.episodes.map((episode) => episode.watchUrl),
+        contains('$base/episode/dubbed-1/servers/'),
+      );
+      expect(turkishDetails?.episodes, hasLength(1));
+      expect(
+        turkishDetails!.episodes.single.watchUrl,
+        '$base/episode/subtitled-1/servers/',
+      );
+    });
+
+    test('dubbed series use dubbed episode labels consistently', () {
+      final details = ShoofliveService.parseSeriesDetails(
+        '''
+        <main><div class="info"><h1>مسلسل أشرف تيك مدبلج</h1></div>
+          <article><a href="/episode/esref-2/" title="الحلقة 2 مترجمة">
+            الحلقة 2 مترجمة
+          </a></article>
+        </main>
+        ''',
+        pageUri: Uri.parse('$base/series/esref-tek/'),
+        requireTranslatedEpisodes: false,
+      );
+
+      expect(details?.episodes.single.title, 'الحلقة 2 مدبلجة');
+      expect(
+        ShoofliveService.cleanEpisodeTitle(
+          'Episode 3',
+          seriesTitle: 'مسلسل أشرف تيك مدبلج',
+        ),
+        'الحلقة 3 مدبلجة',
+      );
     });
 
     test('extracts the embedded player instead of the Shooflive site page', () {

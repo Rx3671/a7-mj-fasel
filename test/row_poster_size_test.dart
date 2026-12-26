@@ -2,9 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fasel_plus/core/constants/app_constants.dart';
+import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/core/widgets/responsive_widgets.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/landscape_poster_art.dart';
+import 'package:fasel_plus/core/widgets/shared_movie_card.dart';
+import 'package:fasel_plus/services/fasel_service.dart';
+
+class _UnusedFaselService extends Fake implements FaselService {}
 
 /// Home rows and the browse grid are deliberately different sizes: rows are
 /// wider and shorter, browse keeps the artwork ratio. Explore must not change.
@@ -87,13 +92,42 @@ void main() {
       find.byType(AppCachedImage),
     );
     expect(images, hasLength(1));
-    expect(images.single.fit, BoxFit.cover);
+    expect(images.single.fit, BoxFit.fill);
     final size = tester.getSize(find.byType(PosterCard));
     expect(size.width, 120);
     expect(size.height, closeTo(120 / PosterCard.landscapeAspectRatio, 0.01));
   });
 
-  testWidgets('390dp Shooflive home row is about 150dp wide', (tester) async {
+  testWidgets('Shooflive SharedMovieCard fills its landscape art', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SharedMovieCard(
+            movie: Movie(
+              title: 'Short series',
+              imageUrl: '',
+              contentUrl: 'https://shooflive.watch/series/short/',
+              source: ContentSource.shooflive,
+            ),
+            service: _UnusedFaselService(),
+            customWidth: 150,
+          ),
+        ),
+      ),
+    );
+
+    final art = tester.widget<LandscapePosterArt>(
+      find.byType(LandscapePosterArt),
+    );
+    expect(art.fit, BoxFit.fill);
+    final card = tester.getSize(find.byType(PosterCard));
+    expect(card.width, 150);
+    expect(card.height, closeTo(card.width * 9 / 16, 0.1));
+  });
+
+  testWidgets('390dp Shooflive home row is slightly larger', (tester) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -102,7 +136,7 @@ void main() {
       MaterialApp(
         home: Builder(
           builder: (context) {
-            width = AppSizes.rowPosterWidth(context) * 1.1;
+            width = AppSizes.rowPosterWidth(context) * 1.15;
             return Center(
               child: SizedBox(
                 width: width,
@@ -117,7 +151,7 @@ void main() {
         ),
       ),
     );
-    expect(width, inInclusiveRange(145, 155));
+    expect(width, inInclusiveRange(152, 162));
     final card = tester.getSize(find.byType(PosterCard));
     expect(card.height, closeTo(card.width * 9 / 16, 0.1));
   });

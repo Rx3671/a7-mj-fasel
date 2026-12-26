@@ -8,6 +8,7 @@ import 'package:fasel_plus/features/details/details_page.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/premium_watch_button.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 double heroHeightForViewport(Size size) {
   if (size.width < 600) return size.height * 0.72;
@@ -71,6 +72,11 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
   }
 
   void _openWatchLink(BuildContext context, FeaturedContent content) {
+    if (content.source == ContentSource.shooflive &&
+        content.contentType == 'movies') {
+      unawaited(_openShoofliveMovie(content));
+      return;
+    }
     final url = content.watchUrl!;
     if (url.contains('/watch/') && url.contains('playback=')) {
       final normalizedUrl = url.startsWith('http')
@@ -92,6 +98,7 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
               contentUrl: content.contentUrl,
               dataEpisode: content.watchSubtext,
               dataType: content.contentType,
+              source: content.source ?? ContentSource.faselPlus,
             ),
           ),
         ),
@@ -101,6 +108,7 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
         title: content.title,
         imageUrl: content.backdropUrl,
         contentUrl: content.contentUrl,
+        source: content.source ?? ContentSource.faselPlus,
       );
       Navigator.push(
         context,
@@ -113,6 +121,25 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
         ),
       );
     }
+  }
+
+  Future<void> _openShoofliveMovie(FeaturedContent content) async {
+    final uri = Uri.tryParse(content.contentUrl);
+    if (uri == null ||
+        !ShoofliveService.isShoofliveUrl(uri) ||
+        !uri.path.contains('/movies/')) {
+      return;
+    }
+
+    try {
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {
+      // Report the failed external handoff below.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('تعذّر فتح صفحة الفيلم.')));
   }
 
   @override
@@ -183,12 +210,25 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
     double heroHeight,
     double topPadding,
   ) {
+    final isShooflive = content.source == ContentSource.shooflive;
+    final isCompactShooflive =
+        isShooflive && MediaQuery.sizeOf(context).width < 768;
+    final backdropUrl =
+        isCompactShooflive && content.mobileBackdropUrl?.isNotEmpty == true
+        ? content.mobileBackdropUrl!
+        : content.backdropUrl;
+
     return GestureDetector(
       onTap: () {
+        if (isShooflive && content.contentType == 'movies') {
+          unawaited(_openShoofliveMovie(content));
+          return;
+        }
         final movie = Movie(
           title: content.title,
           imageUrl: content.backdropUrl,
           contentUrl: content.contentUrl,
+          source: content.source ?? ContentSource.faselPlus,
         );
         Navigator.push(
           context,
@@ -206,9 +246,9 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
         children: [
           // ── Full-bleed Background Image ──
           AppCachedImage(
-            imageUrl: content.backdropUrl,
+            imageUrl: backdropUrl,
             fit: BoxFit.cover,
-            alignment: Alignment.topCenter,
+            alignment: isShooflive ? Alignment.center : Alignment.topCenter,
           ),
 
           // ── Dark gradient overlay (bottom-heavy) ──
@@ -268,39 +308,75 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
                   const SizedBox(height: 10),
                 ],
 
-                // Title
-                Text(
-                  content.title,
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 30,
-                    fontWeight: FontWeight.w900,
-                    color: Colors.white,
-                    height: 1.1,
-                    shadows: [
-                      Shadow(
-                        color: Colors.black,
-                        blurRadius: 20,
-                        offset: Offset(0, 4),
+                // Keep the published Arabic wordmark when the source provides one.
+                if (content.logoUrl?.isNotEmpty == true)
+                  Semantics(
+                    label: content.title,
+                    image: true,
+                    child: AppCachedImage(
+                      imageUrl: content.logoUrl!,
+                      fit: BoxFit.contain,
+                      width: 220,
+                      height: 82,
+                      errorWidget: Text(
+                        content.title,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.white,
+                        ),
                       ),
-                    ],
+                    ),
+                  )
+                else
+                  Text(
+                    content.title,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 30,
+                      fontWeight: FontWeight.w900,
+                      color: Colors.white,
+                      height: 1.1,
+                      shadows: [
+                        Shadow(
+                          color: Colors.black,
+                          blurRadius: 20,
+                          offset: Offset(0, 4),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
+                if (content.tagline?.isNotEmpty == true) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    content.tagline!,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: isShooflive ? AppColors.primary : Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
 
-                // Meta: type • rating • year
-                _buildMetaRow(content),
+                // Shooflive hides detailed metadata and synopsis on compact screens.
+                if (!isCompactShooflive) ...[
+                  const SizedBox(height: 8),
+                  _buildMetaRow(content),
+                ],
                 const SizedBox(height: 14),
 
                 // Watch Now button
                 if (content.watchUrl != null) _buildPlayButton(content),
 
-                const SizedBox(height: 12),
-
-                // Description
-                if (content.description.isNotEmpty)
+                if (content.description.isNotEmpty && !isCompactShooflive) ...[
+                  const SizedBox(height: 12),
                   Text(
                     content.description,
                     textAlign: TextAlign.center,
@@ -312,6 +388,7 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
                       height: 1.5,
                     ),
                   ),
+                ],
               ],
             ),
           ),
@@ -327,6 +404,9 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
     }
     if (content.ageRating != null) parts.add(content.ageRating!);
     if (content.year != null) parts.add(content.year!);
+    if (content.source == ContentSource.shooflive) {
+      parts.addAll(content.genres);
+    }
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -367,7 +447,7 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
       service: widget.service,
       profile: widget.profile,
       onPlayTap: () => _openWatchLink(context, content),
-      title: 'مشاهدة الآن',
+      title: content.watchButtonLabel ?? 'مشاهدة الآن',
       subtitle: content.watchSubtext,
       contentType: content.contentType,
       section: content.section,

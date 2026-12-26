@@ -8,11 +8,33 @@ import 'package:dio/dio.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:fasel_plus/core/models/domain_models.dart';
+import 'package:fasel_plus/core/utils/api_cache.dart';
 import 'package:fasel_plus/services/base_service.dart';
 import 'package:fasel_plus/services/hidden_webview/hidden_webview_bridge.dart';
 import 'package:fasel_plus/services/mirror_quality_extractor.dart';
 import 'package:fasel_plus/services/shooflive_packed_stream_extractor.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+/// Public Shooflive series archives that are not the foreign-series archive.
+///
+/// The archive pages are server-rendered HTML; each home category is loaded
+/// lazily as its section enters view, rather than scraping every archive at
+/// application startup.
+enum ShoofliveSeriesCategory {
+  arabic('arabic-series', 'عربية'),
+  turkish('turkish-series', 'تركية مترجمة'),
+  asian('asian-series', 'آسيوية'),
+  dubbed('dubbed-series', 'مدبلجة'),
+  short('short-series', 'قصيرة'),
+  ramadan2026('ramadan-series-2026', 'رمضان 2026');
+
+  const ShoofliveSeriesCategory(this.slug, this.label);
+
+  final String slug;
+  final String label;
+
+  String get path => '/$slug/';
+}
 
 /// One direct media stream resolved from an episode's published player.
 class ShoofliveServer {
@@ -48,6 +70,7 @@ class ShoofliveService {
   // worker subdomains; the old s1 host resets native TLS connections.
   static const String canonicalBaseUrl = 'https://shooflive.watch';
   static const String _resolvedOriginKey = 'shooflive_resolved_origin';
+  static const String _homeFeaturedCacheKey = 'shooflive|home|featured';
   static const Duration _timeout = Duration(seconds: 18);
   static const int _maxRedirectHops = 8;
 
@@ -161,7 +184,10 @@ class ShoofliveService {
     return (body: body, uri: landed);
   }
 
-  Future<({String body, Uri uri})?> _readHtml(Uri uri) async {
+  Future<({String body, Uri uri})?> _readHtml(
+    Uri uri, {
+    bool allowBrowserFallback = true,
+  }) async {
     await initializeSourceOrigin();
     if (!isShoofliveUrl(uri)) return null;
     // Saved cards can point at the canonical host or a worker from a previous
@@ -192,7 +218,8 @@ class ShoofliveService {
             response.statusCode! < 400 &&
             location != null) {
           final redirected = current.resolve(location);
-          if (!_isSafePublicProviderUri(redirected)) {
+          if (!_isSafePublicProviderUri(redirected) ||
+              (!allowBrowserFallback && !isShoofliveUrl(redirected))) {
             throw StateError('Shooflive redirected to an unsafe URL');
           }
           current = redirected;
@@ -200,8 +227,9 @@ class ShoofliveService {
         }
         return null;
       } on DioException catch (error) {
-        if (error.type != DioExceptionType.connectionError &&
-            error.type != DioExceptionType.unknown) {
+        if (!allowBrowserFallback ||
+            (error.type != DioExceptionType.connectionError &&
+                error.type != DioExceptionType.unknown)) {
           rethrow;
         }
         final page = await _browserLoader(current);
@@ -247,18 +275,49 @@ class ShoofliveService {
     ),
   );
 
-  /// Returns one server-rendered page from the Turkish-series category.
-  /// Page 1 is `/turkish-series/`; later pages use `/page/{n}/`.
-  Future<List<Movie>> fetchTurkishSeries({int page = 1}) async {
+  /// Preserves the existing translated-Turkish entry point.
+  Future<List<Movie>> fetchTurkishSeries({int page = 1}) =>
+      fetchSeriesCategory(ShoofliveSeriesCategory.turkish, page: page);
+
+  void invalidateSeriesCategoryCache({ShoofliveSeriesCategory? category}) {
+    final prefix = 'shooflive-series:${identityHashCode(this)}:';
+    ApiCache.instance.invalidatePrefix(
+      category == null ? prefix : '$prefix${category.slug}:',
+    );
+  }
+
+  /// Loads a single page from one explicitly non-foreign archive.
+  ///
+  /// Each category remains an independent request and uses the existing
+  /// short-lived cache to coalesce repeated loads and keep UI navigation light.
+  Future<List<Movie>> fetchSeriesCategory(
+    ShoofliveSeriesCategory category, {
+    int page = 1,
+  }) async {
     if (page < 1) return const [];
-    final path = page == 1 ? '/turkish-series/' : '/turkish-series/page/$page/';
-    final uri = Uri.parse('$baseUrl$path');
-    final fetched = await _readHtml(uri);
-    if (fetched == null) return const [];
-    return parseTurkishSeriesPage(
-      fetched.body,
-      pageUri: fetched.uri,
-      identityBaseUri: isShoofliveUrl(fetched.uri) ? null : uri,
+    return ApiCache.instance.load(
+      'shooflive-series:${identityHashCode(this)}:${category.slug}:$page',
+      ApiCache.catalogueTtl,
+      () async {
+        final path = page == 1 ? category.path : '${category.path}page/$page/';
+        final uri = Uri.parse('$baseUrl$path');
+        final fetched = await _readHtml(uri);
+        if (fetched == null) return const [];
+        final identityBaseUri = isShoofliveUrl(fetched.uri) ? null : uri;
+        if (category == ShoofliveSeriesCategory.turkish) {
+          return parseTurkishSeriesPage(
+            fetched.body,
+            pageUri: fetched.uri,
+            identityBaseUri: identityBaseUri,
+          );
+        }
+        return parseSeriesCategoryPage(
+          fetched.body,
+          pageUri: fetched.uri,
+          category: category,
+          identityBaseUri: identityBaseUri,
+        );
+      },
     );
   }
 
@@ -276,8 +335,31 @@ class ShoofliveService {
     return parseSearchPage(fetched.body, pageUri: fetched.uri);
   }
 
-  /// Loads a Shooflive series page and keeps only explicitly translated episodes.
-  Future<ContentDetails?> fetchSeriesDetails(String url) async {
+  /// Loads Shooflive's homepage hero cards from server-rendered markup.
+  /// This request does not fall back to WebView, so page scripts never run.
+  Future<List<FeaturedContent>> fetchHomeFeaturedContent() =>
+      ApiCache.instance.load(
+        _homeFeaturedCacheKey,
+        ApiCache.catalogueTtl,
+        _fetchHomeFeaturedContent,
+      );
+
+  Future<List<FeaturedContent>> _fetchHomeFeaturedContent() async {
+    final page = await _readHtml(
+      Uri.parse(baseUrl),
+      allowBrowserFallback: false,
+    );
+    if (page == null || !isShoofliveUrl(page.uri)) return const [];
+    return parseHomeFeaturedContent(page.body, pageUri: page.uri);
+  }
+
+  /// Loads a Shooflive series page. Turkish-subtitled cards retain the
+  /// existing translated-only episode rule; other non-foreign categories may
+  /// publish Arabic-original or dubbed episode titles instead.
+  Future<ContentDetails?> fetchSeriesDetails(
+    String url, {
+    String? sourceCategory,
+  }) async {
     final uri = Uri.tryParse(url);
     if (uri == null || !isShoofliveUrl(uri)) return null;
     final page = await _readHtml(uri);
@@ -286,6 +368,9 @@ class ShoofliveService {
       page.body,
       pageUri: page.uri,
       identityBaseUri: isShoofliveUrl(page.uri) ? null : uri,
+      requireTranslatedEpisodes:
+          sourceCategory == null ||
+          sourceCategory == ShoofliveSeriesCategory.turkish.slug,
     );
   }
 
@@ -782,6 +867,10 @@ class ShoofliveService {
       RegExp(r'\.(?:m3u8|mp4)$', caseSensitive: false).hasMatch(uri.path);
 
   static String cleanEpisodeTitle(String raw, {String? seriesTitle}) {
+    // The series marker resolves contradictory episode-page labels.
+    final dubLabel = _isDubbed(raw) || _isDubbed(seriesTitle ?? '')
+        ? 'مدبلجة'
+        : 'مترجمة';
     var title = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
     if (seriesTitle != null && seriesTitle.trim().isNotEmpty) {
       title = title.replaceFirst(
@@ -795,14 +884,15 @@ class ShoofliveService {
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     final episode = RegExp(
-      r'(?:الحلقة|الحلقه)\s*(?:مترجمة\s*)?(\d+)(?:\s*مترجمة)?',
+      r'(?:الحلقة|الحلقه)\s*(?:(?:مترجمة|مدبلجة|مدبلج)\s*)?'
+      r'(\d+)(?:\s*(?:مترجمة|مدبلجة|مدبلج))?',
     ).firstMatch(title);
-    if (episode != null) return 'الحلقة ${episode.group(1)} مترجمة';
+    if (episode != null) return 'الحلقة ${episode.group(1)} $dubLabel';
     final number = RegExp(
       r'\b(?:episode|ep)\s*(\d+)\b',
       caseSensitive: false,
     ).firstMatch(title);
-    if (number != null) return 'الحلقة ${number.group(1)} مترجمة';
+    if (number != null) return 'الحلقة ${number.group(1)} $dubLabel';
     return title.isEmpty ? raw.trim() : title;
   }
 
@@ -859,6 +949,121 @@ class ShoofliveService {
     );
   }
 
+  /// Parses the Shooflive homepage's published `.slx-slide` cards.
+  /// All navigable and media URLs are restricted to Shooflive HTTPS origins.
+  static List<FeaturedContent> parseHomeFeaturedContent(
+    String body, {
+    required Uri pageUri,
+  }) {
+    if (!isShoofliveUrl(pageUri)) return const [];
+    final document = html_parser.parse(body);
+    final seen = <String>{};
+    final featured = <FeaturedContent>[];
+
+    for (final slide in document.querySelectorAll('.slx-stage .slx-slide')) {
+      final action = slide.querySelector('a.slx-watch[href]');
+      final href = action?.attributes['href']?.trim();
+      if (action == null || href == null || href.isEmpty) continue;
+
+      final contentUri = _resolveShoofliveUrl(href, pageUri);
+      if (contentUri == null) continue;
+      final isSeries = contentUri.path.contains('/series/');
+      final isMovie = contentUri.path.contains('/movies/');
+      if (!isSeries && !isMovie) continue;
+      final contentUrl = _withoutQueryAndFragment(contentUri);
+      if (!seen.add(contentUrl)) continue;
+
+      final picture = slide.querySelector('picture.slx-picture');
+      final desktopBackdrop = _sourceSetImageUrl(picture, 'min-width', pageUri);
+      final mobileBackdrop = _sourceSetImageUrl(picture, 'max-width', pageUri);
+      final fallbackBackdrop = _resolveShoofliveUrl(
+        picture?.querySelector('img')?.attributes['src'],
+        pageUri,
+      )?.toString();
+      final backdropUrl = desktopBackdrop ?? fallbackBackdrop ?? mobileBackdrop;
+      if (backdropUrl == null) continue;
+
+      final pathSegments = contentUri.pathSegments
+          .where((segment) => segment.isNotEmpty)
+          .toList(growable: false);
+      if (pathSegments.isEmpty) continue;
+      final title = _decodeTextSafely(
+        pathSegments.last,
+      ).replaceAll(RegExp(r'[-_]+'), ' ').trim();
+      if (title.isEmpty) continue;
+
+      final metadata = _firstNonEmpty([slide.querySelector('.slx-meta')?.text]);
+      String? year;
+      final genres = <String>[];
+      for (final part in (metadata ?? '').split('•')) {
+        final value = part.trim();
+        if (value.isEmpty) continue;
+        if (year == null && RegExp(r'^\d{4}$').hasMatch(value)) {
+          year = value;
+        } else {
+          genres.add(value);
+        }
+      }
+
+      final logoUrl = _resolveShoofliveUrl(
+        slide.querySelector('img.slx-work-logo')?.attributes['src'],
+        pageUri,
+      )?.toString();
+      featured.add(
+        FeaturedContent(
+          title: title,
+          description:
+              _firstNonEmpty([slide.querySelector('.slx-synopsis')?.text]) ??
+              '',
+          backdropUrl: backdropUrl,
+          mobileBackdropUrl: mobileBackdrop,
+          logoUrl: logoUrl,
+          tagline: _firstNonEmpty([slide.querySelector('.slx-tagline')?.text]),
+          year: year,
+          genres: List.unmodifiable(genres),
+          contentUrl: contentUrl,
+          watchUrl: contentUrl,
+          watchButtonLabel: _firstNonEmpty([
+            action.attributes['aria-label'],
+            action.text,
+          ]),
+          contentType: isSeries ? 'tv' : 'movies',
+          source: ContentSource.shooflive,
+        ),
+      );
+    }
+
+    return List.unmodifiable(featured);
+  }
+
+  static String? _sourceSetImageUrl(
+    dom.Element? picture,
+    String mediaKeyword,
+    Uri pageUri,
+  ) {
+    if (picture == null) return null;
+    for (final source in picture.querySelectorAll('source[srcset]')) {
+      if (!(source.attributes['media'] ?? '').contains(mediaKeyword)) continue;
+      final srcset = source.attributes['srcset']?.trim();
+      if (srcset == null || srcset.isEmpty) continue;
+      final candidate = srcset
+          .split(',')
+          .first
+          .trim()
+          .split(RegExp(r'\s+'))
+          .first;
+      return _resolveShoofliveUrl(candidate, pageUri)?.toString();
+    }
+    return null;
+  }
+
+  static Uri? _resolveShoofliveUrl(String? raw, Uri pageUri) {
+    final value = raw?.trim();
+    if (value == null || value.isEmpty) return null;
+    final uri = pageUri.resolve(value);
+    return _isAllowedPageLink(uri, pageUri) ? uri : null;
+  }
+
   /// Parses the live Shooflive search cards (`.slv2-grid .slv2-card`).
   /// Search results currently expose series links; reject other content paths
   /// because the app's Shooflive detail route is series/episode based.
@@ -903,6 +1108,91 @@ class ShoofliveService {
     return List.unmodifiable(movies);
   }
 
+  /// Shooflive archives have shipped `.postEp`, `.post`, and `.slv2-card`
+  /// cards. Short-series posts can link through `/movies/` despite being
+  /// series, so that route is accepted only for the short-series category.
+  static Iterable<dom.Element> _seriesArchiveCards(
+    dom.Document document,
+  ) sync* {
+    yield* document.querySelectorAll('.postEp, article.post');
+    yield* document.querySelectorAll('a.slv2-card[href], .slv2-card a[href]');
+  }
+
+  static dom.Element? _seriesArchiveLink(
+    dom.Element card, {
+    bool includeMoviePermalinks = false,
+  }) {
+    if (card.localName == 'a' && card.attributes.containsKey('href')) {
+      return card;
+    }
+    return card.querySelector(
+      includeMoviePermalinks
+          ? 'a[href*="/series/"], a[href*="/movies/"]'
+          : 'a[href*="/series/"]',
+    );
+  }
+
+  /// Parses category archives in both legacy and current Shooflive markup.
+  /// The category itself is the authoritative filter: foreign-series URLs are
+  /// never requested by this adapter, while dubbed/Arabic entries remain valid
+  /// in their corresponding non-foreign archives.
+  static List<Movie> parseSeriesCategoryPage(
+    String body, {
+    required Uri pageUri,
+    required ShoofliveSeriesCategory category,
+    Uri? identityBaseUri,
+  }) {
+    final document = html_parser.parse(body);
+    final seen = <String>{};
+    final movies = <Movie>[];
+
+    for (final article in _seriesArchiveCards(document)) {
+      final allowMoviePermalinks = category == ShoofliveSeriesCategory.short;
+      final link = _seriesArchiveLink(
+        article,
+        includeMoviePermalinks: allowMoviePermalinks,
+      );
+      final href = link?.attributes['href']?.trim();
+      if (link == null || href == null || href.isEmpty) continue;
+
+      final contentUri = pageUri.resolve(href);
+      final isSeriesPath = contentUri.path.contains('/series/');
+      final isShortSeriesMoviePath =
+          allowMoviePermalinks && contentUri.path.contains('/movies/');
+      if (!_isAllowedPageLink(contentUri, pageUri) ||
+          (!isSeriesPath && !isShortSeriesMoviePath)) {
+        continue;
+      }
+      final title = _firstNonEmpty([
+        link.attributes['title'],
+        link.querySelector('.slv2-name')?.text,
+        article.querySelector('h2, h3, .title, .post-title')?.text,
+        link.text,
+      ]);
+      if (title == null) continue;
+
+      final identity = _withoutQueryAndFragment(
+        identityBaseUri?.replace(path: contentUri.path) ?? contentUri,
+      );
+      if (!seen.add(identity)) continue;
+      final image = article.querySelector('.poster img, img.imgSer, img');
+      final imageUrl = _imageUrl(image?.attributes);
+      movies.add(
+        Movie(
+          title: title,
+          imageUrl: imageUrl == null
+              ? ''
+              : pageUri.resolve(imageUrl).toString(),
+          contentUrl: identity,
+          dataType: 'series',
+          sourceCategory: category.slug,
+          source: ContentSource.shooflive,
+        ),
+      );
+    }
+    return List.unmodifiable(movies);
+  }
+
   static List<Movie> parseTurkishSeriesPage(
     String body, {
     required Uri pageUri,
@@ -912,14 +1202,15 @@ class ShoofliveService {
     final seen = <String>{};
     final movies = <Movie>[];
 
-    for (final article in document.querySelectorAll('.postEp')) {
-      final link = article.querySelector('a[href*="/series/"]');
+    for (final article in _seriesArchiveCards(document)) {
+      final link = _seriesArchiveLink(article);
       if (link == null) continue;
       final href = link.attributes['href']?.trim();
       if (href == null || href.isEmpty) continue;
 
       final title = _firstNonEmpty([
         link.attributes['title'],
+        link.querySelector('.slv2-name')?.text,
         article.querySelector('h2, h3, .title, .post-title')?.text,
         link.text,
       ]);
@@ -950,6 +1241,7 @@ class ShoofliveService {
               : pageUri.resolve(imageUrl).toString(),
           contentUrl: identity,
           dataType: 'series',
+          sourceCategory: ShoofliveSeriesCategory.turkish.slug,
           source: ContentSource.shooflive,
         ),
       );
@@ -961,6 +1253,7 @@ class ShoofliveService {
     String body, {
     required Uri pageUri,
     Uri? identityBaseUri,
+    bool requireTranslatedEpisodes = true,
   }) {
     final document = html_parser.parse(body);
     final info = document.querySelector('.info');
@@ -1007,8 +1300,8 @@ class ShoofliveService {
       final card = _episodeCard(link) ?? link.parent?.parent;
       final announcement = _isEpisodeAnnouncement(episodeTitle, link.text);
       if (episodeTitle == null ||
-          !_isTranslated(episodeTitle) ||
-          _isDubbed(episodeTitle) ||
+          (requireTranslatedEpisodes && !_isTranslated(episodeTitle)) ||
+          (requireTranslatedEpisodes && _isDubbed(episodeTitle)) ||
           (_isTrailer(card?.text ?? link.text) && !announcement) ||
           _isUnavailable(card?.text ?? link.text)) {
         continue;

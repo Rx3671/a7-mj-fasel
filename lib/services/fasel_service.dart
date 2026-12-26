@@ -169,6 +169,8 @@ class FaselService extends BaseService {
   Future<List<SliderSection>> fetchHomeData() => home.fetchHomeData();
   Future<List<FeaturedContent>> fetchHomeFeaturedContent() =>
       home.fetchHomeFeaturedContent();
+  Future<List<FeaturedContent>> fetchShoofliveHomeFeaturedContent() =>
+      shooflive.fetchHomeFeaturedContent();
   Future<List<Movie>> search(
     String query, {
     String type = 'all',

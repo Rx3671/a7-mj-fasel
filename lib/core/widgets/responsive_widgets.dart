@@ -44,7 +44,7 @@ class PosterCard extends StatelessWidget {
   /// Shooflive uses a real horizontal card rather than a portrait letterbox.
   final bool landscapeArtwork;
 
-  /// Optional fit for landscape catalogue artwork; cover remains the default.
+  /// Landscape catalogue artwork fills its card by default; callers may opt out.
   final BoxFit landscapeFit;
 
   static const double landscapeAspectRatio = 16 / 9;
@@ -65,7 +65,7 @@ class PosterCard extends StatelessWidget {
     this.onTap,
     this.showTitle = false,
     this.landscapeArtwork = false,
-    this.landscapeFit = BoxFit.cover,
+    this.landscapeFit = BoxFit.fill,
     this.ratio = AppSizes.posterAspectRatio,
   });
 
@@ -162,7 +162,7 @@ class PosterCard extends StatelessWidget {
                         child: Text(
                           seasonStr,
                           style: TextStyle(
-                            color: const Color(0xFFFFC107), // Gold accent
+                            color: AppColors.primary, // Neutral emphasis
                             fontSize: badgeFontSize,
                             fontWeight: FontWeight.bold,
                             fontFamily: 'ThmanyahSans',
@@ -270,7 +270,7 @@ class PosterCard extends StatelessWidget {
                                 child: LinearProgressIndicator(
                                   value: resumePercentage!,
                                   backgroundColor: Colors.white24,
-                                  color: const Color(0xFFFFC107), // Gold accent
+                                  color: AppColors.primary, // Neutral emphasis
                                   minHeight: 3.0,
                                 ),
                               ),
@@ -750,9 +750,8 @@ class HeroBackdrop extends StatelessWidget {
                                                   .clamp(8.0, 14.0),
                                             ),
                                         decoration: BoxDecoration(
-                                          color: const Color(
-                                            0xFFFFC107,
-                                          ), // Gold/amber brand accent
+                                          color:
+                                              AppColors.primary, // Brand accent
                                           borderRadius: BorderRadius.circular(
                                             4.0,
                                           ),
@@ -859,7 +858,7 @@ class HeroBackdrop extends StatelessWidget {
                                 bottom: 8.0,
                               ),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFFFC107),
+                                color: AppColors.primary,
                                 borderRadius: BorderRadius.circular(4.0),
                               ),
                               child: const Row(
