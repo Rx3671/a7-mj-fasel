@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:fasel_plus/core/models/domain_models.dart';
-import 'package:fasel_plus/core/widgets/landscape_poster_art.dart';
 import 'package:fasel_plus/features/details/details_page.dart';
 import 'package:fasel_plus/features/details/widgets/episodes_section.dart';
 import 'package:fasel_plus/services/fasel_service.dart';

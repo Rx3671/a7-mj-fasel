@@ -1,5 +1,4 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 
 /// A TV-optimized text field that requires explicit click (Enter/OK) to open keyboard.

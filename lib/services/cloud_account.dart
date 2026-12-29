@@ -458,12 +458,9 @@ class CloudAccount {
       );
       await user.reauthenticateWithCredential(credential);
 
-      // A clear message instead of the raw Firebase code for a taken address.
-      final methods = await FirebaseAuth.instance.fetchSignInMethodsForEmail(
-        mail,
-      );
-      if (methods.isNotEmpty) return 'هذا البريد مستخدم في حساب آخر';
-
+      // Firebase reports email-already-in-use from updateEmail itself; do not
+      // enumerate sign-in methods before the write (email enumeration is a
+      // security risk and the API is deprecated).
       await user.updateEmail(mail);
       await _doc(user.uid).set({
         'email': mail,

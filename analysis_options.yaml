@@ -16,6 +16,9 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    # This local FlutterFire fork is a dependency, not application source.
+    # Its own upstream-style lints are validated in the package context.
+    - packages/firebase_auth_platform_interface/**
 include: package:flutter_lints/flutter.yaml
 
 linter:
