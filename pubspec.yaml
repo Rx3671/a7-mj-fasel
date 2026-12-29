@@ -39,6 +39,9 @@ dependencies:
   url_launcher: ^6.3.2
   device_preview: ^1.3.1
   dio: ^5.9.0
+  native_dio_adapter: ^1.8.1
+  # 3.0.1+ fixes native-assets builds on non-Apple targets.
+  cupertino_http: ^3.0.2
   dio_cookie_manager: ^3.3.0
   cookie_jar: ^4.0.8
   shared_preferences: ^2.5.3
@@ -52,8 +55,10 @@ dependencies:
   lottie: ^3.3.2
   flutter_svg: ^2.2.4
   path_provider: ^2.1.5
+  path_provider_platform_interface: ^2.1.2
   cached_network_image: ^3.4.1
   flutter_cache_manager: ^3.4.1
+  file: ^7.0.1
   ffi: ^2.1.2
 
   # Hidden/headless WebView2 bridge (Windows) used by lib/services/hidden_webview.
@@ -67,22 +72,23 @@ dependencies:
   wakelock_plus: ^1.4.0
 
   # Firebase: the local account mirrors its profile to Firestore. The app stays
-  # fully usable offline and on platforms without Firebase (Windows desktop
-  # preview); every call is best-effort and swallowed on failure.
+  # fully usable offline; all cloud calls are best-effort. The local Auth
+  # platform-interface fork contains a Windows-only Auth EventChannel workaround.
   firebase_core: ^3.12.1
   firebase_auth: ^5.5.1
+  firebase_auth_platform_interface: ^7.7.3
   cloud_firestore: ^5.6.2
   crypto: ^3.0.6
   device_info_plus: ^10.1.2
   package_info_plus: ^9.0.1
   share_plus: ^12.0.2
+  flutter_local_notifications: ^22.3.3
+  flutter_timezone: ^5.1.1
+  timezone: ^0.11.2
   file_picker: ^11.0.3
   cryptography: ^2.9.0
 
 dev_dependencies:
-  flutter_test:
-    sdk: flutter
-
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is
   # activated in the `analysis_options.yaml` file located at the root of your
@@ -152,3 +158,9 @@ flutter:
           weight: 300
         - asset: assets/fonts/thmanyah_sans/thmanyahsans-Black.otf
           weight: 900
+
+# The local fork skips Firebase Auth EventChannels on Windows to avoid
+# callbacks from the native worker thread arriving off the Flutter UI thread.
+dependency_overrides:
+  firebase_auth_platform_interface:
+    path: packages/firebase_auth_platform_interface

@@ -181,7 +181,7 @@ class _MostRecentPageState extends State<MostRecentPage> {
         decoration: BoxDecoration(
           border: isSelected
               ? const Border(
-                  bottom: BorderSide(color: Color(0xFFFFC107), width: 3),
+                  bottom: BorderSide(color: AppColors.primary, width: 3),
                 )
               : null,
         ),
@@ -189,6 +189,7 @@ class _MostRecentPageState extends State<MostRecentPage> {
           label,
           style: TextStyle(
             color: isSelected ? Colors.white : Colors.white60,
+            fontFamily: 'ThmanyahSans',
             fontSize: dynamicFontSize,
             fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
           ),
@@ -215,16 +216,19 @@ class _MostRecentPageState extends State<MostRecentPage> {
         ),
         margin: const EdgeInsets.only(left: 6, bottom: 6),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFFFC107) : Colors.transparent,
+          color: isSelected ? AppColors.surfaceElevated : Colors.transparent,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: isSelected ? const Color(0xFFFFC107) : Colors.white24,
+            color: isSelected
+                ? Colors.white.withValues(alpha: 0.55)
+                : AppColors.border,
           ),
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: isSelected ? Colors.black : Colors.white,
+            color: Colors.white,
+            fontFamily: 'ThmanyahSans',
             fontSize: dynamicFontSize,
             fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
           ),
@@ -235,7 +239,25 @@ class _MostRecentPageState extends State<MostRecentPage> {
 
   Widget _buildContentGrid() {
     if (_isLoading) {
-      return const Expanded(child: Center(child: AppLoader()));
+      return const Expanded(
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppLoader(),
+              SizedBox(height: 14),
+              Text(
+                'جارٍ تحميل أحدث الإضافات…',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontFamily: 'ThmanyahSans',
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     if (_errorMessage != null) {
@@ -245,13 +267,28 @@ class _MostRecentPageState extends State<MostRecentPage> {
           children: [
             const Icon(
               CupertinoIcons.exclamationmark_triangle,
-              color: Colors.red,
+              color: AppColors.accent,
             ),
             const SizedBox(height: 8),
-            Text(_errorMessage!, style: const TextStyle(color: Colors.white)),
+            Text(
+              _errorMessage!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontFamily: 'ThmanyahSans',
+                fontSize: 13,
+              ),
+            ),
             CupertinoButton(
+              color: AppColors.surfaceElevated,
               onPressed: _loadData,
-              child: const Text('إعادة المحاولة'),
+              child: const Text(
+                'إعادة المحاولة',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontFamily: 'ThmanyahSans',
+                ),
+              ),
             ),
           ],
         ),
@@ -260,7 +297,13 @@ class _MostRecentPageState extends State<MostRecentPage> {
 
     if (_content.isEmpty) {
       return const Center(
-        child: Text('لا توجد نتائج', style: TextStyle(color: Colors.white60)),
+        child: Text(
+          'لا توجد نتائج',
+          style: TextStyle(
+            color: AppColors.textSecondary,
+            fontFamily: 'ThmanyahSans',
+          ),
+        ),
       );
     }
 
@@ -307,12 +350,10 @@ class _MostRecentPageState extends State<MostRecentPage> {
             } else {
               Navigator.push(
                 context,
-                CupertinoPageRoute(
-                  builder: (_) => ContentDetailsPage(
-                    service: widget.service,
-                    movie: movie,
-                    profile: widget.profile ?? widget.service.currentProfile,
-                  ),
+                ContentDetailsPage.prefetchRoute(
+                  service: widget.service,
+                  movie: movie,
+                  profile: widget.profile ?? widget.service.currentProfile,
                 ),
               );
             }
@@ -320,7 +361,8 @@ class _MostRecentPageState extends State<MostRecentPage> {
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
-              color: Colors.grey[900],
+              color: AppColors.surface,
+              border: Border.all(color: AppColors.border, width: 0.5),
               image: DecorationImage(
                 image: CachedNetworkImageProvider(movie.imageUrl),
                 fit: BoxFit.cover,
@@ -451,23 +493,39 @@ class _MostRecentPageState extends State<MostRecentPage> {
       ),
     );
 
-    if (widget.embedded) return content;
+    if (widget.embedded) {
+      return ColoredBox(color: AppColors.background, child: content);
+    }
 
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: AppColors.background,
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         automaticallyImplyLeading: false,
         flexibleSpace: ClipRRect(
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Container(color: Colors.black.withValues(alpha: 0.5)),
+            filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+            child: Container(
+              decoration: BoxDecoration(
+                color: AppColors.background.withValues(alpha: 0.82),
+                border: const Border(
+                  bottom: BorderSide(color: AppColors.border, width: 0.5),
+                ),
+              ),
+            ),
           ),
         ),
         elevation: 0,
         leading: const AppBackButton(),
-        title: const Text('احدث الاضافات'),
+        title: const Text(
+          'احدث الاضافات',
+          style: TextStyle(
+            color: Colors.white,
+            fontFamily: 'ThmanyahSans',
+            fontWeight: FontWeight.w700,
+          ),
+        ),
         centerTitle: true,
       ),
       body: content,

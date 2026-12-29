@@ -27,7 +27,7 @@ import UIKit
       )
       try session.setActive(true)
     } catch {
-      NSLog("[MJ TV] Could not configure external playback audio session: %@", "\(error)")
+      NSLog("[MJTV] Could not configure external playback audio session: %@", "\(error)")
     }
   }
 }

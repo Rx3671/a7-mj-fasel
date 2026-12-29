@@ -76,7 +76,7 @@ class _SplashPageState extends State<SplashPage>
     final service = FaselService();
     final profile = UserProfile(
       uuid: account != null && account.activated ? 'local' : 'guest',
-      name: account != null && account.activated ? account.name : 'زائر',
+      name: account != null && account.activated ? account.name : 'ضيف',
       avatarUrl: account != null && account.activated ? account.avatarUrl : '',
     );
     service.auth.setCurrentProfile(
@@ -109,7 +109,7 @@ class _SplashPageState extends State<SplashPage>
             height: 184,
             fit: BoxFit.contain,
             filterQuality: FilterQuality.high,
-            semanticLabel: 'MJ TV',
+            semanticLabel: 'MJTV',
           ),
         ),
       ),

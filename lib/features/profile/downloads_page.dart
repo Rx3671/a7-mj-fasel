@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
@@ -169,13 +170,19 @@ class _DownloadsPageState extends State<DownloadsPage> {
         }
       },
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppColors.background,
         appBar: AppBar(
           title: Text(
             _selectedTitle ?? 'التحميلات',
-            style: const TextStyle(fontWeight: FontWeight.bold),
+            style: const TextStyle(
+              color: AppColors.textPrimary,
+              fontFamily: 'ThmanyahSans',
+              fontWeight: FontWeight.bold,
+            ),
           ),
-          backgroundColor: Colors.black,
+          backgroundColor: AppColors.background,
+          surfaceTintColor: Colors.transparent,
+          foregroundColor: AppColors.textPrimary,
           automaticallyImplyLeading: false,
           elevation: 0,
           leading: AppBackButton(
@@ -196,9 +203,24 @@ class _DownloadsPageState extends State<DownloadsPage> {
             final tasks = DownloadManager().tasksList;
             if (tasks.isEmpty) {
               return const Center(
-                child: Text(
-                  'لا توجد تحميلات',
-                  style: TextStyle(color: Colors.white54, fontSize: 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      CupertinoIcons.cloud_download,
+                      color: AppColors.textMuted,
+                      size: 42,
+                    ),
+                    SizedBox(height: 12),
+                    Text(
+                      'لا توجد تحميلات',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontFamily: 'ThmanyahSans',
+                        fontSize: 15,
+                      ),
+                    ),
+                  ],
                 ),
               );
             }
@@ -291,15 +313,15 @@ class _DownloadsPageState extends State<DownloadsPage> {
   }) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.78)),
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Row(
@@ -320,7 +342,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                           child: Center(
                             child: Icon(
                               icon ?? CupertinoIcons.film,
-                              color: Colors.white38,
+                              color: AppColors.textMuted,
                               size: 24,
                             ),
                           ),
@@ -336,6 +358,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 16,
+                          fontFamily: 'ThmanyahSans',
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -343,8 +366,9 @@ class _DownloadsPageState extends State<DownloadsPage> {
                       Text(
                         subtitle,
                         style: const TextStyle(
-                          color: Colors.white54,
+                          color: AppColors.textSecondary,
                           fontSize: 13,
+                          fontFamily: 'ThmanyahSans',
                         ),
                       ),
                     ],
@@ -373,9 +397,9 @@ class _DownloadsPageState extends State<DownloadsPage> {
 
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.05)),
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.78)),
       ),
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -422,6 +446,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 14,
+                      fontFamily: 'ThmanyahSans',
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -434,7 +459,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                         Text(
                           task.fileSizeText,
                           style: const TextStyle(
-                            color: Colors.white54,
+                            color: AppColors.textSecondary,
                             fontSize: 11,
                           ),
                         ),
@@ -446,9 +471,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                     AppLoadingLine(
                       value: task.progress,
                       height: 3,
-                      color: isPaused
-                          ? Colors.white24
-                          : Colors.white,
+                      color: isPaused ? AppColors.textMuted : Colors.white,
                     ),
                     const SizedBox(height: 6),
                     Row(
@@ -462,18 +485,20 @@ class _DownloadsPageState extends State<DownloadsPage> {
                               : 'جارٍ التنزيل',
                           style: TextStyle(
                             color: isPaused
-                                ? Colors.white38
-                                : Colors.white70,
+                                ? AppColors.textMuted
+                                : AppColors.textSecondary,
                             fontSize: 10,
+                            fontFamily: 'ThmanyahSans',
                           ),
                         ),
                         Text(
                           '${(task.progress * 100).toInt()}%',
                           style: TextStyle(
                             color: isPaused
-                                ? Colors.white38
-                                : Colors.white70,
+                                ? AppColors.textMuted
+                                : AppColors.textSecondary,
                             fontSize: 10,
+                            fontFamily: 'ThmanyahSans',
                           ),
                         ),
                       ],
@@ -481,12 +506,20 @@ class _DownloadsPageState extends State<DownloadsPage> {
                   ] else if (isFailed)
                     const Text(
                       'فشل التحميل',
-                      style: TextStyle(color: Colors.redAccent, fontSize: 11),
+                      style: TextStyle(
+                        color: AppColors.accent,
+                        fontSize: 11,
+                        fontFamily: 'ThmanyahSans',
+                      ),
                     )
                   else if (isCompleted)
                     const Text(
                       'مكتمل',
-                      style: TextStyle(color: Colors.green, fontSize: 11),
+                      style: TextStyle(
+                        color: AppColors.primary,
+                        fontSize: 11,
+                        fontFamily: 'ThmanyahSans',
+                      ),
                     ),
                 ],
               ),
@@ -498,7 +531,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                     icon: const Icon(
                       CupertinoIcons.pause_fill,
                       size: 20,
-                      color: Colors.white54,
+                      color: AppColors.textSecondary,
                     ),
                     onPressed: () => DownloadManager().pauseDownload(task.id),
                   )
@@ -515,7 +548,7 @@ class _DownloadsPageState extends State<DownloadsPage> {
                   icon: const Icon(
                     CupertinoIcons.delete,
                     size: 20,
-                    color: Colors.white38,
+                    color: AppColors.textMuted,
                   ),
                   onPressed: () => _confirmDelete(task),
                 ),
@@ -531,14 +564,16 @@ class _DownloadsPageState extends State<DownloadsPage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(4),
+        color: AppColors.surfaceElevated,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.82)),
       ),
       child: Text(
         label,
         style: const TextStyle(
-          color: Colors.white70,
+          color: AppColors.textSecondary,
           fontSize: 9,
+          fontFamily: 'ThmanyahSans',
           fontWeight: FontWeight.bold,
         ),
       ),
@@ -560,4 +595,3 @@ class _DownloadsPageState extends State<DownloadsPage> {
     );
   }
 }
-

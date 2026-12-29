@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'dart:math';
 
 import 'package:firebase_auth/firebase_auth.dart';
@@ -14,7 +14,62 @@ enum SubscriptionStatus {
   expired,
   invalidCode,
   otherDevice,
+  deviceLimit,
   unavailable,
+}
+
+class SubscriptionDevice {
+  const SubscriptionDevice({
+    required this.id,
+    required this.platform,
+    required this.name,
+    required this.isStreamingDevice,
+    this.lastSeenAt,
+  });
+
+  final String id;
+  final String platform;
+  final String name;
+  final bool isStreamingDevice;
+  final DateTime? lastSeenAt;
+
+  factory SubscriptionDevice.fromJson(Map<String, dynamic> json) {
+    final id = json['deviceId'];
+    final platform = json['platform'];
+    final name = json['deviceName'];
+    if (id is! String || id.isEmpty || platform is! String || name is! String) {
+      throw const FormatException('Invalid subscription device');
+    }
+    return SubscriptionDevice(
+      id: id,
+      platform: platform,
+      name: name,
+      isStreamingDevice: json['streamingAllowed'] == true,
+      lastSeenAt: DateTime.tryParse(
+        (json['lastSeenAt'] ?? json['lastSeen'])?.toString() ?? '',
+      ),
+    );
+  }
+}
+
+class DeviceListResult {
+  const DeviceListResult({
+    required this.devices,
+    required this.currentDeviceId,
+    required this.ok,
+  });
+
+  final List<SubscriptionDevice> devices;
+  final String? currentDeviceId;
+  final bool ok;
+}
+
+class StreamLeaseResult {
+  const StreamLeaseResult({required this.allowed, this.leaseId, this.reason});
+
+  final bool allowed;
+  final String? leaseId;
+  final String? reason;
 }
 
 class SubscriptionCheck {
@@ -24,6 +79,7 @@ class SubscriptionCheck {
     this.otherDeviceSignedOut = false,
     this.expiresAt,
     this.isTrial = false,
+    this.devices = const [],
   });
 
   factory SubscriptionCheck.fromJson(Map<String, dynamic> body) {
@@ -63,6 +119,8 @@ class SubscriptionCheck {
         return const SubscriptionCheck(SubscriptionStatus.invalidCode);
       case 'other_device':
         return const SubscriptionCheck(SubscriptionStatus.otherDevice);
+      case 'device_limit':
+        return const SubscriptionCheck(SubscriptionStatus.deviceLimit);
       default:
         return const SubscriptionCheck(SubscriptionStatus.unavailable);
     }
@@ -77,6 +135,7 @@ class SubscriptionCheck {
 
   /// True when the active/last code was a short trial (server-provided).
   final bool isTrial;
+  final List<SubscriptionDevice> devices;
 }
 
 /// The token is a bearer credential; never store it in SharedPreferences.
@@ -112,8 +171,8 @@ class SubscriptionAccess {
        _configuredEndpoint = endpoint,
        _currentUid = currentUid ?? _firebaseUid;
 
-  // An explicit release configuration is required. A missing URL does not
-  // provide server-enforced authorization over the external media provider.
+  // Use the hosted MJ subscription service by default; deployments can override
+  // it at build time. Invalid or empty endpoints fail closed for network play.
   static const endpoint = String.fromEnvironment(
     'MJ_FASEL_SUBSCRIPTION_URL',
     defaultValue: 'https://84.13.153.108.sslip.io/mj-fasel/subscription',
@@ -123,6 +182,7 @@ class SubscriptionAccess {
   static const _deviceKey = 'mj_fasel_device_v1';
   static String _sessionKey(String uid) => 'mj_fasel_session_v1_$uid';
   static String _codeKey(String uid) => 'mj_fasel_code_v1_$uid';
+  static String _leaseKey(String uid) => 'mj_fasel_stream_lease_v1_$uid';
   final http.Client _client;
   final SubscriptionSessionStore _store;
   final String? _configuredEndpoint;
@@ -149,8 +209,27 @@ class SubscriptionAccess {
     path: endpoint.path.replaceFirst(RegExp(r'/subscription$'), '/session'),
   );
 
-  String _platform() =>
-      defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'other';
+  String _platform() {
+    if (kIsWeb) return 'web';
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.android => 'android',
+      TargetPlatform.iOS => 'ios',
+      TargetPlatform.linux => 'linux',
+      TargetPlatform.macOS => 'macos',
+      TargetPlatform.windows => 'windows',
+      _ => 'other',
+    };
+  }
+
+  String _deviceName() => switch (_platform()) {
+    'ios' => 'iPhone أو iPad',
+    'android' => 'جهاز Android',
+    'web' => 'متصفح ويب',
+    'macos' => 'جهاز Mac',
+    'windows' => 'جهاز Windows',
+    'linux' => 'جهاز Linux',
+    _ => 'جهاز آخر',
+  };
 
   String _newDeviceId() {
     final random = Random.secure();
@@ -179,10 +258,10 @@ class SubscriptionAccess {
 
   /// Call only after an explicit successful login or initial registration.
   /// Never claim a new session on an old device after it receives otherDevice.
-  Future<SubscriptionCheck> startSession(User user) {
+  Future<SubscriptionCheck> startSession(User user, {String? replaceDeviceId}) {
     final pending = _sessionStarts[user.uid];
     if (pending != null) return pending;
-    final operation = _startSession(user);
+    final operation = _startSession(user, replaceDeviceId: replaceDeviceId);
     _sessionStarts[user.uid] = operation;
     return operation.whenComplete(() {
       if (identical(_sessionStarts[user.uid], operation)) {
@@ -192,14 +271,18 @@ class SubscriptionAccess {
   }
 
   static bool validCodeFormat(String code) => RegExp(
-    r'^(?:MF-[A-F0-9]{32}|MJ-(?:TRAIL-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5}))$',
+    r'^(?:MJTV-(?:TRAIL-[A-Z0-9]{4}-[A-Z0-9]{5}|[A-Z0-9]{5}-[A-Z0-9]{5})|MJ-(?:TRAIL-(?:[A-Z0-9]{4}-[A-Z0-9]{5}|[A-Z0-9]{5})|[A-Z0-9]{5}-[A-Z0-9]{5}))$',
   ).hasMatch(code);
 
-  Future<SubscriptionCheck> _startSession(User user) => _claimSession(user);
+  Future<SubscriptionCheck> _startSession(
+    User user, {
+    String? replaceDeviceId,
+  }) => _claimSession(user, replaceDeviceId: replaceDeviceId);
 
   Future<SubscriptionCheck> _claimSession(
     User user, {
     String? legacyCode,
+    String? replaceDeviceId,
   }) async {
     const unavailable = SubscriptionCheck(SubscriptionStatus.unavailable);
     final endpoint = _endpoint();
@@ -214,17 +297,30 @@ class SubscriptionAccess {
           'code': ?legacyCode,
           'deviceId': deviceId,
           'platform': _platform(),
-          'deviceName': _platform() == 'ios' ? 'iPhone' : '',
+          'deviceName': _deviceName(),
+          'replaceDeviceId': ?replaceDeviceId,
         };
         final url = _sessionUrl(endpoint);
-        var response = await _send('POST', url, user: user, body: body);
+        var response = await _send(
+          'POST',
+          url,
+          user: user,
+          body: body,
+          email: email,
+        );
         // Older subscription servers require an already redeemed code.
         if (legacyCode == null &&
             (response?.statusCode == 400 || response?.statusCode == 422)) {
           final savedCode = await _store.read(_codeKey(user.uid));
           if (savedCode == null || savedCode.isEmpty) return unavailable;
           body['code'] = savedCode;
-          response = await _send('POST', url, user: user, body: body);
+          response = await _send(
+            'POST',
+            url,
+            user: user,
+            body: body,
+            email: email,
+          );
         }
         if (response == null) return unavailable;
         final result = response.body;
@@ -235,6 +331,18 @@ class SubscriptionAccess {
         }
         if (response.statusCode == 422 && result?['status'] == 'invalid_code') {
           return const SubscriptionCheck(SubscriptionStatus.invalidCode);
+        }
+        if (response.statusCode == 409 && result?['status'] == 'device_limit') {
+          final devices = _parseDevices(result?['devices']);
+          return SubscriptionCheck(
+            SubscriptionStatus.deviceLimit,
+            devices: devices ?? const [],
+          );
+        }
+        if (response.statusCode == 409 &&
+            (result?['status'] == 'other_device' ||
+                result?['status'] == 'stream_in_use')) {
+          return const SubscriptionCheck(SubscriptionStatus.otherDevice);
         }
         if (response.statusCode != 200) return unavailable;
         final token = result?['sessionToken'];
@@ -274,24 +382,192 @@ class SubscriptionAccess {
 
   Future<SubscriptionCheck> status(User user) => _request(user);
 
+  Uri? _route(String suffix) {
+    final endpoint = _endpoint();
+    if (endpoint == null) return null;
+    return endpoint.replace(
+      path: endpoint.path.replaceFirst(RegExp(r'/subscription$'), suffix),
+    );
+  }
+
+  List<SubscriptionDevice>? _parseDevices(dynamic value) {
+    if (value is! List || value.length > 3) return null;
+    try {
+      return value
+          .map((item) {
+            if (item is! Map<String, dynamic>) {
+              throw const FormatException('Invalid device list');
+            }
+            return SubscriptionDevice.fromJson(item);
+          })
+          .toList(growable: false);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<({int statusCode, Map<String, dynamic>? body})?> _deviceRequest(
+    User user,
+    String method,
+    String route, {
+    Map<String, Object?>? body,
+    bool requireSession = true,
+  }) async {
+    final uri = _route(route);
+    final email = user.email?.trim().toLowerCase();
+    if (uri == null ||
+        email == null ||
+        email.isEmpty ||
+        _currentUid() != user.uid) {
+      return null;
+    }
+    final token = await _store.read(_sessionKey(user.uid));
+    if (requireSession && (token == null || token.isEmpty)) return null;
+    return _send(
+      method,
+      uri,
+      user: user,
+      body: body,
+      sessionToken: token,
+      deviceId: token == null || token.isEmpty ? null : await _deviceId(),
+      email: email,
+    );
+  }
+
+  Future<DeviceListResult?> devices(User user) async {
+    try {
+      final response = await _deviceRequest(
+        user,
+        'GET',
+        '/devices',
+        requireSession: false,
+      ).timeout(const Duration(seconds: 8));
+      if (response?.statusCode != 200 || response?.body == null) return null;
+      final devices = _parseDevices(response!.body!['devices']);
+      if (devices == null) return null;
+      final currentDeviceId = await _deviceId();
+      return DeviceListResult(
+        devices: devices,
+        currentDeviceId: currentDeviceId,
+        ok: true,
+      );
+    } on Exception {
+      return null;
+    }
+  }
+
+  Future<bool> selectStreamingDevice(User user, String deviceId) async {
+    if (!RegExp(r'^[a-f0-9-]{36}$').hasMatch(deviceId)) return false;
+    try {
+      final response = await _deviceRequest(
+        user,
+        'PUT',
+        '/devices/streaming-device',
+        body: {'deviceId': deviceId},
+        requireSession: false,
+      ).timeout(const Duration(seconds: 8));
+      return response?.statusCode == 200 && response?.body?['status'] == 'ok';
+    } on Exception {
+      return false;
+    }
+  }
+
+  Future<bool> removeDevice(User user, String deviceId) async {
+    if (!RegExp(r'^[a-f0-9-]{36}$').hasMatch(deviceId)) return false;
+    try {
+      final route = '/devices/${Uri.encodeComponent(deviceId)}';
+      final response = await _deviceRequest(
+        user,
+        'DELETE',
+        route,
+        requireSession: false,
+      ).timeout(const Duration(seconds: 8));
+      return response?.statusCode == 200 && response?.body?['status'] == 'ok';
+    } on Exception {
+      return false;
+    }
+  }
+
+  Future<StreamLeaseResult> startStream(User user) async {
+    try {
+      final key = _leaseKey(user.uid);
+      var leaseId = await _store.read(key);
+      if (leaseId == null || !validLeaseId(leaseId)) {
+        leaseId = _newDeviceId();
+        await _store.write(key, leaseId);
+      }
+      final response = await _deviceRequest(
+        user,
+        'POST',
+        '/stream/lease',
+        body: {'leaseId': leaseId},
+      ).timeout(const Duration(seconds: 8));
+      final body = response?.body;
+      if (response?.statusCode == 200 &&
+          body?['status'] == 'active' &&
+          body?['leaseId'] == leaseId) {
+        return StreamLeaseResult(allowed: true, leaseId: leaseId);
+      }
+      return StreamLeaseResult(
+        allowed: false,
+        reason: body?['status']?.toString() ?? 'unavailable',
+      );
+    } on Exception {
+      return const StreamLeaseResult(allowed: false, reason: 'unavailable');
+    }
+  }
+
+  bool validLeaseId(String value) => RegExp(
+    r'^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$',
+  ).hasMatch(value);
+
+  Future<bool> renewStream(User user, String leaseId) async =>
+      _leaseMutation(user, 'PUT', leaseId);
+
+  Future<bool> stopStream(User user, String leaseId) async =>
+      _leaseMutation(user, 'DELETE', leaseId);
+
+  Future<bool> _leaseMutation(User user, String method, String leaseId) async {
+    if (!validLeaseId(leaseId)) return false;
+    try {
+      final response = await _deviceRequest(
+        user,
+        method,
+        '/stream/lease',
+        body: {'leaseId': leaseId},
+      ).timeout(const Duration(seconds: 5));
+      final expectedStatus = method == 'DELETE' ? 'released' : 'active';
+      final success =
+          response?.statusCode == 200 &&
+          response?.body?['status'] == expectedStatus;
+      if (method == 'DELETE' &&
+          success &&
+          await _store.read(_leaseKey(user.uid)) == leaseId) {
+        await _store.delete(_leaseKey(user.uid));
+      }
+      return success;
+    } on Exception {
+      return false;
+    }
+  }
+
   Future<SubscriptionCheck> redeem(User user, String code) async {
     final normalized = code.trim().toUpperCase();
     if (!validCodeFormat(normalized)) {
       return const SubscriptionCheck(SubscriptionStatus.invalidCode);
     }
-    if (normalized.startsWith('MJ-')) {
-      if (await hasSession(user)) {
-        final current = await status(user);
-        if (current.status == SubscriptionStatus.otherDevice ||
-            current.status == SubscriptionStatus.unavailable) {
-          return current;
-        }
-      }
-      return _claimSession(user, legacyCode: normalized);
-    }
     if (!await hasSession(user)) {
       final session = await startSession(user);
-      if (!await hasSession(user)) return session;
+      if (!await hasSession(user)) {
+        // The old deployed service requires an already-issued MJ code when it
+        // creates the first session. New servers register first and redeem via
+        // /subscription/redeem below.
+        if (normalized.startsWith('MJ-') &&
+            session.status == SubscriptionStatus.unavailable) {
+          return _claimSession(user, legacyCode: normalized);
+        }
+        return session;
+      }
     }
     return _request(user, code: normalized);
   }
@@ -385,9 +661,39 @@ class SubscriptionAccess {
     } finally {
       try {
         await _store.delete(_sessionKey(user.uid));
+        await _store.delete(_leaseKey(user.uid));
       } on Exception {
         // Local Firebase sign-out must still proceed if secure storage is locked.
       }
+    }
+  }
+
+  /// Deletes the MJ-side account footprint after Firebase reauthentication.
+  /// The server accepts this only when the refreshed ID token has a recent
+  /// `auth_time`; local tokens are cleared only after an acknowledged deletion.
+  Future<bool> deleteAccount(User user) async {
+    final url = _route('/account');
+    final email = user.email?.trim().toLowerCase();
+    if (url == null || email == null || email.isEmpty) return false;
+    if (_currentUid() != user.uid) return false;
+    try {
+      final response = await _send(
+        'DELETE',
+        url,
+        user: user,
+        email: email,
+        forceTokenRefresh: true,
+      ).timeout(const Duration(seconds: 12));
+      if (response?.statusCode != 200 ||
+          response?.body?['status'] != 'deleted') {
+        return false;
+      }
+      await _store.delete(_sessionKey(user.uid));
+      await _store.delete(_codeKey(user.uid));
+      await _store.delete(_leaseKey(user.uid));
+      return true;
+    } on Exception {
+      return false;
     }
   }
 
@@ -399,8 +705,9 @@ class SubscriptionAccess {
     String? sessionToken,
     String? deviceId,
     String? email,
+    bool forceTokenRefresh = false,
   }) async {
-    final idToken = await user.getIdToken();
+    final idToken = await user.getIdToken(forceTokenRefresh);
     if (idToken == null || idToken.isEmpty) return null;
     final request = http.Request(method, uri)
       ..followRedirects = false

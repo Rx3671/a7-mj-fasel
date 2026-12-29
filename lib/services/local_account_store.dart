@@ -9,6 +9,7 @@ import 'package:fasel_plus/services/account_data_scope.dart';
 import 'package:fasel_plus/services/download_manager.dart';
 import 'package:fasel_plus/services/local_backup_service.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/episode_reminder_service.dart';
 import 'package:fasel_plus/services/playback_sync_queue.dart';
 import 'package:fasel_plus/services/resume_store.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
@@ -154,9 +155,10 @@ class LocalAccountStore {
   ///
   /// Returns an error message, or null on success.
   ///
-  /// The record is stored as **not activated** while the subscription server is
-  /// configured: the account exists (the cloud user is created here) but the
-  /// app refuses to open it until [markActivated] runs from the activation page.
+  /// When subscription codes are enforced, this stores only a pending local
+  /// registration and keeps its password in secure storage. No Firebase user is
+  /// created until a code is submitted; the app stays locked until redemption
+  /// succeeds and [markActivated] is called from the activation page.
   static Future<String?> register({
     required String email,
     required String password,
@@ -197,11 +199,11 @@ class LocalAccountStore {
       avatarUrl: avatarUrl,
       activated: !SubscriptionAccess.configured,
     );
-    // Pending-until-activation: when subscription codes are enforced, the
-    // Firebase account is NOT created here. The local record waits activated =
-    // false and the cloud mirror (and its free-tier footprint) is only born
-    // when the subscription server accepts a code. The full registration —
-    // password included — rests in the OS keychain until then.
+    // Pending-until-activation: when subscription codes are enforced, this
+    // saves only an inactive local record and keeps the password in the OS
+    // keychain. The Firebase identity is deferred until the viewer submits a
+    // well-formed code on the activation page; app access remains blocked until
+    // the subscription server accepts it.
     await prefs.setString(_kAccount, jsonEncode(account.toJson()));
     if (SubscriptionAccess.configured) {
       await _holdPendingRegistration(
@@ -613,6 +615,7 @@ class LocalAccountStore {
     await ResumeStore.flushPendingWrites();
     await WatchlistStore.flushPendingWrites();
     await PlaybackSyncQueue.instance.flush();
+    await EpisodeReminderService.instance.cancelCurrentScopeNotifications();
     await AccountDataScope.activate(null);
     DownloadManager.resumeCurrentAccount();
     PlaybackSyncQueue.resetForAccountChange();
@@ -633,6 +636,7 @@ class LocalAccountStore {
       await ResumeStore.flushPendingWrites();
       await WatchlistStore.flushPendingWrites();
       await PlaybackSyncQueue.instance.flush();
+      await EpisodeReminderService.instance.cancelCurrentScopeNotifications();
       await AccountDataScope.activate(normalized);
       DownloadManager.resumeCurrentAccount();
       PlaybackSyncQueue.resetForAccountChange();
@@ -646,31 +650,61 @@ class LocalAccountStore {
     DownloadManager.resumeCurrentAccount();
   }
 
-  /// Replaces the single locally cached login record without deleting the
-  /// previous account's namespaced watch and playback data.
-  static Future<void> _clearLocalIdentity() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_kAccount);
-    await prefs.remove(_kPassword);
-    await prefs.remove(_kSignedIn);
-  }
-
-  /// Deletes the account and the session.
-  static Future<void> remove() async {
-    await CloudAccount.instance.prepareForIdentityChange();
-    await CloudAccount.instance.remove();
+  /// Deletes the authenticated MJ subscription before removing the Firebase
+  /// identity and local data. A server failure leaves the local account intact.
+  static Future<String?> remove() async {
+    final account = await current();
+    try {
+      await CloudAccount.instance.prepareForIdentityChange();
+    } catch (_) {
+      CloudAccount.instance.resumeAfterFailedIdentityChange();
+      return 'تعذّر تجهيز بيانات الحساب للحذف. أعد المحاولة.';
+    }
+    final user = CloudAccount.instance.auth.currentUser;
+    if (SubscriptionAccess.configured &&
+        account?.activated == true &&
+        user == null) {
+      CloudAccount.instance.resumeAfterFailedIdentityChange();
+      return 'تعذّر تأكيد حساب Firebase؛ سجّل الدخول مجددًا ثم حاول حذف الحساب.';
+    }
+    if (user != null) {
+      final localEmail = account?.email.trim().toLowerCase();
+      if (localEmail != null &&
+          user.email?.trim().toLowerCase() != localEmail) {
+        CloudAccount.instance.resumeAfterFailedIdentityChange();
+        return 'تعذّر مطابقة حساب التطبيق مع حساب Firebase.';
+      }
+      final access = SubscriptionAccess();
+      bool serverDeleted;
+      try {
+        serverDeleted = await access.deleteAccount(user);
+      } finally {
+        access.close();
+      }
+      if (!serverDeleted) {
+        CloudAccount.instance.resumeAfterFailedIdentityChange();
+        return 'تعذّر حذف الاشتراك والأجهزة من الخادم. لم تُحذف بيانات التطبيق؛ أعد المحاولة.';
+      }
+      if (!await CloudAccount.instance.remove()) {
+        CloudAccount.instance.resumeAfterFailedIdentityChange();
+        return 'حُذف اشتراك MJ من الخادم، لكن تعذّر حذف حساب Firebase. أعد المحاولة.';
+      }
+    }
     await DownloadManager.clearCurrentAccountIndex();
     await LocalBackupService.instance.clearCurrentAccountBackup();
     final prefs = await SharedPreferences.getInstance();
     await ResumeStore.clear();
     await ResumeStore.clearFinished();
     await WatchlistStore.clear();
+    await EpisodeReminderService.instance.clearCurrentScopeReminders();
     await AccountDataScope.activate(null);
     PlaybackSyncQueue.resetForAccountChange();
+    if (account != null) await _dropPendingRegistration(account.email);
     await prefs.remove(_kAccount);
     await prefs.remove(_kPassword);
     await prefs.remove(_kSignedIn);
     CloudAccount.instance.onIdentityChanged();
+    return null;
   }
 
   /// The stored account, if any.

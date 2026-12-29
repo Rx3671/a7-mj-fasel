@@ -4,11 +4,12 @@ import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/features/details/details_page.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
+import 'package:fasel_plus/features/player/shooflive_player_page.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/shimmer_loader.dart';
 
 /// Landscape "Continue Watching" card — matches the design reference:
-/// - 16:9 thumbnail image with golden progress bar overlay
+/// - 16:9 thumbnail image with a neutral progress bar overlay
 /// - Title + episode sub-label below the image
 /// - Play icon alongside title
 class ContinueWatchingCard extends StatelessWidget {
@@ -27,7 +28,10 @@ class ContinueWatchingCard extends StatelessWidget {
   static String _cleanTitle(String title) {
     var t = title.replaceAll(RegExp(r'\s*[-–]\s*الموسم.*'), '');
     t = t.replaceAll(RegExp(r'\s*[-–]\s*(الحلقة|الحلقه).*'), '');
-    t = t.replaceAll(RegExp(r'\s*[-–]\s*Season\s*\d+.*', caseSensitive: false), '');
+    t = t.replaceAll(
+      RegExp(r'\s*[-–]\s*Season\s*\d+.*', caseSensitive: false),
+      '',
+    );
     return t.trim().isEmpty ? title : t.trim();
   }
 
@@ -76,15 +80,42 @@ class ContinueWatchingCard extends StatelessWidget {
   });
 
   void _onTap(BuildContext context) {
-    final url = movie.contentUrl;
+    final url = resume?.watchUrl ?? movie.contentUrl;
     final hasPlayback = url.contains('playback=');
     final isWatchUrl = url.contains('/watch/');
-    final uri = Uri.tryParse(url.startsWith('http') ? url : 'https://x.com$url');
-    final hasEpisodeId = uri?.queryParameters.containsKey('episode_id') ?? false;
-    final shouldPlay = (resume?.watchUrl?.isNotEmpty ?? false) ||
-        isWatchUrl || hasPlayback || hasEpisodeId;
+    final uri = Uri.tryParse(
+      url.startsWith('http') ? url : 'https://x.com$url',
+    );
+    final hasEpisodeId =
+        uri?.queryParameters.containsKey('episode_id') ?? false;
+    final isShooflive = uri != null && ShoofliveService.isShoofliveUrl(uri);
+    final shouldPlay =
+        (resume?.watchUrl?.isNotEmpty ?? false) ||
+        isWatchUrl ||
+        hasPlayback ||
+        hasEpisodeId;
 
-    if (shouldPlay) {
+    if (shouldPlay && isShooflive) {
+      final episode = resume?.episode;
+      final season = resume?.season;
+      Navigator.push(
+        context,
+        CupertinoPageRoute(
+          builder: (_) => ShooflivePlayerPage(
+            service: service,
+            episodeUrl: url,
+            title: resume?.title ?? _cleanTitle(movie.title),
+            episodeTitle: episode == null
+                ? (movie.dataEpisode ?? 'الحلقة')
+                : '${season == null ? '' : 'الموسم $season · '}الحلقة $episode',
+            posterUrl: resume?.posterUrl ?? movie.imageUrl,
+            season: season,
+            episode: episode,
+            shoofliveService: service.shooflive,
+          ),
+        ),
+      );
+    } else if (shouldPlay) {
       Navigator.push(
         context,
         CupertinoPageRoute(
@@ -104,13 +135,11 @@ class ContinueWatchingCard extends StatelessWidget {
     } else {
       Navigator.push(
         context,
-        CupertinoPageRoute(
-          builder: (_) => ContentDetailsPage(
-            service: service,
-            movie: movie,
-            profile: profile,
-            enableAutoScroll: true,
-          ),
+        ContentDetailsPage.prefetchRoute(
+          service: service,
+          movie: movie,
+          profile: profile,
+          enableAutoScroll: true,
         ),
       );
     }
@@ -208,7 +237,7 @@ class ContinueWatchingCard extends StatelessWidget {
                           value: progress.clamp(0.0, 1.0),
                           backgroundColor: Colors.white24,
                           valueColor: const AlwaysStoppedAnimation<Color>(
-                            Color(0xFFFFC107), // gold
+                            Colors.white,
                           ),
                           minHeight: 3.5,
                         ),
@@ -287,11 +316,7 @@ class ContinueWatchingCardSkeleton extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ShimmerLoader(
-            width: width,
-            height: cardHeight,
-            borderRadius: 8,
-          ),
+          ShimmerLoader(width: width, height: cardHeight, borderRadius: 8),
           const SizedBox(height: 7),
           ShimmerLoader(width: width * 0.70, height: 11, borderRadius: 4),
           const SizedBox(height: 4),

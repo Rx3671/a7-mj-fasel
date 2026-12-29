@@ -121,6 +121,8 @@ class Movie {
   final String? dataAction;
   final String? dataPlayback;
   final List<String> genres;
+  final String? sourceCategory;
+  final bool isUpcoming;
   final ContentSource source;
 
   Movie({
@@ -135,6 +137,8 @@ class Movie {
     this.dataAction,
     this.dataPlayback,
     this.genres = const [],
+    this.sourceCategory,
+    this.isUpcoming = false,
     this.source = ContentSource.faselPlus,
   });
 }
@@ -158,6 +162,9 @@ class ContentDetails {
   final List<String> languages;
   final List<CastMember> cast; // طاقم العمل
   final String? backdropUrl;
+  final String? status;
+  final String? seasonCount;
+  final String? episodeCount;
   final ContentSource source;
 
   ContentDetails({
@@ -179,6 +186,9 @@ class ContentDetails {
     this.languages = const [],
     this.cast = const [],
     this.backdropUrl,
+    this.status,
+    this.seasonCount,
+    this.episodeCount,
     this.source = ContentSource.faselPlus,
   });
 }
@@ -210,6 +220,8 @@ class Episode {
   final String watchUrl;
   final String? imageUrl;
   final String? duration;
+  final int? seasonNumber;
+  final int? episodeNumber;
   final ContentSource source;
 
   Episode({
@@ -217,6 +229,8 @@ class Episode {
     required this.watchUrl,
     this.imageUrl,
     this.duration,
+    this.seasonNumber,
+    this.episodeNumber,
     this.source = ContentSource.faselPlus,
   });
 }
@@ -226,30 +240,42 @@ class FeaturedContent {
   final String title;
   final String description;
   final String backdropUrl;
+  final String? mobileBackdropUrl;
+  final String? logoUrl;
+  final String? tagline;
   final String? category;
   final String? year;
   final String? rating;
   final String? ageRating;
   final List<String> genres;
+  final List<String> countries;
   final String contentUrl;
   final String? watchUrl;
   final String? watchSubtext;
+  final String? watchButtonLabel;
   final String? contentType; // tv or movies
   final String? section;
+  final ContentSource? source;
 
   FeaturedContent({
     required this.title,
     required this.description,
     required this.backdropUrl,
+    this.mobileBackdropUrl,
+    this.logoUrl,
+    this.tagline,
     this.category,
     this.year,
     this.rating,
     this.ageRating,
     this.genres = const [],
+    this.countries = const [],
     required this.contentUrl,
     this.watchUrl,
     this.watchSubtext,
+    this.watchButtonLabel,
     this.contentType,
     this.section,
+    this.source = ContentSource.faselPlus,
   });
 }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/features/player/video_player_page.dart';
+import 'package:fasel_plus/features/player/shooflive_player_page.dart';
 import 'package:fasel_plus/services/services.dart';
 
 /// Local list screen for the watch lists.
@@ -187,21 +188,40 @@ class _LocalListPageState extends State<LocalListPage> {
       return;
     }
     final episodeLabel = _episodeLabel(row.season, row.episode);
-    await Navigator.push(
-      context,
-      CupertinoPageRoute(
-        builder: (_) => VideoPlayerPage(
-          service: FaselService(),
-          watchUrl: url,
-          title: row.title,
-          subtitle: episodeLabel.isEmpty ? null : episodeLabel,
-          posterUrl: row.poster,
-          dataType: row.isSeries ? 'series' : 'movie',
-          season: row.season,
-          episode: row.episode,
+    final uri = Uri.tryParse(url);
+    if (uri != null && ShoofliveService.isShoofliveUrl(uri)) {
+      await Navigator.push(
+        context,
+        CupertinoPageRoute(
+          builder: (_) => ShooflivePlayerPage(
+            service: FaselService(),
+            episodeUrl: url,
+            title: row.title,
+            episodeTitle: episodeLabel.isEmpty ? 'الحلقة' : episodeLabel,
+            posterUrl: row.poster,
+            season: row.season,
+            episode: row.episode,
+            shoofliveService: FaselService().shooflive,
+          ),
         ),
-      ),
-    );
+      );
+    } else {
+      await Navigator.push(
+        context,
+        CupertinoPageRoute(
+          builder: (_) => VideoPlayerPage(
+            service: FaselService(),
+            watchUrl: url,
+            title: row.title,
+            subtitle: episodeLabel.isEmpty ? null : episodeLabel,
+            posterUrl: row.poster,
+            dataType: row.isSeries ? 'series' : 'movie',
+            season: row.season,
+            episode: row.episode,
+          ),
+        ),
+      );
+    }
     if (mounted) await _load();
   }
 
@@ -249,6 +269,8 @@ class _LocalListPageState extends State<LocalListPage> {
         backgroundColor: AppColors.background,
         appBar: AppBar(
           backgroundColor: AppColors.background,
+          surfaceTintColor: Colors.transparent,
+          foregroundColor: AppColors.textPrimary,
           elevation: 0,
           centerTitle: true,
           title: Text(
@@ -268,9 +290,24 @@ class _LocalListPageState extends State<LocalListPage> {
             final notice = _retentionNotice;
             if (rows.isEmpty) {
               return Center(
-                child: Text(
-                  _emptyText,
-                  style: const TextStyle(color: Colors.white54),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      CupertinoIcons.list_bullet,
+                      color: AppColors.textMuted,
+                      size: 42,
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _emptyText,
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontFamily: 'ThmanyahSans',
+                        fontSize: 14,
+                      ),
+                    ),
+                  ],
                 ),
               );
             }
@@ -302,94 +339,111 @@ class _LocalListPageState extends State<LocalListPage> {
         alignment: Alignment.centerLeft,
         padding: const EdgeInsets.only(left: 20),
         decoration: BoxDecoration(
-          color: Colors.redAccent.withValues(alpha: 0.8),
-          borderRadius: BorderRadius.circular(12),
+          color: AppColors.accent.withValues(alpha: 0.58),
+          borderRadius: BorderRadius.circular(14),
         ),
         child: const Icon(CupertinoIcons.delete, color: Colors.white),
       ),
-      child: GestureDetector(
-        onTap: () => _open(row),
-        behavior: HitTestBehavior.opaque,
-        child: Row(
-          children: [
-            SizedBox(
-              width: 64,
-              height: 92,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: ColoredBox(
-                      color: AppColors.surface,
-                      child: AppCachedImage(
-                        imageUrl: row.poster ?? '',
-                        fit: BoxFit.contain,
-                      ),
-                    ),
-                  ),
-                  // Removes this item from the history/continue list.
-                  Positioned(
-                    top: -6,
-                    left: -6,
-                    child: GestureDetector(
-                      onTap: () => _delete(row),
-                      child: Container(
-                        padding: const EdgeInsets.all(3),
-                        decoration: BoxDecoration(
-                          color: Colors.black.withValues(alpha: 0.75),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          CupertinoIcons.xmark,
-                          color: Colors.white,
-                          size: 12,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    row.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(color: Colors.white, fontSize: 15),
-                  ),
-                  if (row.subtitle.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      row.subtitle,
-                      style: const TextStyle(
-                        color: Colors.white54,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                  if (row.progress != null) ...[
-                    const SizedBox(height: 8),
+      child: Container(
+        decoration: BoxDecoration(
+          color: AppColors.surface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: AppColors.border.withValues(alpha: 0.82)),
+        ),
+        padding: const EdgeInsets.all(10),
+        child: GestureDetector(
+          onTap: () => _open(row),
+          behavior: HitTestBehavior.opaque,
+          child: Row(
+            children: [
+              SizedBox(
+                width: 64,
+                height: 92,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
                     ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: row.progress,
-                        minHeight: 4,
-                        backgroundColor: Colors.white12,
-                        valueColor: const AlwaysStoppedAnimation(
-                          AppColors.primary,
+                      borderRadius: BorderRadius.circular(8),
+                      child: ColoredBox(
+                        color: AppColors.surface,
+                        child: AppCachedImage(
+                          imageUrl: row.poster ?? '',
+                          fit: BoxFit.contain,
+                        ),
+                      ),
+                    ),
+                    // Removes this item from the history/continue list.
+                    Positioned(
+                      top: -6,
+                      left: -6,
+                      child: GestureDetector(
+                        onTap: () => _delete(row),
+                        child: Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: AppColors.background.withValues(alpha: 0.88),
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.14),
+                            ),
+                          ),
+                          child: const Icon(
+                            CupertinoIcons.xmark,
+                            color: Colors.white,
+                            size: 12,
+                          ),
                         ),
                       ),
                     ),
                   ],
-                ],
+                ),
               ),
-            ),
-          ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      row.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: 'ThmanyahSans',
+                      ),
+                    ),
+                    if (row.subtitle.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        row.subtitle,
+                        style: const TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12,
+                          fontFamily: 'ThmanyahSans',
+                        ),
+                      ),
+                    ],
+                    if (row.progress != null) ...[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: LinearProgressIndicator(
+                          value: row.progress,
+                          minHeight: 4,
+                          backgroundColor: Colors.white12,
+                          valueColor: const AlwaysStoppedAnimation(
+                            AppColors.primary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

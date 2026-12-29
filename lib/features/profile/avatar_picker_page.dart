@@ -40,7 +40,9 @@ String avatarUrlFor(String relativePath, String baseUrl) {
   final base = baseUrl.endsWith('/')
       ? baseUrl.substring(0, baseUrl.length - 1)
       : baseUrl;
-  return relativePath.startsWith('/') ? '$base$relativePath' : '$base/$relativePath';
+  return relativePath.startsWith('/')
+      ? '$base$relativePath'
+      : '$base/$relativePath';
 }
 
 /// Probes the live avatar directory and returns the images the host serves.
@@ -60,7 +62,10 @@ Future<List<String>> fetchAvailableAvatars() async {
   await Future.wait([
     for (var number = 1; number <= 30; number++)
       () async {
-        final url = avatarUrlFor('$kAvatarBasePath/$number.png', BaseService.baseUrl);
+        final url = avatarUrlFor(
+          '$kAvatarBasePath/$number.png',
+          BaseService.baseUrl,
+        );
         try {
           final response = await client.head(url);
           final type = response.headers.value('content-type') ?? '';
@@ -105,8 +110,7 @@ class _AvatarPickerPageState extends State<AvatarPickerPage> {
     for (final path in kAvatarPaths) avatarUrlFor(path, BaseService.baseUrl),
   ];
 
-  String _urlAt(int i) =>
-      i >= 0 && i < _avatars.length ? _avatars[i] : '';
+  String _urlAt(int i) => i >= 0 && i < _avatars.length ? _avatars[i] : '';
 
   @override
   void initState() {
@@ -203,7 +207,9 @@ class _AvatarPickerPageState extends State<AvatarPickerPage> {
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         border: Border.all(
-                          color: selected ? AppColors.primary : Colors.transparent,
+                          color: selected
+                              ? AppColors.primary
+                              : Colors.transparent,
                           width: 2.5,
                         ),
                       ),
@@ -231,7 +237,7 @@ class _AvatarPickerPageState extends State<AvatarPickerPage> {
                   onPressed: _confirm,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
+                    foregroundColor: Colors.black,
                     shape: const StadiumBorder(),
                   ),
                   child: const Text(

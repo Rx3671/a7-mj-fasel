@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:ui';
 import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/utils/scroll_state.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
@@ -27,6 +29,8 @@ import 'package:fasel_plus/features/home/series_page.dart';
 import 'package:fasel_plus/features/home/turkish_series_page.dart';
 import 'package:fasel_plus/features/home/anime_page.dart';
 import 'package:fasel_plus/features/home/shows_page.dart';
+import 'package:fasel_plus/features/home/series_schedule_page.dart';
+import 'package:fasel_plus/services/series_schedule_service.dart';
 import 'package:fasel_plus/features/home/widgets/series_hero_slider.dart';
 import 'package:fasel_plus/core/widgets/shared_movie_card.dart';
 import 'package:fasel_plus/features/profile/watchlist_page.dart';
@@ -99,7 +103,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (!mounted) return;
         final guestProfile = UserProfile(
           uuid: 'guest',
-          name: 'زائر',
+          name: 'ضيف',
           avatarUrl: '',
         );
         widget.service.auth.setCurrentProfile(null);
@@ -207,10 +211,24 @@ class _HomeContentState extends State<_HomeContent>
   String? _homeError;
   List<SliderSection> _homeSections = [];
   final Map<String, List<Movie>> _homeSectionMovies = {};
+  final Queue<({SliderSection section, int loadId})> _homeSectionQueue =
+      Queue();
+  final Set<String> _scheduledHomeSections = {};
+  int _activeHomeSectionLoads = 0;
+  static const int _maxHomeSectionLoads = 2;
   List<FeaturedContent> _featuredContent = [];
-  List<Movie> _turkishSeries = const [];
-  bool _turkishSeriesLoaded = false;
-  bool _turkishSeriesFailed = false;
+  final HomeSectionPreferences _homeSectionPreferences =
+      HomeSectionPreferences.instance;
+  final Map<ShoofliveSeriesCategory, List<Movie>> _seriesByCategory = {};
+  final Set<ShoofliveSeriesCategory> _requestedSeriesCategories = {};
+  final Set<ShoofliveSeriesCategory> _loadedSeriesCategories = {};
+  final Set<ShoofliveSeriesCategory> _loadingSeriesCategories = {};
+  final Set<ShoofliveSeriesCategory> _failedSeriesCategories = {};
+  final Queue<({ShoofliveSeriesCategory category, int loadId})>
+  _seriesCategoryQueue = Queue();
+  final Set<ShoofliveSeriesCategory> _queuedSeriesCategories = {};
+  static const int _maxSeriesCategoryLoads = 2;
+  int _activeSeriesCategoryLoads = 0;
   int _homeLoadId = 0;
   StreamSubscription<void>? _resumeSubscription;
 
@@ -228,10 +246,16 @@ class _HomeContentState extends State<_HomeContent>
   bool _moreMenuOpen = false;
   final GlobalKey _moreButtonKey = GlobalKey();
 
+  void _onHomeSectionPreferencesChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _homeSectionPreferences.addListener(_onHomeSectionPreferencesChanged);
+    unawaited(_homeSectionPreferences.load());
     _currentProfile = widget.profile;
     _initializeData();
     _resumeSubscription = ResumeStore.changes.listen((_) {
@@ -369,6 +393,7 @@ class _HomeContentState extends State<_HomeContent>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     routeObserver.unsubscribe(this);
+    _homeSectionPreferences.removeListener(_onHomeSectionPreferencesChanged);
     unawaited(_resumeSubscription?.cancel());
     _moreMenuController?.dispose();
     _moreOverlay?.remove();
@@ -436,6 +461,32 @@ class _HomeContentState extends State<_HomeContent>
             },
           ),
           _MoreMenuItem(
+            icon: CupertinoIcons.calendar,
+            label: 'مواعيد الحلقات',
+            onTap: () {
+              _closeMoreMenu();
+              final scheduleService = SeriesScheduleService(
+                shoofliveService: widget.service.shooflive,
+              );
+              final prefetchedEntries = scheduleService
+                  .prefetchWeeklySchedule();
+              unawaited(
+                prefetchedEntries.then<void>((_) {}, onError: (Object _) {}),
+              );
+              Navigator.push(
+                context,
+                CupertinoPageRoute(
+                  builder: (_) => SeriesSchedulePage(
+                    service: widget.service,
+                    profile: _currentProfile,
+                    scheduleService: scheduleService,
+                    prefetchedEntries: prefetchedEntries,
+                  ),
+                ),
+              );
+            },
+          ),
+          _MoreMenuItem(
             icon: CupertinoIcons.tv,
             label: 'مسلسلات تركية مترجمة',
             onTap: () {
@@ -477,45 +528,171 @@ class _HomeContentState extends State<_HomeContent>
     );
   }
 
+  void _openSeriesCategory(ShoofliveSeriesCategory category) {
+    Navigator.push(
+      context,
+      CupertinoPageRoute(
+        builder: (_) => ShoofliveSeriesPage(
+          service: widget.service,
+          profile: _currentProfile,
+          initialCategory: category,
+        ),
+      ),
+    );
+  }
+
   // ─── Data Loading ─────────────────────────────────────────────────
   Future<void> _initializeData() async {
     final int id = ++_homeLoadId;
-    await Future.wait([
-      _loadFeaturedContent(id),
-      _loadHomeData(id),
-      _loadTurkishSeries(id),
-    ]);
+    _seriesByCategory.clear();
+    _requestedSeriesCategories.clear();
+    _loadedSeriesCategories.clear();
+    _loadingSeriesCategories.clear();
+    _failedSeriesCategories.clear();
+    _seriesCategoryQueue.clear();
+    _queuedSeriesCategories.clear();
+    _activeSeriesCategoryLoads = 0;
+    _homeSectionQueue.clear();
+    _scheduledHomeSections.clear();
+    _activeHomeSectionLoads = 0;
+    _homeSectionMovies.clear();
+    await Future.wait([_loadFeaturedContent(id), _loadHomeData(id)]);
   }
 
-  Future<void> _loadTurkishSeries(int loadId) async {
-    if (mounted && loadId == _homeLoadId) {
-      setState(() {
-        _turkishSeriesLoaded = false;
-      });
+  void _scheduleSeriesCategoryLoad(ShoofliveSeriesCategory category) {
+    if (!_requestedSeriesCategories.add(category)) return;
+    final loadId = _homeLoadId;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && loadId == _homeLoadId) {
+        _enqueueSeriesCategoryLoad(category, loadId);
+      }
+    });
+  }
+
+  void _enqueueSeriesCategoryLoad(
+    ShoofliveSeriesCategory category,
+    int loadId,
+  ) {
+    if (!mounted ||
+        loadId != _homeLoadId ||
+        _loadingSeriesCategories.contains(category) ||
+        !_queuedSeriesCategories.add(category)) {
+      return;
     }
+    _seriesCategoryQueue.add((category: category, loadId: loadId));
+    _drainSeriesCategoryQueue();
+  }
+
+  void _drainSeriesCategoryQueue() {
+    while (mounted &&
+        _activeSeriesCategoryLoads < _maxSeriesCategoryLoads &&
+        _seriesCategoryQueue.isNotEmpty) {
+      final next = _seriesCategoryQueue.removeFirst();
+      _queuedSeriesCategories.remove(next.category);
+      if (next.loadId != _homeLoadId ||
+          _loadingSeriesCategories.contains(next.category)) {
+        continue;
+      }
+      _activeSeriesCategoryLoads++;
+      unawaited(
+        _loadSeriesCategory(next.category, next.loadId).whenComplete(() {
+          if (!mounted || next.loadId != _homeLoadId) return;
+          _activeSeriesCategoryLoads--;
+          _drainSeriesCategoryQueue();
+        }),
+      );
+    }
+  }
+
+  Future<void> _loadSeriesCategory(
+    ShoofliveSeriesCategory category,
+    int loadId,
+  ) async {
+    if (!mounted ||
+        loadId != _homeLoadId ||
+        !_loadingSeriesCategories.add(category)) {
+      return;
+    }
+    setState(() {
+      _loadedSeriesCategories.remove(category);
+      _failedSeriesCategories.remove(category);
+    });
     List<Movie> series = const [];
     var failed = false;
     try {
-      series = await widget.service.fetchTurkishSeries();
-    } catch (_) {
+      series = await widget.service.fetchSeriesCategory(category);
+    } catch (error) {
       failed = true;
+      if (kDebugMode) {
+        debugPrint(
+          '[ShoofLive] Category ${category.slug} load failed: '
+          '${error.runtimeType}',
+        );
+      }
     }
     if (!mounted || loadId != _homeLoadId) return;
     setState(() {
-      _turkishSeries = series;
-      _turkishSeriesLoaded = true;
-      _turkishSeriesFailed = failed;
+      _loadingSeriesCategories.remove(category);
+      _seriesByCategory[category] = series;
+      _loadedSeriesCategories.add(category);
+      if (failed) {
+        _failedSeriesCategories.add(category);
+      } else {
+        _failedSeriesCategories.remove(category);
+      }
     });
   }
 
   Future<void> _loadFeaturedContent(int loadId) async {
+    final shoofliveFuture = widget.service
+        .fetchShoofliveHomeFeaturedContent()
+        .catchError((Object _) => <FeaturedContent>[]);
+
+    // Publish Shooflive as soon as its own request completes instead of making
+    // it wait for the unrelated home catalogue request.
+    unawaited(_prependShoofliveFeaturedContent(loadId, shoofliveFuture));
+
     try {
       final featured = await widget.service.fetchHomeFeaturedContent();
       if (mounted && loadId == _homeLoadId) {
         setState(() {
-          _featuredContent = featured.take(3).toList();
+          // Keep every Shooflive slide if its request won the race, then append
+          // every distinct item from the regular home source.
+          final shoofliveItems = _featuredContent
+              .where((item) => item.source == ContentSource.shooflive)
+              .toList(growable: false);
+          final seenUrls = shoofliveItems
+              .map((item) => item.contentUrl)
+              .toSet();
+          _featuredContent = [
+            ...shoofliveItems,
+            ...featured.where((item) => seenUrls.add(item.contentUrl)),
+          ];
         });
       }
+    } catch (_) {}
+  }
+
+  Future<void> _prependShoofliveFeaturedContent(
+    int loadId,
+    Future<List<FeaturedContent>> featuredFuture,
+  ) async {
+    try {
+      final featured = await featuredFuture;
+      if (featured.isEmpty || !mounted || loadId != _homeLoadId) return;
+
+      final seenUrls = <String>{};
+      final shoofliveItems = featured
+          .where((item) => seenUrls.add(item.contentUrl))
+          .toList(growable: false);
+      if (shoofliveItems.isEmpty) return;
+
+      setState(() {
+        _featuredContent = [
+          ...shoofliveItems,
+          ..._featuredContent.where((item) => seenUrls.add(item.contentUrl)),
+        ];
+      });
     } catch (_) {}
   }
 
@@ -535,10 +712,9 @@ class _HomeContentState extends State<_HomeContent>
           _isHomeLoading = false;
         });
       }
-      // Fetch every section up front with bounded concurrency, then publish the
-      // whole set in one update. Sections used to fill in one by one, so half the
-      // page was content and the other half skeletons.
-      await _prefetchSections(sections, loadId);
+      // Prime just the first visible rows. Other sections start when the
+      // scrolling list actually builds them, avoiding a burst of /api/more.
+      _primeSections(sections, loadId);
     } catch (e) {
       if (mounted && loadId == _homeLoadId) {
         setState(() {
@@ -549,36 +725,66 @@ class _HomeContentState extends State<_HomeContent>
     }
   }
 
-  /// Loads every section's rows concurrently (max 4 at a time) and publishes
-  /// them together, so the page never mixes finished rows with skeletons.
-  Future<void> _prefetchSections(
-    List<SliderSection> sections,
-    int loadId,
-  ) async {
-    const maxConcurrency = 4;
-    final fetched = <String, List<Movie>>{};
-    for (var i = 0; i < sections.length; i += maxConcurrency) {
-      if (!mounted || loadId != _homeLoadId) return;
-      final chunk = sections.skip(i).take(maxConcurrency);
-      final results = await Future.wait(
-        chunk.map((section) async {
-          if (section.initialMovies.isNotEmpty) {
-            return MapEntry(section.requestKey, section.initialMovies);
-          }
-          try {
-            final movies = await widget.service.fetchSectionContent(
-              section.requestKey,
-            );
-            return MapEntry(section.requestKey, movies);
-          } catch (_) {
-            return MapEntry(section.requestKey, <Movie>[]);
-          }
-        }),
+  /// Load the first visible rows promptly; the remaining sections are loaded
+  /// when ListView builds them rather than all at once during startup.
+  void _primeSections(List<SliderSection> sections, int loadId) {
+    if (!mounted || loadId != _homeLoadId) return;
+    final ready = <String, List<Movie>>{
+      for (final section in sections)
+        if (section.initialMovies.isNotEmpty)
+          section.requestKey: section.initialMovies,
+    };
+    if (ready.isNotEmpty) {
+      setState(() => _homeSectionMovies.addAll(ready));
+    }
+    final visible = sections.where((section) {
+      if (_isContinueWatching(section)) return true;
+      return !_homeSectionPreferences.isHidden(
+        HomeSectionPreferences.sliderSectionId(
+          title: section.title,
+          requestKey: section.requestKey,
+        ),
       );
-      fetched.addEntries(results);
+    });
+    for (final section
+        in visible.where((s) => s.initialMovies.isEmpty).take(2)) {
+      _enqueueHomeSection(section, loadId);
+    }
+  }
+
+  void _enqueueHomeSection(SliderSection section, int loadId) {
+    if (!mounted ||
+        loadId != _homeLoadId ||
+        _homeSectionMovies.containsKey(section.requestKey) ||
+        !_scheduledHomeSections.add(section.requestKey)) {
+      return;
+    }
+    _homeSectionQueue.add((section: section, loadId: loadId));
+    _drainHomeSections();
+  }
+
+  void _drainHomeSections() {
+    while (mounted &&
+        _activeHomeSectionLoads < _maxHomeSectionLoads &&
+        _homeSectionQueue.isNotEmpty) {
+      final next = _homeSectionQueue.removeFirst();
+      if (next.loadId != _homeLoadId) continue;
+      _activeHomeSectionLoads++;
+      unawaited(_fetchHomeSection(next.section, next.loadId));
+    }
+  }
+
+  Future<void> _fetchHomeSection(SliderSection section, int loadId) async {
+    List<Movie> movies;
+    try {
+      movies = await widget.service.fetchSectionContent(section.requestKey);
+    } catch (_) {
+      movies = <Movie>[];
     }
     if (!mounted || loadId != _homeLoadId) return;
-    setState(() => _homeSectionMovies.addAll(fetched));
+    setState(() => _homeSectionMovies[section.requestKey] = movies);
+    _activeHomeSectionLoads--;
+    _drainHomeSections();
   }
 
   void _onTabSelected(int index) {
@@ -593,15 +799,15 @@ class _HomeContentState extends State<_HomeContent>
 
   // ─── Build Section ────────────────────────────────────────────────
   bool _isContinueWatching(SliderSection section) =>
-      section.title.contains('متابعة المشاهدة') ||
-      section.title.contains('أكمل المشاهدة') ||
-      section.title.contains('اكمل المشاهدة') ||
-      section.requestKey.contains('continue') ||
-      section.requestKey.contains('watching');
+      HomeSectionPreferences.isContinueWatchingSection(
+        title: section.title,
+        requestKey: section.requestKey,
+      );
 
   Widget _buildSection(SliderSection section) {
     final isContinueWatching = _isContinueWatching(section);
     final movies = _homeSectionMovies[section.requestKey];
+    if (movies == null) _enqueueHomeSection(section, _homeLoadId);
     // Continue watching is not just a server list: local resume records are
     // merged into it. Hiding it whenever the *server* row was empty removed the
     // whole section even though this device had positions to offer.
@@ -670,21 +876,27 @@ class _HomeContentState extends State<_HomeContent>
     );
   }
 
-  Widget _buildTurkishSeriesSection() {
-    final width = AppSizes.rowPosterWidth(context);
-    final height = AppSizes.rowPosterHeight(context);
+  Widget _buildSeriesCategorySection(ShoofliveSeriesCategory category) {
+    _scheduleSeriesCategoryLoad(category);
+    // Shooflive artwork is a horizontal 16:9 card, including its row slot.
+    final width = AppSizes.rowPosterWidth(context) * 1.15;
+    final height = width / PosterCard.landscapeAspectRatio;
+    final series = _seriesByCategory[category] ?? const <Movie>[];
+    final loaded = _loadedSeriesCategories.contains(category);
+    final failed = _failedSeriesCategories.contains(category);
+    final title = 'مسلسلات ${category.label}';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Semantics(
           button: true,
-          label: 'عرض جميع المسلسلات التركية المترجمة',
+          label: 'عرض جميع $title',
           child: InkWell(
-            onTap: _openTurkishSeries,
+            onTap: () => _openSeriesCategory(category),
             child: Stack(
               alignment: AlignmentDirectional.centerEnd,
               children: [
-                const SectionHeader(title: 'مسلسلات تركية مترجمة'),
+                SectionHeader(title: title),
                 Padding(
                   padding: EdgeInsetsDirectional.only(end: context.dp(16)),
                   child: const Row(
@@ -711,10 +923,10 @@ class _HomeContentState extends State<_HomeContent>
             ),
           ),
         ),
-        if (!_turkishSeriesLoaded || _turkishSeries.isNotEmpty)
+        if (!loaded || series.isNotEmpty)
           SizedBox(
-            height: AppSizes.posterSectionHeight(context),
-            child: !_turkishSeriesLoaded
+            height: height + context.dp(24.0).clamp(16.0, 40.0),
+            child: !loaded
                 ? ListView.builder(
                     scrollDirection: Axis.horizontal,
                     physics: const NeverScrollableScrollPhysics(),
@@ -733,19 +945,19 @@ class _HomeContentState extends State<_HomeContent>
                       start: context.dp(16.0),
                       end: context.dp(8.0),
                     ),
-                    itemCount: _turkishSeries.length,
+                    itemCount: series.length,
                     itemBuilder: (context, index) => Padding(
                       padding: EdgeInsets.symmetric(
                         horizontal: context.posterRowSpacing / 2,
                       ),
                       child: SharedMovieCard(
-                        movie: _turkishSeries[index],
+                        movie: series[index],
                         service: widget.service,
                         profile: _currentProfile,
                         showTitleOverlay: true,
                         customWidth: width,
                         customHeight: height,
-                        ratio: AppSizes.rowPosterAspectRatio,
+                        ratio: PosterCard.landscapeAspectRatio,
                       ),
                     ),
                   ),
@@ -758,14 +970,49 @@ class _HomeContentState extends State<_HomeContent>
               context.dp(16),
               20,
             ),
-            child: Text(
-              _turkishSeriesFailed
-                  ? 'تعذّر تحميل المسلسلات الآن. اضغط عرض الكل لإعادة المحاولة.'
-                  : 'لا توجد مسلسلات للعرض حاليًا. اضغط عرض الكل لتحديث القائمة.',
-              style: const TextStyle(
-                color: Colors.white60,
-                fontFamily: 'ThmanyahSans',
-                fontSize: 13,
+            child: Center(
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                runSpacing: 0,
+                children: [
+                  Text(
+                    failed
+                        ? 'تعذّر تحميل القائمة الآن.'
+                        : 'لا توجد مسلسلات للعرض حاليًا.',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white60,
+                      fontFamily: 'ThmanyahSans',
+                      fontSize: 13,
+                    ),
+                  ),
+                  if (failed)
+                    TextButton.icon(
+                      onPressed: () =>
+                          _enqueueSeriesCategoryLoad(category, _homeLoadId),
+                      icon: const Icon(CupertinoIcons.refresh, size: 14),
+                      label: const Text('إعادة المحاولة'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                    )
+                  else
+                    TextButton(
+                      onPressed: () => _openSeriesCategory(category),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.primary,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 36),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text('تصفح المسلسلات'),
+                    ),
+                ],
               ),
             ),
           ),
@@ -824,12 +1071,12 @@ class _HomeContentState extends State<_HomeContent>
       null,
       null,
     );
-    final localByTitle = <String, ResumeEntry>{
-      for (final entry in _localResume) titleKey(entry.title): entry,
+    final latestLocal = ResumeStore.latestPerTitle(_localResume);
+    final localTitles = {
+      for (final entry in _localResume) titleKey(entry.title),
     };
-    final localTitles = localByTitle.keys.toSet();
     return [
-      for (final entry in _localResume)
+      for (final entry in latestLocal)
         if (!_hiddenContinueWatching.contains(entry.watchUrl ?? ''))
           (
             resume: entry,
@@ -956,18 +1203,49 @@ class _HomeContentState extends State<_HomeContent>
   Widget _buildHomeContent() {
     // top padding = header height ~60 + safe area
     final topPad = MediaQuery.paddingOf(context).top + 60.0;
-
+    final hasFeaturedContent = _featuredContent.isNotEmpty;
+    final visibleCategories = ShoofliveSeriesCategory.values
+        .where(
+          (category) => !_homeSectionPreferences.isHidden(
+            HomeSectionPreferences.shoofliveCategoryId(category.slug),
+          ),
+        )
+        .toList();
+    final visibleHomeSections = _homeSections.where((section) {
+      // Continue watching stays available; its visibility is not customizable.
+      if (_isContinueWatching(section)) return true;
+      final id = HomeSectionPreferences.sliderSectionId(
+        title: section.title,
+        requestKey: section.requestKey,
+      );
+      return !_homeSectionPreferences.isHidden(id);
+    }).toList();
+    final continueWatchingSections = visibleHomeSections
+        .where(_isContinueWatching)
+        .toList();
+    final otherHomeSections = visibleHomeSections
+        .where((section) => !_isContinueWatching(section))
+        .toList();
     final hasResume = _localResume.isNotEmpty;
-    final fallbackResume = hasResume && !_homeSections.any(_isContinueWatching);
+    final fallbackResume = hasResume && continueWatchingSections.isEmpty;
+    final allSectionsHidden =
+        !hasFeaturedContent &&
+        visibleCategories.isEmpty &&
+        otherHomeSections.isEmpty &&
+        continueWatchingSections.isEmpty &&
+        !hasResume;
     final showHomeStatus =
-        _homeSections.isEmpty && _featuredContent.isEmpty && !hasResume;
-    // Do not block the independent Turkish catalogue behind the Fasel home
-    // request: its header and loading state must always remain discoverable.
+        (_homeSections.isEmpty && !hasFeaturedContent && !hasResume) ||
+        allSectionsHidden;
+
+    // Keep each Shooflive category section independent from the Fasel home
+    // request so its loading and retry states remain discoverable.
     return RefreshIndicator(
       color: Colors.white,
       backgroundColor: Colors.black54,
       onRefresh: () async {
         widget.service.invalidateCataloguePage('home');
+        widget.service.invalidateSeriesCategoryCache();
         await Future.wait([
           _initializeData(),
           CloudAccount.instance.hydratePlayback(force: true),
@@ -979,14 +1257,15 @@ class _HomeContentState extends State<_HomeContent>
           parent: BouncingScrollPhysics(),
         ),
         itemCount:
-            _homeSections.length +
-            (fallbackResume ? 3 : 2) +
+            1 +
+            continueWatchingSections.length +
+            (fallbackResume ? 1 : 0) +
+            visibleCategories.length +
+            otherHomeSections.length +
             (showHomeStatus ? 1 : 0),
         itemBuilder: (context, index) {
           if (index == 0) {
-            if (_featuredContent.isEmpty) {
-              return SizedBox(height: topPad);
-            }
+            if (!hasFeaturedContent) return SizedBox(height: topPad);
             return Column(
               children: [
                 // Hero overlaps header → no extra top pad here
@@ -999,8 +1278,14 @@ class _HomeContentState extends State<_HomeContent>
               ],
             );
           }
-          if (index == 1) return _buildTurkishSeriesSection();
-          if (fallbackResume && index == 2) {
+
+          var nextIndex = 1;
+          if (index < nextIndex + continueWatchingSections.length) {
+            return _buildSection(continueWatchingSections[index - nextIndex]);
+          }
+          nextIndex += continueWatchingSections.length;
+
+          if (fallbackResume && index == nextIndex) {
             return _buildContinueWatchingSection(
               SliderSection(
                 title: 'أكمل المشاهدة',
@@ -1009,7 +1294,21 @@ class _HomeContentState extends State<_HomeContent>
               const [],
             );
           }
-          if (showHomeStatus) {
+          if (fallbackResume) nextIndex++;
+
+          if (index < nextIndex + visibleCategories.length) {
+            return _buildSeriesCategorySection(
+              visibleCategories[index - nextIndex],
+            );
+          }
+          nextIndex += visibleCategories.length;
+
+          if (index < nextIndex + otherHomeSections.length) {
+            return _buildSection(otherHomeSections[index - nextIndex]);
+          }
+          nextIndex += otherHomeSections.length;
+
+          if (showHomeStatus && index == nextIndex) {
             return Padding(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 36),
               child: Center(
@@ -1018,21 +1317,29 @@ class _HomeContentState extends State<_HomeContent>
                     : Column(
                         children: [
                           Text(
-                            _homeError ?? 'لا يوجد محتوى آخر حاليًا',
+                            allSectionsHidden
+                                ? 'أخفيت جميع أقسام الواجهة الرئيسية.'
+                                : _homeError ?? 'لا يوجد محتوى آخر حاليًا',
                             textAlign: TextAlign.center,
                             style: const TextStyle(color: Colors.white60),
                           ),
                           const SizedBox(height: 8),
                           CupertinoButton(
-                            onPressed: _initializeData,
-                            child: const Text('إعادة المحاولة'),
+                            onPressed: allSectionsHidden
+                                ? () => _onTabSelected(4)
+                                : _initializeData,
+                            child: Text(
+                              allSectionsHidden
+                                  ? 'تخصيص الواجهة الرئيسية'
+                                  : 'إعادة المحاولة',
+                            ),
                           ),
                         ],
                       ),
               ),
             );
           }
-          return _buildSection(_homeSections[index - (fallbackResume ? 3 : 2)]);
+          return const SizedBox.shrink();
         },
       ),
     );
@@ -1077,6 +1384,7 @@ class _HomeContentState extends State<_HomeContent>
               service: widget.service,
               profile: _currentProfile,
               embedded: true,
+              homeSections: _homeSections,
               onProfileChanged: (updatedProfile) {
                 setState(() {
                   _currentProfile = updatedProfile;
@@ -1091,13 +1399,17 @@ class _HomeContentState extends State<_HomeContent>
   Widget _buildBottomNav() {
     final bottomPadding = MediaQuery.paddingOf(context).bottom;
 
-    // Order: الرئيسية | مسلسلات | أفلام | تصفح | إعدادات
+    // Order: الرئيسية | مسلسلات | أفلام | إعدادات | المزيد
     final items = [
       _NavItem(icon: CupertinoIcons.house_fill, label: 'الرئيسية', index: 0),
       _NavItem(icon: CupertinoIcons.tv, label: 'مسلسلات', index: 1),
       _NavItem(icon: CupertinoIcons.film, label: 'أفلام', index: 2),
-      _NavItem(icon: CupertinoIcons.compass, label: 'تصفح', index: 3),
       _NavItem(icon: CupertinoIcons.settings, label: 'إعدادات', index: 4),
+      _NavItem(
+        icon: CupertinoIcons.ellipsis_circle,
+        label: 'المزيد',
+        isMore: true,
+      ),
     ];
 
     return ClipRect(
@@ -1120,11 +1432,18 @@ class _HomeContentState extends State<_HomeContent>
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: items.map((item) {
-              final isSelected = _selectedTab == item.index;
+              final isSelected = item.isMore
+                  ? _moreMenuOpen
+                  : _selectedTab == item.index;
               return GestureDetector(
+                key: item.isMore ? _moreButtonKey : null,
                 onTap: () {
+                  if (item.isMore) {
+                    _openMoreMenu();
+                    return;
+                  }
                   if (_moreMenuOpen) _closeMoreMenu();
-                  _onTabSelected(item.index);
+                  _onTabSelected(item.index!);
                 },
                 behavior: HitTestBehavior.opaque,
                 child: SizedBox(
@@ -1343,14 +1662,14 @@ class _HomeContentState extends State<_HomeContent>
                                 ),
                                 const SizedBox(width: 8),
 
-                                // ── المزيد ──
+                                // ── تصفح ──
                                 _HeaderIconButton(
-                                  key: _moreButtonKey,
-                                  icon: _moreMenuOpen
-                                      ? CupertinoIcons.xmark
-                                      : CupertinoIcons.ellipsis_circle,
-                                  active: _moreMenuOpen,
-                                  onTap: _openMoreMenu,
+                                  icon: CupertinoIcons.compass,
+                                  active: _selectedTab == 3,
+                                  onTap: () {
+                                    if (_moreMenuOpen) _closeMoreMenu();
+                                    _onTabSelected(3);
+                                  },
                                 ),
                                 const SizedBox(width: 8),
 
@@ -1440,11 +1759,13 @@ class _HomeContentState extends State<_HomeContent>
 class _NavItem {
   final IconData icon;
   final String label;
-  final int index;
+  final int? index;
+  final bool isMore;
   const _NavItem({
     required this.icon,
     required this.label,
-    required this.index,
+    this.index,
+    this.isMore = false,
   });
 }
 
@@ -1455,7 +1776,6 @@ class _HeaderIconButton extends StatelessWidget {
   final bool active;
 
   const _HeaderIconButton({
-    super.key,
     required this.icon,
     required this.onTap,
     this.active = false,
@@ -1522,96 +1842,106 @@ class _MoreMenuOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scaleFactor = context.isPhone ? 0.95 : context.scale;
-    final screenWidth = MediaQuery.of(context).size.width;
-    final menuTop =
-        anchorOffset.dy +
-        anchorSize.height +
-        (8.0 * scaleFactor).clamp(6.0, 12.0);
+    final screenSize = MediaQuery.sizeOf(context);
+    final screenWidth = screenSize.width;
+    final menuGap = (8.0 * scaleFactor).clamp(6.0, 12.0);
+    final showAbove = anchorOffset.dy > screenSize.height / 2;
+    final menuTop = anchorOffset.dy + anchorSize.height + menuGap;
+    final menuBottom = screenSize.height - anchorOffset.dy + menuGap;
     final menuWidth = (185.0 * scaleFactor).clamp(185.0, 230.0);
 
     final showOnLeft = anchorOffset.dx < screenWidth / 2;
 
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: Stack(
-        children: [
-          // Dismiss area
-          Positioned.fill(
-            child: GestureDetector(
-              onTap: onDismiss,
-              behavior: HitTestBehavior.translucent,
-              child: const SizedBox.expand(),
+    // Material removes the yellow debug underline inside the OverlayEntry.
+    return Material(
+      type: MaterialType.transparency,
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: Stack(
+          children: [
+            // Dismiss area
+            Positioned.fill(
+              child: GestureDetector(
+                onTap: onDismiss,
+                behavior: HitTestBehavior.translucent,
+                child: const SizedBox.expand(),
+              ),
             ),
-          ),
 
-          // Menu panel
-          Positioned(
-            top: menuTop,
-            left: showOnLeft ? anchorOffset.dx : null,
-            right: showOnLeft
-                ? null
-                : screenWidth - anchorOffset.dx - anchorSize.width,
-            child: Directionality(
-              textDirection: TextDirection.rtl,
-              child: AnimatedBuilder(
-                animation: animation,
-                builder: (_, child) => FadeTransition(
-                  opacity: animation,
-                  child: ScaleTransition(
-                    scale: Tween<double>(
-                      begin: 0.85,
-                      end: 1.0,
-                    ).animate(animation),
-                    alignment: showOnLeft
-                        ? Alignment.topLeft
-                        : Alignment.topRight,
-                    child: child,
+            // Menu panel
+            Positioned(
+              top: showAbove ? null : menuTop,
+              bottom: showAbove ? menuBottom : null,
+              left: showOnLeft ? anchorOffset.dx : null,
+              right: showOnLeft
+                  ? null
+                  : screenWidth - anchorOffset.dx - anchorSize.width,
+              child: Directionality(
+                textDirection: TextDirection.rtl,
+                child: AnimatedBuilder(
+                  animation: animation,
+                  builder: (_, child) => FadeTransition(
+                    opacity: animation,
+                    child: ScaleTransition(
+                      scale: Tween<double>(
+                        begin: 0.85,
+                        end: 1.0,
+                      ).animate(animation),
+                      alignment: showAbove
+                          ? (showOnLeft
+                                ? Alignment.bottomLeft
+                                : Alignment.bottomRight)
+                          : (showOnLeft
+                                ? Alignment.topLeft
+                                : Alignment.topRight),
+                      child: child,
+                    ),
                   ),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
-                    child: Container(
-                      width: menuWidth,
-                      decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.50),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: Colors.white.withValues(alpha: 0.15),
-                          width: 0.8,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.55),
-                            blurRadius: 25,
-                            offset: const Offset(0, 10),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(16),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 40, sigmaY: 40),
+                      child: Container(
+                        width: menuWidth,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.50),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.15),
+                            width: 0.8,
                           ),
-                        ],
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (int i = 0; i < items.length; i++) ...[
-                            _buildItem(context, items[i], scaleFactor),
-                            if (i < items.length - 1)
-                              Divider(
-                                height: 1,
-                                thickness: 0.5,
-                                color: Colors.white.withValues(alpha: 0.08),
-                                indent: 14,
-                                endIndent: 14,
-                              ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.55),
+                              blurRadius: 25,
+                              offset: const Offset(0, 10),
+                            ),
                           ],
-                        ],
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (int i = 0; i < items.length; i++) ...[
+                              _buildItem(context, items[i], scaleFactor),
+                              if (i < items.length - 1)
+                                Divider(
+                                  height: 1,
+                                  thickness: 0.5,
+                                  color: Colors.white.withValues(alpha: 0.08),
+                                  indent: 14,
+                                  endIndent: 14,
+                                ),
+                            ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1708,9 +2038,9 @@ class _AnimatedGradientTextState extends State<_AnimatedGradientText>
           shaderCallback: (bounds) {
             return LinearGradient(
               colors: const [
-                Color(0xFFFF4081),
-                Color(0xFF00B0FF),
-                Color(0xFFFF4081),
+                Color(0xFFBFC2C8),
+                Colors.white,
+                Color(0xFFBFC2C8),
               ],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,

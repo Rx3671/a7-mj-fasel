@@ -18,7 +18,7 @@ class MirrorQualityExtractor {
   MirrorQualityExtractor._();
 
   static final RegExp _buttonRegex = RegExp(
-    r'''<button\b[^>]*>[\s\S]{0,80}?</button>''',
+    r'''<button\b[^>]*>[\s\S]{0,500}?</button>''',
     caseSensitive: false,
   );
   static final RegExp _dataUrlRegex = RegExp(
@@ -26,7 +26,7 @@ class MirrorQualityExtractor {
     caseSensitive: false,
   );
   static final RegExp _m3u8Regex = RegExp(
-    r'''https?://[^"'\s<>\\]+?\.m3u8[^"'\s<>\\]*''',
+    r'''(?:https?:)?//[^"'\s<>\\]+?\.m3u8[^"'\s<>\\]*|(?:\.\.?/|/)[^"'\s<>\\]+?\.m3u8[^"'\s<>\\]*''',
     caseSensitive: false,
   );
   static final RegExp _inlineScriptRegex = RegExp(
@@ -34,18 +34,29 @@ class MirrorQualityExtractor {
     caseSensitive: false,
   );
 
-  /// Last failure reason of [parse], for logging when a page shape changes.
-  static String? lastDiagnostic;
+  /// Parses a player page into ordered qualities and an optional diagnostic.
+  static MirrorQualityResult parse(String html, {Uri? baseUrl}) {
+    final extraction = _extract(html);
+    final qualities = <String, String>{};
+    for (final entry in extraction.qualities.entries) {
+      final resolved = _resolveUrl(entry.value, baseUrl);
+      if (resolved != null) qualities.putIfAbsent(entry.key, () => resolved);
+    }
+    return MirrorQualityResult(
+      qualities: _order(qualities),
+      diagnostic: extraction.diagnostic,
+    );
+  }
 
-  /// Parses a player page into `{label: absolute stream url}`.
-  static Map<String, String> parse(String html) {
-    lastDiagnostic = null;
-
-    final buttons = _parseButtons(html);
-    if (buttons.isNotEmpty) return _order(buttons);
-
-    final literal = _parseLiteralUrls(html);
-    if (literal.isNotEmpty) return _order(literal);
+  static MirrorQualityResult _extract(String html) {
+    final qualities = <String, String>{};
+    _mergeFirst(qualities, _parseButtons(html));
+    _mergeFirst(qualities, _parseLiteralUrls(html));
+    // A full set is already available from the cheap parsers; avoid running the
+    // CPU-heavy deobfuscator on pages whose qualities are complete.
+    if (qualities.length >= 4) {
+      return MirrorQualityResult(qualities: _order(qualities));
+    }
 
     final reasons = <String>[];
     for (final script in _inlineScripts(html)) {
@@ -57,15 +68,20 @@ class MirrorQualityExtractor {
           continue;
         }
         final parsed = _parseFoldMarkup(markup);
-        if (parsed.isNotEmpty) return _order(parsed);
-        reasons.add('folded markup without data-url');
+        if (parsed.isNotEmpty) {
+          _mergeFirst(qualities, parsed);
+        } else {
+          reasons.add('folded markup without data-url');
+        }
       } catch (e) {
         // A different obfuscation build — keep trying the remaining scripts.
         reasons.add(e.toString());
       }
     }
-    if (reasons.isNotEmpty) lastDiagnostic = reasons.join(' | ');
-    return const {};
+    return MirrorQualityResult(
+      qualities: _order(qualities),
+      diagnostic: reasons.isEmpty ? null : reasons.join(' | '),
+    );
   }
 
   // ── Shape 1: server-rendered buttons ────────────────────────────────────────
@@ -80,7 +96,7 @@ class MirrorQualityExtractor {
 
       final label = _cleanLabel(tag.replaceAll(RegExp(r'<[^>]*>'), ' '));
       if (label.isEmpty) continue;
-      result[label] = _normalizeUrl(url);
+      result.putIfAbsent(label, () => _normalizeUrl(url));
     }
     return result;
   }
@@ -96,7 +112,7 @@ class MirrorQualityExtractor {
       final label = _labelForUrl(url, usedLabels);
       if (label == null) continue;
       usedLabels.add(label);
-      result[label] = url;
+      result.putIfAbsent(label, () => url);
     }
     return result;
   }
@@ -113,7 +129,7 @@ class MirrorQualityExtractor {
       final url = _normalizeUrl(match.group(1)!);
       final label = match.group(2)!.trim();
       if (url.isEmpty || label.isEmpty) continue;
-      result[label] = url;
+      result.putIfAbsent(label, () => url);
     }
     return result;
   }
@@ -132,18 +148,45 @@ class MirrorQualityExtractor {
 
   // ── Shared helpers ──────────────────────────────────────────────────────────
 
-  static String _cleanLabel(String raw) => raw
-      .replaceAll('&nbsp;', ' ')
-      .replaceAll(RegExp(r'\s{2,}'), ' ')
-      .trim();
+  static String _cleanLabel(String raw) =>
+      raw.replaceAll('&nbsp;', ' ').replaceAll(RegExp(r'\s{2,}'), ' ').trim();
 
   static String _normalizeUrl(String url) =>
       url.replaceAll(r'\/', '/').replaceAll('&amp;', '&').trim();
 
+  static void _mergeFirst(
+    Map<String, String> target,
+    Map<String, String> source,
+  ) {
+    for (final entry in source.entries) {
+      target.putIfAbsent(entry.key, () => entry.value);
+    }
+  }
+
+  static String? _resolveUrl(String raw, Uri? baseUrl) {
+    final normalized = _normalizeUrl(raw);
+    final parsed = Uri.tryParse(normalized);
+    if (parsed == null) return null;
+    final resolved = parsed.hasScheme
+        ? parsed
+        : baseUrl == null
+        ? parsed
+        : baseUrl.resolveUri(parsed);
+    if (!resolved.hasScheme) return null;
+    if (resolved.scheme != 'http' && resolved.scheme != 'https') return null;
+    if (resolved.host.isEmpty ||
+        !resolved.path.toLowerCase().contains('.m3u8')) {
+      return null;
+    }
+    return resolved.toString();
+  }
+
   /// Derives a `1080p`-style label from a CDN filename such as
   /// `160_hd1080b_playlist.m3u8` / `140_sd360b_playlist.m3u8`.
   static String? _labelForUrl(String url, Set<String> used) {
-    if (url.contains('master.m3u8')) return 'auto';
+    if (url.contains('master.m3u8')) {
+      return used.contains('auto') ? null : 'auto';
+    }
 
     final height = RegExp(
       r'''_(?:hd|sd|fullhd|uhd)(\d{3,4})b?_''',
@@ -159,7 +202,14 @@ class MirrorQualityExtractor {
       final label = '${any}p';
       return used.contains(label) ? null : label;
     }
-    return null;
+    // A valid HLS URL with an unfamiliar filename is still playable. Preserve
+    // every such playlist rather than silently dropping it on label collision.
+    if (!used.contains('auto')) return 'auto';
+    var index = 1;
+    while (used.contains('unknown-$index')) {
+      index++;
+    }
+    return 'unknown-$index';
   }
 
   /// `auto` first, then descending resolution, then the rest in page order.
@@ -170,15 +220,31 @@ class MirrorQualityExtractor {
       return int.tryParse(match?.group(1) ?? '') ?? -1;
     }
 
-    final entries = qualities.entries.toList()
-      ..sort((a, b) {
-        final aAuto = a.key.toLowerCase() == 'auto' || a.key == 'تلقائي';
-        final bAuto = b.key.toLowerCase() == 'auto' || b.key == 'تلقائي';
-        if (aAuto != bAuto) return aAuto ? -1 : 1;
-        return heightOf(b.key).compareTo(heightOf(a.key));
-      });
+    final entries = qualities.entries.toList();
+    final originalOrder = {
+      for (var index = 0; index < entries.length; index++)
+        entries[index].key: index,
+    };
+    entries.sort((a, b) {
+      final aAuto = a.key.toLowerCase() == 'auto' || a.key == 'تلقائي';
+      final bAuto = b.key.toLowerCase() == 'auto' || b.key == 'تلقائي';
+      if (aAuto != bAuto) return aAuto ? -1 : 1;
+      final byHeight = heightOf(b.key).compareTo(heightOf(a.key));
+      return byHeight != 0
+          ? byHeight
+          : originalOrder[a.key]!.compareTo(originalOrder[b.key]!);
+    });
     return {for (final entry in entries) entry.key: entry.value};
   }
+}
+
+/// Immutable output of one extraction attempt.
+class MirrorQualityResult {
+  MirrorQualityResult({required Map<String, String> qualities, this.diagnostic})
+    : qualities = Map.unmodifiable(qualities);
+
+  final Map<String, String> qualities;
+  final String? diagnostic;
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -212,11 +278,25 @@ class _Deobfuscator {
   late final _StringArray _array;
   late final double _base;
   late final Map<String, _Wrapper> _wrappers;
+  late final String _decoder;
+  late final bool _rc4;
+  late final bool _encoded;
+  late final RegExp _callRegex = RegExp(
+    r'(?<![\w$])('
+    '${_wrappers.keys.map(RegExp.escape).join('|')}'
+    r')\s*\('
+    '($_args)'
+    r'\)',
+  );
   int? _rotation;
 
   /// One concatenation term: a string literal or a wrapper call.
+  static const String _string = r"""'(?:[^'\\]|\\.)*'""";
+
+  /// Call arguments; RC4 keys may contain `,` or `)` inside quotes.
+  static const String _args = "(?:$_string|[^'()])*";
   static const String _termPattern =
-      r"""(?:'(?:[^'\\]|\\.)*'|_0x[0-9a-f]+\s*\([^)]*\))""";
+      "(?:$_string|_0x[0-9a-f]+\\s*\\($_args\\))";
 
   static final RegExp _dataUrlCheck = RegExp(r'data-url\s*=');
   static final RegExp _firstUrlRegex = RegExp(r'data-url\s*=\s*"([^"]+)"');
@@ -234,11 +314,20 @@ class _Deobfuscator {
     _base = _parseDecoderBase();
     _wrappers = _parseWrappers();
 
-    _rotation = _findRotation() ?? _findRotationByShape();
-    if (_rotation == null) {
-      throw const FormatException('rotation not resolved');
+    _rotation = _findRotation();
+    var markup = _rotation == null ? '' : _foldChains(_rotation!);
+    // A syntactically valid hash rotation can still be wrong when a page packs
+    // multiple string tables. Validate output before trusting it.
+    if (!_shapeRegex.hasMatch(markup)) {
+      _rotation = _findRotationByShape();
+      markup = _rotation == null ? '' : _foldChains(_rotation!);
     }
-    return _foldChains(_rotation!);
+    if (_rotation == null || !_shapeRegex.hasMatch(markup)) {
+      throw FormatException(
+        'no valid folded HLS button shape (chains=${_allChains().length})',
+      );
+    }
+    return markup;
   }
 
   /// Collects and folds every concatenation chain that yields button markup.
@@ -269,9 +358,8 @@ class _Deobfuscator {
 
   /// Concatenation chains in the script, computed once per page
   /// (the regex scan was previously repeated for every candidate rotation).
-  List<RegExpMatch> _allChains() => _chains ??= _chainRegex
-      .allMatches(script)
-      .toList(growable: false);
+  List<RegExpMatch> _allChains() =>
+      _chains ??= _chainRegex.allMatches(script).toList(growable: false);
 
   // ── 2a: string array ────────────────────────────────────────────────────────
 
@@ -282,14 +370,11 @@ class _Deobfuscator {
       caseSensitive: false,
     );
     for (final match in regex.allMatches(script)) {
-      final items = RegExp(r'''[']((?:[^'\\]|\\.)*)[']''')
-          .allMatches(match.group(3)!)
-          .map((m) => m.group(1)!)
-          .toList();
+      final items = RegExp(
+        r'''[']((?:[^'\\]|\\.)*)[']''',
+      ).allMatches(match.group(3)!).map((m) => m.group(1)!).toList();
       if (items.length > 8) {
-        candidates.add(
-          _StringArray(fnName: match.group(1)!, items: items),
-        );
+        candidates.add(_StringArray(fnName: match.group(1)!, items: items));
       }
     }
     if (candidates.isEmpty) {
@@ -299,50 +384,70 @@ class _Deobfuscator {
     return candidates.first;
   }
 
-  // ── 2b: decoder base ────────────────────────────────────────────────────────
+  // ── 2b: decoder ─────────────────────────────────────────────────────────────
 
   double _parseDecoderBase() {
     final match = RegExp(
-      r'''(_0x[0-9a-f]+)\s*=\s*\1\s*-\s*\(([^)]*)\)''',
+      r'(?:function\s+(_0x[0-9a-f]+)|(_0x[0-9a-f]+)\s*=\s*function)\s*'
+      r'\(\s*(_0x[0-9a-f]+)[^)]*\)\s*\{\s*\3\s*=\s*\3\s*-\s*([^;]+);',
     ).firstMatch(script);
     if (match == null) throw const FormatException('decoder base not found');
-    return _evalArith(match.group(2)!);
+    _decoder = (match.group(1) ?? match.group(2))!;
+    _rc4 =
+        RegExp(r'%\s*(?:0x100|256)\b').hasMatch(script) ||
+        RegExp(r"charCodeAt\([^)]*\)\s*\^").hasMatch(script);
+    // `stringArrayEncoding: []` builds store plain strings, with no alphabet.
+    _encoded = script.contains('abcdefghijklmnopqrstuvwxyzABCDEF');
+    return _evalArith(match.group(4)!);
   }
 
-  // ── 2c: wrapper functions ───────────────────────────────────────────────────
+  // ── 2c: wrappers, chained wrappers and aliases ──────────────────────────────
 
   Map<String, _Wrapper> _parseWrappers() {
-    final wrappers = <String, _Wrapper>{};
-    final regex = RegExp(
-      r'''function\s+(_0x[0-9a-f]+)\s*\(([^)]*)\)\s*\{\s*return\s+(_0x[0-9a-f]+)\s*\(([^,]+),([^)]*)\)\s*;\s*\}''',
-    );
-    for (final match in regex.allMatches(script)) {
-      final name = match.group(1)!;
-      final params =
-          match.group(2)!.split(',').map((e) => e.trim()).toList();
-      final firstArg = match.group(4)!.trim();
+    final wrappers = <String, _Wrapper>{
+      _decoder: const _Wrapper(idxParam: 0, delta: 0, keyParam: 1),
+    };
+    final functions = RegExp(
+      r'function\s+(_0x[0-9a-f]+)\s*\(([^)]*)\)\s*\{\s*return\s+'
+      r'(_0x[0-9a-f]+)\s*\(([^)]*)\)\s*;?\s*\}',
+    ).allMatches(script).toList();
+    final aliases = RegExp(
+      r'(?:\b(?:var|let|const)\s+|,)\s*(_0x[0-9a-f]+)\s*=\s*(_0x[0-9a-f]+)\b(?=\s*[,;])',
+    ).allMatches(script).toList();
+    final paramRegex = RegExp(r'^(_0x[0-9a-f]+)(.*)$');
 
-      var idxParam = -1;
-      String? deltaExpr;
-      for (var i = 0; i < params.length; i++) {
-        final param = params[i];
-        if (param.isEmpty) continue;
-        if (firstArg.indexOf(param) == 0) {
-          idxParam = i;
-          deltaExpr = firstArg.substring(param.length);
-          break;
+    // Resolve outwards from the decoder, adding up the offsets on the way.
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final m in aliases) {
+        final target = wrappers[m.group(2)!];
+        if (target != null && !wrappers.containsKey(m.group(1)!)) {
+          wrappers[m.group(1)!] = target;
+          changed = true;
         }
       }
-      if (idxParam == -1) continue;
-      wrappers[name] = _Wrapper(
-        idxParam: idxParam,
-        delta: (deltaExpr == null || deltaExpr.isEmpty)
-            ? 0
-            : _evalArith(deltaExpr),
-      );
-    }
-    if (wrappers.isEmpty) {
-      throw const FormatException('wrapper functions not found');
+      for (final m in functions) {
+        final callee = wrappers[m.group(3)!];
+        if (callee == null || wrappers.containsKey(m.group(1)!)) continue;
+        final params = m.group(2)!.split(',').map((e) => e.trim()).toList();
+        final args = m.group(4)!.split(',').map((e) => e.trim()).toList();
+        if (callee.idxParam >= args.length) continue;
+        final index = paramRegex.firstMatch(args[callee.idxParam]);
+        if (index == null) continue;
+        final idxParam = params.indexOf(index.group(1)!);
+        if (idxParam == -1) continue;
+        final rest = index.group(2)!.trim();
+        final keyParam = callee.keyParam < args.length
+            ? params.indexOf(args[callee.keyParam])
+            : -1;
+        wrappers[m.group(1)!] = _Wrapper(
+          idxParam: idxParam,
+          delta: callee.delta + (rest.isEmpty ? 0 : _evalArith(rest)),
+          keyParam: keyParam < 0 ? 99 : keyParam,
+        );
+        changed = true;
+      }
     }
     return wrappers;
   }
@@ -388,31 +493,37 @@ class _Deobfuscator {
 
   int _findRotationFromHash() {
     final n = _array.items.length;
-    final iifeRegex = RegExp(
-      r'''\(function\(_0x[0-9a-f]+,_0x[0-9a-f]+\)\{([\s\S]*?)\}\(''' +
-          RegExp.escape(_array.fnName) +
-          r''',([^)]*)\)\)''',
-    );
-    final iife = iifeRegex.firstMatch(script);
-    if (iife == null) throw const FormatException('rotation IIFE not found');
-
-    final body = iife.group(1)!;
-    final target = _evalArith(iife.group(2)!);
+    // `}(arrayFn, target)` may be followed by `)`, `,` or `;`, and the target
+    // may itself contain parentheses, so balance them by hand.
+    final tail = RegExp(
+      r'\}\s*\(\s*' + RegExp.escape(_array.fnName) + r'\s*,',
+    ).firstMatch(script);
+    if (tail == null) throw const FormatException('rotation IIFE not found');
+    var end = tail.end;
+    for (var depth = 0; end < script.length; end++) {
+      if (script[end] == '(') depth++;
+      if (script[end] == ')') {
+        if (depth == 0) break;
+        depth--;
+      }
+    }
+    final target = _evalArith(script.substring(tail.end, end));
+    final heads = RegExp(
+      r'function\s*\(_0x[0-9a-f]+,\s*_0x[0-9a-f]+\)\s*\{',
+    ).allMatches(script.substring(0, tail.start));
+    if (heads.isEmpty) throw const FormatException('rotation IIFE not found');
+    final body = script.substring(heads.last.end, tail.start);
 
     final terms = <_Term>[];
-    final termRegex =
-        RegExp(r'''parseInt\(\s*(_0x[0-9a-f]+)\s*\(([^)]*)\)\s*\)''');
+    final termRegex = RegExp(
+      r'parseInt\(\s*(_0x[0-9a-f]+)\s*\((' + _args + r')\)\s*\)',
+    );
     for (final match in termRegex.allMatches(body)) {
       final wrapper = _wrappers[match.group(1)!];
       if (wrapper == null) continue;
-      final args = match.group(2)!.split(',').map(_parseNum).toList();
-      if (wrapper.idxParam >= args.length) continue;
-      terms.add(
-        _Term(
-          raw: match.group(0)!,
-          slot: args[wrapper.idxParam].toInt() + wrapper.delta.toInt() - _base.toInt(),
-        ),
-      );
+      final call = _resolveCall(wrapper, match.group(2)!);
+      if (call == null) continue;
+      terms.add(_Term(raw: match.group(0)!, slot: call.slot, key: call.key));
     }
     if (terms.isEmpty) throw const FormatException('hash terms not found');
 
@@ -432,7 +543,7 @@ class _Deobfuscator {
       var expr = hashExpr;
       var bad = false;
       for (final term in terms) {
-        final decoded = _decodeSlot(term.slot, k);
+        final decoded = _decodeSlot(term.slot, k, term.key);
         final numeric = _parseInt10(decoded);
         if (numeric == null) {
           bad = true;
@@ -455,8 +566,6 @@ class _Deobfuscator {
   // ── 2e: constant folding ────────────────────────────────────────────────────
 
   String _fold(String expression, int rotation) {
-    final alternatives = _wrappers.keys.map(RegExp.escape).join('|');
-    final callRegex = RegExp('($alternatives)' r'\s*\(([^)]*)\)');
     final out = StringBuffer();
     var i = 0;
 
@@ -478,32 +587,71 @@ class _Deobfuscator {
         continue;
       }
 
-      final call = callRegex.matchAsPrefix(expression, i);
+      final call = _callRegex.matchAsPrefix(expression, i);
       if (call != null) {
-        final wrapper = _wrappers[call.group(1)!]!;
-        final args = call.group(2)!.split(',').map(_parseNum).toList();
-        if (wrapper.idxParam >= args.length) {
-          i++;
+        final resolved = _resolveCall(
+          _wrappers[call.group(1)!]!,
+          call.group(2)!,
+        );
+        if (resolved != null) {
+          out.write(_decodeSlot(resolved.slot, rotation, resolved.key));
+          i = call.end;
           continue;
         }
-        final slot =
-            args[wrapper.idxParam].toInt() + wrapper.delta.toInt() - _base.toInt();
-        out.write(_decodeSlot(slot, rotation));
-        i = call.end;
-        continue;
       }
       i++;
     }
     return out.toString();
   }
 
-  String _decodeSlot(int slot, int rotation) {
+  static final RegExp _argRegex = RegExp(_string + r"""|[^,'\s][^,']*""");
+
+  ({int slot, String? key})? _resolveCall(_Wrapper wrapper, String source) {
+    final args = _argRegex.allMatches(source).map((m) => m.group(0)!).toList();
+    if (wrapper.idxParam >= args.length) return null;
+    final slot =
+        _parseNum(args[wrapper.idxParam]).toInt() +
+        wrapper.delta.toInt() -
+        _base.toInt();
+    String? key;
+    if (_rc4 && wrapper.keyParam < args.length) {
+      final raw = args[wrapper.keyParam].trim();
+      if (raw.startsWith("'")) {
+        key = _unescapeJs(raw.substring(1, raw.length - 1));
+      }
+    }
+    return (slot: slot, key: key);
+  }
+
+  String _decodeSlot(int slot, int rotation, String? key) {
     final n = _array.items.length;
     final index = (((slot % n) + n) % n + rotation) % n;
-    if (index < 0 || index >= _array.items.length) {
-      throw const FormatException('string-array slot out of range');
+    final item = _array.items[index];
+    final text = _encoded ? _decodeString(item) : _unescapeJs(item);
+    return key == null || key.isEmpty ? text : _rc4Decrypt(text, key);
+  }
+
+  static String _rc4Decrypt(String data, String key) {
+    final s = List<int>.generate(256, (i) => i);
+    var j = 0;
+    for (var i = 0; i < 256; i++) {
+      j = (j + s[i] + key.codeUnitAt(i % key.length)) % 256;
+      final t = s[i];
+      s[i] = s[j];
+      s[j] = t;
     }
-    return _decodeString(_array.items[index]);
+    final out = <int>[];
+    var i = 0;
+    j = 0;
+    for (final c in data.codeUnits) {
+      i = (i + 1) % 256;
+      j = (j + s[i]) % 256;
+      final t = s[i];
+      s[i] = s[j];
+      s[j] = t;
+      out.add(c ^ s[(s[i] + s[j]) % 256]);
+    }
+    return String.fromCharCodes(out);
   }
 
   // ── primitives ──────────────────────────────────────────────────────────────
@@ -547,36 +695,27 @@ class _Deobfuscator {
   }
 
   static double _evalArith(String expr) {
-    final clean = expr
-        .replaceAll(RegExp(r'\s+'), '')
-        .replaceAll('--', '+');
+    final clean = expr.replaceAll(RegExp(r'\s+'), '').replaceAll('--', '+');
     if (!RegExp(r'^[0-9a-fA-Fx+\-*/()]+$').hasMatch(clean)) {
       throw FormatException('unsafe arithmetic: $expr');
     }
     return _Arith(clean).parse();
   }
 
-  /// Undo JS string-literal escapes (`\xNN`, `\uNNNN`, `\n`, `\'`, …).
-  static String _unescapeJs(String value) {
-    var out = value;
-    out = out.replaceAllMapped(
-      RegExp(r'\\x([0-9a-fA-F]{2})'),
-      (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)),
-    );
-    out = out.replaceAllMapped(
-      RegExp(r'\\u([0-9a-fA-F]{4})'),
-      (m) => String.fromCharCode(int.parse(m.group(1)!, radix: 16)),
-    );
-    out = out
-        .replaceAll(r'\n', '\n')
-        .replaceAll('\r', '\r')
-        .replaceAll(r'\t', '\t');
-    out = out.replaceAllMapped(
-      RegExp(r'''\\(['"\\/])'''),
-      (m) => m.group(1)!,
-    );
-    return out;
-  }
+  /// Undo JS string-literal escapes in a single pass.
+  static String _unescapeJs(String value) => value.replaceAllMapped(
+    RegExp(r'\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|([\s\S]))'),
+    (m) {
+      final hex = m.group(1) ?? m.group(2);
+      if (hex != null) return String.fromCharCode(int.parse(hex, radix: 16));
+      return switch (m.group(3)!) {
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        final c => c,
+      };
+    },
+  );
 }
 
 class _StringArray {
@@ -589,15 +728,21 @@ class _StringArray {
 class _Wrapper {
   final int idxParam;
   final double delta;
+  final int keyParam;
 
-  const _Wrapper({required this.idxParam, required this.delta});
+  const _Wrapper({
+    required this.idxParam,
+    required this.delta,
+    required this.keyParam,
+  });
 }
 
 class _Term {
   final String raw;
   final int slot;
+  final String? key;
 
-  const _Term({required this.raw, required this.slot});
+  const _Term({required this.raw, required this.slot, this.key});
 }
 
 /// Minimal recursive-descent evaluator for the literal arithmetic inside the
@@ -619,8 +764,7 @@ class _Arith {
 
   double _expression() {
     var value = _term();
-    while (pos < source.length &&
-        (source[pos] == '+' || source[pos] == '-')) {
+    while (pos < source.length && (source[pos] == '+' || source[pos] == '-')) {
       final op = source[pos++];
       final right = _term();
       value = op == '+' ? value + right : value - right;
@@ -630,8 +774,7 @@ class _Arith {
 
   double _term() {
     var value = _unary();
-    while (pos < source.length &&
-        (source[pos] == '*' || source[pos] == '/')) {
+    while (pos < source.length && (source[pos] == '*' || source[pos] == '/')) {
       final op = source[pos++];
       final right = _unary();
       value = op == '*' ? value * right : value / right;
@@ -682,7 +825,8 @@ class _Arith {
     return double.parse(source.substring(start, pos));
   }
 
-  static bool _isDigit(String c) => c.codeUnitAt(0) >= 0x30 && c.codeUnitAt(0) <= 0x39;
+  static bool _isDigit(String c) =>
+      c.codeUnitAt(0) >= 0x30 && c.codeUnitAt(0) <= 0x39;
 
   static bool _isHex(String c) {
     final code = c.codeUnitAt(0);

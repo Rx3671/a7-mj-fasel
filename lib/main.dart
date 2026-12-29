@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -10,21 +11,28 @@ import 'package:device_preview/device_preview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // Conditional imports for non-web platforms
-import 'package:fasel_plus/core/platform/platform_init.dart' if (dart.library.html) 'package:fasel_plus/core/platform/platform_init_web.dart';
+import 'package:fasel_plus/core/platform/platform_init.dart'
+    if (dart.library.html) 'package:fasel_plus/core/platform/platform_init_web.dart';
 
 import 'package:fasel_plus/features/profile/splash_page.dart';
 import 'package:fasel_plus/core/utils/app_cache_manager.dart';
 import 'package:fasel_plus/core/utils/writable_preferences_store.dart';
+import 'package:fasel_plus/core/utils/writable_windows_path_provider.dart';
 import 'package:fasel_plus/core/utils/connectivity_wrapper.dart';
 import 'package:fasel_plus/services/hidden_webview/hidden_webview_bridge.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/account_data_scope.dart';
+import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 
 import 'package:fasel_plus/core/config/dev_flags.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // flutter_secure_storage normally writes beneath %APPDATA%. Redirect its
+  // support directory to a writable Windows fallback before any store is read.
+  WritableWindowsPathProvider.install();
+  CloudAccount.configureAuthThreadingWorkaround();
 
   // Preferences must go through a store that tolerates a non-writable
   // %APPDATA% folder (sandboxed tokens / locked profiles), before anything
@@ -45,7 +53,8 @@ void main() async {
   }
 
   // On desktop platforms (Windows, macOS, Linux) allow all orientations unconditionally.
-  final isDesktopPlatform = defaultTargetPlatform == TargetPlatform.windows ||
+  final isDesktopPlatform =
+      defaultTargetPlatform == TargetPlatform.windows ||
       defaultTargetPlatform == TargetPlatform.macOS ||
       defaultTargetPlatform == TargetPlatform.linux;
 
@@ -68,6 +77,11 @@ void main() async {
   // Initialize shared session state and persistent cookie jar
   await BaseService.init();
 
+  // Recheck the final playback-source origins in the background on every
+  // launch. Their persisted verified origins remain available immediately, and
+  // the first source request shares any destination check still in progress.
+  unawaited(FaselService().initializeSourceOrigins());
+
   // Use an image cache that survives a non-writable app-data folder instead of
   // throwing PathAccessException from the default cache index.
   AppCacheManager.install();
@@ -79,8 +93,7 @@ void main() async {
   // change.
   final prefs = await SharedPreferences.getInstance();
   await AccountDataScope.initialize();
-  useDevicePreviewNotifier.value =
-      prefs.getBool('use_device_preview') ?? true;
+  useDevicePreviewNotifier.value = prefs.getBool('use_device_preview') ?? true;
 
   // Set Status Bar Style (only on mobile)
   if (!kIsWeb) {
@@ -136,12 +149,14 @@ class FaselplusApp extends StatelessWidget {
         final width = MediaQuery.of(context).size.width;
         final tabletBoost = width >= 600 ? 1.12 : 1.0;
         final scale =
-            (MediaQuery.of(context).textScaler.scale(1.0) * tabletBoost)
-                .clamp(0.85, 1.35);
+            (MediaQuery.of(context).textScaler.scale(1.0) * tabletBoost).clamp(
+              0.85,
+              1.35,
+            );
         wrappedChild = MediaQuery(
-          data: MediaQuery.of(context).copyWith(
-            textScaler: TextScaler.linear(scale),
-          ),
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(scale)),
           child: wrappedChild,
         );
         // ThmanyahSans everywhere, including text that is not under a Material
@@ -158,10 +173,7 @@ class FaselplusApp extends StatelessWidget {
         // the mirror stream source (no visible UI: zero-size + IgnorePointer).
         wrappedChild = Stack(
           alignment: Alignment.topLeft,
-          children: [
-            wrappedChild,
-            HiddenWebViewBridge.instance.buildHost(),
-          ],
+          children: [wrappedChild, HiddenWebViewBridge.instance.buildHost()],
         );
         // Then wrap with our Connectivity listener
         return ConnectivityWrapper(child: wrappedChild);
@@ -174,7 +186,7 @@ class FaselplusApp extends StatelessWidget {
         GlobalCupertinoLocalizations.delegate,
       ],
 
-      title: 'MJ TV',
+      title: 'MJTV',
       debugShowCheckedModeBanner: false,
 
       // iOS-style scroll behavior
@@ -185,7 +197,6 @@ class FaselplusApp extends StatelessWidget {
         scrollbars: false,
       ),
 
-
       theme: ThemeData(
         brightness: Brightness.dark,
         fontFamily: 'ThmanyahSans',
@@ -195,19 +206,25 @@ class FaselplusApp extends StatelessWidget {
           textTheme: CupertinoTextThemeData(
             textStyle: TextStyle(fontFamily: 'ThmanyahSans'),
             actionTextStyle: TextStyle(fontFamily: 'ThmanyahSans'),
-            navTitleTextStyle: TextStyle(fontFamily: 'ThmanyahSans', fontWeight: FontWeight.w600),
-            navLargeTitleTextStyle: TextStyle(fontFamily: 'ThmanyahSans', fontWeight: FontWeight.bold),
+            navTitleTextStyle: TextStyle(
+              fontFamily: 'ThmanyahSans',
+              fontWeight: FontWeight.w600,
+            ),
+            navLargeTitleTextStyle: TextStyle(
+              fontFamily: 'ThmanyahSans',
+              fontWeight: FontWeight.bold,
+            ),
             tabLabelTextStyle: TextStyle(fontFamily: 'ThmanyahSans'),
             pickerTextStyle: TextStyle(fontFamily: 'ThmanyahSans'),
           ),
         ),
         scaffoldBackgroundColor: AppColors.background,
-        textTheme: Typography.material2021(platform: TargetPlatform.iOS).white.apply(
-          fontFamily: 'ThmanyahSans',
-        ),
-        primaryTextTheme: Typography.material2021(platform: TargetPlatform.iOS).white.apply(
-          fontFamily: 'ThmanyahSans',
-        ),
+        textTheme: Typography.material2021(
+          platform: TargetPlatform.iOS,
+        ).white.apply(fontFamily: 'ThmanyahSans'),
+        primaryTextTheme: Typography.material2021(
+          platform: TargetPlatform.iOS,
+        ).white.apply(fontFamily: 'ThmanyahSans'),
         appBarTheme: const AppBarTheme(
           backgroundColor: Colors.transparent,
           elevation: 0,
@@ -223,6 +240,19 @@ class FaselplusApp extends StatelessWidget {
         colorScheme: const ColorScheme.dark(
           primary: AppColors.primary,
           surface: AppColors.surface,
+        ),
+        switchTheme: SwitchThemeData(
+          thumbColor: const WidgetStatePropertyAll<Color>(Colors.white),
+          trackColor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.selected)
+                ? const Color(0xFF71757E)
+                : const Color(0xFF34373E);
+          }),
+          trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.selected)
+                ? Colors.white54
+                : Colors.white24;
+          }),
         ),
 
         // Disable Splash/Ripple but keep Focus for TV
@@ -293,5 +323,3 @@ class FaselplusApp extends StatelessWidget {
     );
   }
 }
-
-

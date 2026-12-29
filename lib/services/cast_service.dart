@@ -242,7 +242,7 @@ class CastService extends ChangeNotifier {
       'xmlns:dc="http://purl.org/dc/elements/1.1/" '
       'xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/">'
       '<item id="0" parentID="-1" restricted="1">'
-      '<dc:title>MJ TV</dc:title>'
+      '<dc:title>MJTV</dc:title>'
       '<upnp:class>object.item.videoItem</upnp:class>'
       '<res protocolInfo="http-get:*:$mimeType:*">$videoUrl</res>'
       '</item></DIDL-Lite>',

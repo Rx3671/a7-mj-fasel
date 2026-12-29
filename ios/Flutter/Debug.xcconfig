@@ -1,1 +1,2 @@
+#include? "Pods/Target Support Files/Pods-MJTV/Pods-MJTV.debug.xcconfig"
 #include "Generated.xcconfig"

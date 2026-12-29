@@ -2,7 +2,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:file/file.dart' as file;
+import 'package:file/local.dart';
 import 'package:fasel_plus/core/utils/app_logger.dart';
+import 'package:fasel_plus/core/utils/app_paths.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -33,7 +36,8 @@ class AppCacheManager extends CacheManager with ImageCacheManager {
           cacheKey,
           stalePeriod: const Duration(days: 14),
           maxNrOfCacheObjects: 250,
-          repo: SafeCacheInfoRepository(),
+          repo: SafeCacheInfoRepository(cacheDirectory: AppPaths.writableBase),
+          fileSystem: WritableCacheFileSystem(),
         ),
       );
 
@@ -44,17 +48,48 @@ class AppCacheManager extends CacheManager with ImageCacheManager {
   }
 }
 
+/// Stores image bytes in a verified writable directory. The cache manager's
+/// default IOFileSystem always uses getTemporaryDirectory(), which can point
+/// to a locked Windows Temp folder even when app support has a writable fallback.
+class WritableCacheFileSystem implements FileSystem {
+  WritableCacheFileSystem({Future<Directory> Function()? cacheDirectory})
+    : _cacheDirectory = cacheDirectory ?? AppPaths.writableBase;
+
+  final Future<Directory> Function() _cacheDirectory;
+  late final Future<Directory> _files = _createDirectory();
+
+  Future<Directory> _createDirectory() async {
+    final base = await _cacheDirectory();
+    final directory = Directory(
+      '${base.path}${Platform.pathSeparator}${AppCacheManager.cacheKey}',
+    );
+    await AppPaths.ensureWritableDirectory(directory);
+    return directory;
+  }
+
+  @override
+  Future<file.File> createFile(String name) async {
+    final directory = await _files;
+    if (!await directory.exists()) await directory.create(recursive: true);
+    return const LocalFileSystem().file(
+      '${directory.path}${Platform.pathSeparator}$name',
+    );
+  }
+}
+
 /// Wraps [JsonCacheInfoRepository] so a non-writable cache folder degrades to
 /// an ephemeral (in-memory) index instead of throwing.
 class SafeCacheInfoRepository implements CacheInfoRepository {
   SafeCacheInfoRepository({
     this.indexFileName = 'fasel_image_cache_index.json',
-  });
+    Future<Directory> Function()? cacheDirectory,
+  }) : _cacheDirectory = cacheDirectory ?? getTemporaryDirectory;
 
   final String indexFileName;
+  final Future<Directory> Function() _cacheDirectory;
 
   JsonCacheInfoRepository? _delegate;
-  bool _initialized = false;
+  Future<JsonCacheInfoRepository?>? _initialization;
   bool _disabled = false;
 
   bool get isPersistent => !_disabled && _delegate != null;
@@ -63,11 +98,14 @@ class SafeCacheInfoRepository implements CacheInfoRepository {
     if (_disabled) return null;
     final existing = _delegate;
     if (existing != null) return existing;
-    if (_initialized) return null;
-    _initialized = true;
+    // All concurrent operations must await the same initialization rather
+    // than observing an incomplete repository as a cache miss.
+    return _initialization ??= _initialize();
+  }
 
+  Future<JsonCacheInfoRepository?> _initialize() async {
     try {
-      final directory = await getTemporaryDirectory();
+      final directory = await _cacheDirectory();
 
       // Probe: some environments can read app data but not write it.
       final probe = File(
@@ -77,9 +115,7 @@ class SafeCacheInfoRepository implements CacheInfoRepository {
       await probe.delete();
 
       final delegate = JsonCacheInfoRepository.withFile(
-        File(
-          '${directory.path}${Platform.pathSeparator}$indexFileName',
-        ),
+        File('${directory.path}${Platform.pathSeparator}$indexFileName'),
       );
       await delegate.open();
       _delegate = delegate;
@@ -166,5 +202,6 @@ class SafeCacheInfoRepository implements CacheInfoRepository {
   Future<bool> close() => _guard((repo) => repo.close(), true);
 
   @override
-  Future<void> deleteDataFile() => _guard((repo) => repo.deleteDataFile(), null);
+  Future<void> deleteDataFile() =>
+      _guard((repo) => repo.deleteDataFile(), null);
 }

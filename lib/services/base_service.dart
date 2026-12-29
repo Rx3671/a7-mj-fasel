@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'dart:io' show Platform, Directory;
 import 'package:fasel_plus/services/network_client.dart';
 import 'package:fasel_plus/core/utils/app_paths.dart';
+import 'package:fasel_plus/services/resilient_cookie_jar.dart';
 
 /// Base service class that provides shared Dio instance and cookie management.
 /// All other services extend this class.
@@ -24,10 +25,20 @@ class BaseService {
     if (_isInitialized) return;
 
     if (!kIsWeb) {
-      _sharedCookieJar = PersistCookieJar(
-        ignoreExpires: true,
-        storage: FileStorage(await _cookieDirPath()),
-      );
+      try {
+        _sharedCookieJar = ResilientCookieJar(
+          PersistCookieJar(
+            ignoreExpires: true,
+            storage: FileStorage(await _cookieDirPath()),
+          ),
+        );
+      } catch (error) {
+        debugPrint(
+          '[BaseService] Cookie persistence unavailable '
+          '(${error.runtimeType}); using in-memory cookies.',
+        );
+        _sharedCookieJar = CookieJar(ignoreExpires: true);
+      }
     } else {
       _sharedCookieJar = CookieJar();
     }
@@ -37,31 +48,15 @@ class BaseService {
     _isInitialized = true;
   }
 
-  /// Cookie folder, in a location that is always writable.
-  ///
-  /// The chain lives in [AppPaths.writableBase] and ends at the system temp
-  /// folder, so this never returns an unwritable path. Before that it could fall
-  /// back to `%USERPROFILE%\Documents`, and `FileStorage.init` then threw
-  /// `Access is denied, errno 5` on every request.
+  /// Cookie folder selected by an actual write probe, not just directory
+  /// creation. If it becomes inaccessible later, [ResilientCookieJar] falls
+  /// back to its in-memory store without failing the HTTP request.
   static Future<String> _cookieDirPath() async {
     final base = await AppPaths.writableBase();
     final dir = Directory('${base.path}${Platform.pathSeparator}.cookies');
-    try {
-      await dir.create(recursive: true);
-      debugPrint('Cookie dir: ${dir.path} exists=${dir.existsSync()}');
-      return dir.path;
-    } catch (e) {
-      debugPrint('Cookie directory creation failed: $e');
-      final fallback = Directory(
-        '${Directory.systemTemp.path}${Platform.pathSeparator}fasel_cookies',
-      );
-      try {
-        await fallback.create(recursive: true);
-      } catch (e2) {
-        debugPrint('Cookie temp fallback failed: $e2');
-      }
-      return fallback.path;
-    }
+    await AppPaths.ensureWritableDirectory(dir);
+    debugPrint('Cookie directory initialized (${dir.path}).');
+    return dir.path;
   }
 
   /// Flag key used in request `extra` to indicate a full HTML page fetch.
@@ -69,11 +64,16 @@ class BaseService {
   /// server from returning a stripped AJAX response.
   static const String htmlPageFlag = '_htmlPage';
 
+  /// Catalogue pages can take longer to render than API responses.
+  /// This longer timeout is opted into by PageService only.
+  static const Duration pageHtmlReceiveTimeout = Duration(seconds: 30);
+
   /// Creates [Options] suitable for fetching a full HTML page.
   /// Strips `X-Requested-With` via interceptor and sets browser-like headers.
-  static Options htmlPageOptions({String? referer}) {
+  static Options htmlPageOptions({String? referer, Duration? receiveTimeout}) {
     return Options(
       responseType: ResponseType.plain,
+      receiveTimeout: receiveTimeout,
       headers: {
         'Accept': 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
         'Referer': referer ?? baseUrl,
@@ -182,29 +182,30 @@ class BaseService {
                       e.response!.statusCode! == 503 ||
                       e.response!.statusCode! == 504));
 
-          if (isTransient && retries < 2) {
+          // POST requests can have completed server-side before a timeout, so
+          // replaying them may duplicate logins or other mutations. Only retry
+          // reads; the original RequestOptions retain per-request headers,
+          // cancellation, redirects and timeout settings on each attempt.
+          final method = e.requestOptions.method.toUpperCase();
+          final canReplay = method == 'GET' || method == 'HEAD';
+          if (canReplay &&
+              isTransient &&
+              retries < 2 &&
+              e.requestOptions.cancelToken?.isCancelled != true) {
             debugPrint(
               'Transient error [${e.type}]. Retrying (attempt ${retries + 1}/2)...',
             );
-            e.requestOptions.extra['retryCount'] = retries + 1;
-            await Future.delayed(
-              Duration(milliseconds: 500 * (retries + 1)),
-            ); // Exponential backoff
+            await Future.delayed(Duration(milliseconds: 500 * (1 << retries)));
+            if (e.requestOptions.cancelToken?.isCancelled == true) {
+              return handler.next(e);
+            }
             try {
-              final cloneReq = await d.request(
-                e.requestOptions.path,
-                options: Options(
-                  method: e.requestOptions.method,
-                  headers: e.requestOptions.headers,
-                  extra: e.requestOptions.extra,
-                  responseType: e.requestOptions.responseType,
-                ),
-                data: e.requestOptions.data,
-                queryParameters: e.requestOptions.queryParameters,
+              final retryOptions = e.requestOptions.copyWith(
+                extra: {...e.requestOptions.extra, 'retryCount': retries + 1},
               );
-              return handler.resolve(cloneReq);
-            } catch (retryError) {
-              // Let it fall through to error
+              return handler.resolve(await d.fetch<dynamic>(retryOptions));
+            } on DioException catch (retryError) {
+              return handler.next(retryError);
             }
           }
           return handler.next(e);
@@ -233,4 +234,3 @@ class BaseService {
   NetworkClient get client => _sharedClient;
   NetworkClient get fastNet => _sharedClient;
 }
-

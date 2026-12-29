@@ -67,7 +67,9 @@ class _AnimePageState extends State<AnimePage> {
           moviesMap[section.requestKey] = section.initialMovies;
         }
       }
-      final needsFetch = sections.where((s) => s.initialMovies.isEmpty).toList();
+      final needsFetch = sections
+          .where((s) => s.initialMovies.isEmpty)
+          .toList();
       for (var i = 0; i < needsFetch.length; i += maxConcurrency) {
         final chunk = needsFetch.skip(i).take(maxConcurrency);
         final batch = await Future.wait(
@@ -172,19 +174,29 @@ class _AnimePageState extends State<AnimePage> {
           children: [
             const Icon(
               CupertinoIcons.sparkles,
-              size: 48,
+              size: 44,
               color: Colors.white38,
             ),
             const SizedBox(height: 16),
             const Text(
               'لا يوجد أنمي حالياً',
-              style: TextStyle(color: Colors.white60),
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontFamily: 'ThmanyahSans',
+                fontSize: 14,
+              ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 22),
             CupertinoButton(
-              color: const Color(0xFF2C2C2E),
+              color: AppColors.surfaceElevated,
               onPressed: _loadAnimeData,
-              child: const Text('إعادة المحاولة'),
+              child: const Text(
+                'إعادة المحاولة',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontFamily: 'ThmanyahSans',
+                ),
+              ),
             ),
           ],
         ),
@@ -195,38 +207,20 @@ class _AnimePageState extends State<AnimePage> {
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
-      return Scaffold(
-        backgroundColor: Colors.black,
-        body: const Center(child: AppLoader()),
-      );
-    }
-
-    if (_errorMessage != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
+      return _buildPageFrame(
+        body: const Center(
           child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
-                CupertinoIcons.exclamationmark_triangle,
-                color: CupertinoColors.systemRed,
-                size: 48,
-              ),
-              const SizedBox(height: 16),
+              AppLoader(),
+              SizedBox(height: 16),
               Text(
-                _errorMessage!,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  color: CupertinoColors.systemGrey,
-                  fontSize: 15,
+                'جارٍ تحميل الأنمي…',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontFamily: 'ThmanyahSans',
+                  fontSize: 14,
                 ),
-              ),
-              const SizedBox(height: 24),
-              CupertinoButton(
-                color: const Color(0xFF2C2C2E),
-                onPressed: _loadAnimeData,
-                child: const Text('إعادة المحاولة'),
               ),
             ],
           ),
@@ -234,17 +228,59 @@ class _AnimePageState extends State<AnimePage> {
       );
     }
 
+    if (_errorMessage != null) {
+      return _buildPageFrame(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(
+                  CupertinoIcons.exclamationmark_triangle,
+                  color: AppColors.accent,
+                  size: 48,
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  _errorMessage!,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontFamily: 'ThmanyahSans',
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                CupertinoButton(
+                  color: AppColors.surfaceElevated,
+                  onPressed: _loadAnimeData,
+                  child: const Text(
+                    'إعادة المحاولة',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontFamily: 'ThmanyahSans',
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     if (_sections.isEmpty && _featuredContent.isEmpty) {
-      return _buildEmptyState();
+      return _buildPageFrame(body: _buildEmptyState());
     }
 
     final content = RefreshIndicator(
       color: Colors.white,
-      backgroundColor: Colors.black54,
+      backgroundColor: AppColors.surface,
       onRefresh: () {
-          widget.service.invalidateCataloguePage('anime');
-          return _loadAnimeData();
-        },
+        widget.service.invalidateCataloguePage('anime');
+        return _loadAnimeData();
+      },
       child: NotificationListener<ScrollNotification>(
         onNotification: (ScrollNotification notification) {
           if (notification.depth != 0 ||
@@ -263,7 +299,7 @@ class _AnimePageState extends State<AnimePage> {
           padding: EdgeInsets.only(
             top: _featuredContent.isEmpty
                 ? (MediaQuery.of(context).padding.top +
-                    context.dp(context.isPhone ? 48.0 : 64.0))
+                      context.dp(context.isPhone ? 48.0 : 64.0))
                 : 0.0,
             bottom: 80, // Unified bottom spacing
           ),
@@ -290,63 +326,56 @@ class _AnimePageState extends State<AnimePage> {
       ),
     );
 
+    return _buildPageFrame(body: content);
+  }
+
+  Widget _buildPageFrame({required Widget body}) {
     if (widget.embedded) {
-      return content;
+      return ColoredBox(color: AppColors.background, child: body);
     }
 
-    final bool isAtTop = _scrollOffset <= 0;
-
+    final isAtTop = _scrollOffset <= 0;
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: AppColors.background,
       extendBodyBehindAppBar: true,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         automaticallyImplyLeading: false,
         flexibleSpace: ClipRRect(
           child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 25.0, sigmaY: 25.0),
-            child: Stack(
-              children: [
-                AnimatedOpacity(
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOut,
-                  opacity: isAtTop ? 0.0 : 0.55,
-                  child: Container(color: Colors.black),
+            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 300),
+              curve: Curves.easeInOut,
+              decoration: BoxDecoration(
+                color: AppColors.background.withValues(
+                  alpha: isAtTop ? 0.32 : 0.90,
                 ),
-                AnimatedOpacity(
-                  duration: const Duration(milliseconds: 300),
-                  curve: Curves.easeInOut,
-                  opacity: isAtTop ? 1.0 : 0.0,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.centerLeft,
-                        end: Alignment.centerRight,
-                        colors: [
-                          const Color(
-                            0xFFFF4081,
-                          ).withValues(alpha: 0.22), // Soft bright pink (Left)
-                          const Color(0xFF00B0FF).withValues(
-                            alpha: 0.22,
-                          ), // Soft bright blue (Middle)
-                          const Color(
-                            0xFFFF4081,
-                          ).withValues(alpha: 0.22), // Soft bright pink (Right)
-                        ],
-                      ),
+                border: Border(
+                  bottom: BorderSide(
+                    color: Colors.white.withValues(
+                      alpha: isAtTop ? 0.03 : 0.08,
                     ),
+                    width: 0.5,
                   ),
                 ),
-              ],
+              ),
             ),
           ),
         ),
         elevation: 0,
         leading: const AppBackButton(),
-        title: const Text('أنمي'),
+        title: const Text(
+          'الأنمي',
+          style: TextStyle(
+            color: Colors.white,
+            fontFamily: 'ThmanyahSans',
+            fontWeight: FontWeight.w700,
+          ),
+        ),
         centerTitle: true,
       ),
-      body: content,
+      body: body,
     );
   }
 }

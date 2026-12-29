@@ -20,7 +20,7 @@ class AppLoadingLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final themeColor = color ?? const Color(0xFFFFC107);
+    final themeColor = color ?? Theme.of(context).colorScheme.primary;
     final bg = backgroundColor ?? Colors.white12;
 
     return Container(

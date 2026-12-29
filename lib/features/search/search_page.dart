@@ -2,13 +2,14 @@ import 'dart:async';
 import 'package:flutter/cupertino.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
 import 'package:flutter/material.dart';
-import 'package:fasel_plus/core/widgets/app_loader.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/core/widgets/app_back_button.dart';
 import 'package:fasel_plus/core/extensions/layout_extension.dart';
 import 'package:fasel_plus/core/widgets/responsive_widgets.dart';
 import 'package:fasel_plus/features/details/details_page.dart';
+
+enum _SearchSource { faselPlus, shooflive }
 
 class SearchPage extends StatefulWidget {
   final FaselService service;
@@ -26,6 +27,9 @@ class _SearchPageState extends State<SearchPage> {
   List<Movie> _results = [];
   bool _isLoading = false;
   bool _hasSearched = false;
+  _SearchSource? _searchSource;
+  bool _sourceSelectionRequired = false;
+  String? _searchError;
 
   /// Monotonic id so a slow earlier response can never overwrite a newer one.
   int _requestId = 0;
@@ -65,9 +69,46 @@ class _SearchPageState extends State<SearchPage> {
     _loadMore();
   }
 
+  Future<List<Movie>> _searchPage(
+    String query,
+    _SearchSource source,
+    int page,
+  ) => switch (source) {
+    _SearchSource.faselPlus => widget.service.search(query, page: page),
+    _SearchSource.shooflive => widget.service.searchShooflive(
+      query,
+      page: page,
+    ),
+  };
+
+  void _selectSearchSource(_SearchSource? source) {
+    if (source == _searchSource) return;
+    _requestId++;
+    setState(() {
+      _searchSource = source;
+      _sourceSelectionRequired = false;
+      _searchError = null;
+      _activeQuery = '';
+      _results = [];
+      _hasSearched = false;
+      _isLoading = false;
+      _isLoadingMore = false;
+      _page = 0;
+      _hasMore = true;
+    });
+  }
+
   Future<void> _doSearch() async {
     final query = _controller.text.trim();
     if (query.isEmpty) return;
+    final source = _searchSource;
+    if (source == null) {
+      setState(() {
+        _sourceSelectionRequired = true;
+        _searchError = null;
+      });
+      return;
+    }
     _focusNode.unfocus();
 
     final id = ++_requestId;
@@ -76,20 +117,33 @@ class _SearchPageState extends State<SearchPage> {
       _isLoading = true;
       _isLoadingMore = false;
       _hasSearched = true;
+      _sourceSelectionRequired = false;
+      _searchError = null;
       _results = [];
       _page = 0;
       _hasMore = true;
       _lastLoadOffset = 0;
     });
 
-    final first = await widget.service.search(query, page: 1);
-    if (!mounted || id != _requestId) return;
-    setState(() {
-      _results = first;
-      _isLoading = false;
-      _page = 1;
-      _hasMore = first.isNotEmpty;
-    });
+    try {
+      final first = await _searchPage(query, source, 1);
+      if (!mounted || id != _requestId) return;
+      setState(() {
+        _results = first;
+        _isLoading = false;
+        _page = 1;
+        // The live Shooflive search page does not expose a verified next page.
+        _hasMore = source == _SearchSource.faselPlus && first.isNotEmpty;
+      });
+    } catch (_) {
+      if (!mounted || id != _requestId) return;
+      setState(() {
+        _results = [];
+        _isLoading = false;
+        _hasMore = false;
+        _searchError = 'تعذر الاتصال بمصدر البحث. حاول مرة أخرى.';
+      });
+    }
   }
 
   /// Appends the next page. De-duplicated, since pages can overlap.
@@ -100,31 +154,44 @@ class _SearchPageState extends State<SearchPage> {
       return false;
     }
     final query = _activeQuery;
-    if (query.isEmpty) return false;
+    final source = _searchSource;
+    if (query.isEmpty || source == null) return false;
 
     final id = _requestId;
     setState(() => _isLoadingMore = true);
 
     final nextPage = _page + 1;
-    final more = await widget.service.search(query, page: nextPage);
-    if (!mounted || id != _requestId) return false;
+    try {
+      final more = await _searchPage(query, source, nextPage);
+      if (!mounted || id != _requestId) return false;
 
-    setState(() {
-      _isLoadingMore = false;
-      if (more.isEmpty) {
-        _hasMore = false;
-      } else {
-        final seen = _results.map((m) => m.contentUrl).toSet();
-        final fresh = more.where((m) => !seen.contains(m.contentUrl)).toList();
-        if (fresh.isEmpty) {
+      setState(() {
+        _isLoadingMore = false;
+        if (more.isEmpty) {
           _hasMore = false;
         } else {
-          _results = [..._results, ...fresh];
-          _page = nextPage;
+          final seen = _results.map((m) => m.contentUrl).toSet();
+          final fresh = more
+              .where((m) => !seen.contains(m.contentUrl))
+              .toList();
+          if (fresh.isEmpty) {
+            _hasMore = false;
+          } else {
+            _results = [..._results, ...fresh];
+            _page = nextPage;
+          }
         }
-      }
-    });
-    return true;
+      });
+      return true;
+    } catch (_) {
+      if (!mounted || id != _requestId) return false;
+      setState(() {
+        _isLoadingMore = false;
+        _hasMore = false;
+        _searchError = 'تعذر تحميل المزيد من النتائج.';
+      });
+      return false;
+    }
   }
 
   void _clearSearch() {
@@ -136,6 +203,8 @@ class _SearchPageState extends State<SearchPage> {
       _results = [];
       _hasSearched = false;
       _isLoading = false;
+      _sourceSelectionRequired = false;
+      _searchError = null;
       _page = 0;
       _hasMore = true;
     });
@@ -145,7 +214,7 @@ class _SearchPageState extends State<SearchPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      backgroundColor: AppColors.background,
       body: SafeArea(
         child: Column(
           children: [
@@ -162,7 +231,8 @@ class _SearchPageState extends State<SearchPage> {
                     child: Container(
                       height: 44,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF1C1C1E),
+                        color: AppColors.surfaceElevated,
+                        border: Border.all(color: AppColors.border),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: CupertinoTextField(
@@ -170,19 +240,21 @@ class _SearchPageState extends State<SearchPage> {
                         focusNode: _focusNode,
                         autofocus: true,
                         placeholder: 'ابحث عن أفلام، مسلسلات...',
-                        placeholderStyle: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.4),
+                        placeholderStyle: const TextStyle(
+                          fontFamily: 'ThmanyahSans',
+                          color: AppColors.textMuted,
                           fontSize: 16,
                         ),
                         style: const TextStyle(
-                          color: Colors.white,
+                          fontFamily: 'ThmanyahSans',
+                          color: AppColors.textPrimary,
                           fontSize: 16,
                         ),
                         prefix: const Padding(
                           padding: EdgeInsets.only(right: 12),
                           child: Icon(
                             CupertinoIcons.search,
-                            color: CupertinoColors.systemGrey,
+                            color: AppColors.textSecondary,
                             size: 20,
                           ),
                         ),
@@ -192,7 +264,7 @@ class _SearchPageState extends State<SearchPage> {
                                 onPressed: _clearSearch,
                                 child: const Icon(
                                   CupertinoIcons.xmark_circle_fill,
-                                  color: CupertinoColors.systemGrey,
+                                  color: AppColors.textSecondary,
                                   size: 18,
                                 ),
                               )
@@ -208,11 +280,13 @@ class _SearchPageState extends State<SearchPage> {
                   // Search Button
                   CupertinoButton(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
+                    color: AppColors.surfaceElevated,
+                    borderRadius: BorderRadius.circular(12),
                     onPressed: _doSearch,
                     child: const Text(
                       'بحث',
                       style: TextStyle(
-                        color: Color(0xFFFFC107),
+                        color: AppColors.primary,
                         fontSize: 16,
                         fontWeight: FontWeight.bold,
                       ),
@@ -222,59 +296,227 @@ class _SearchPageState extends State<SearchPage> {
               ),
             ),
 
-            Expanded(
-              child: _isLoading
-                  ? const Center(child: AppLoader())
-                  : _results.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            _hasSearched
-                                ? CupertinoIcons.search
-                                : CupertinoIcons.search,
-                            size: 64,
-                            color: Colors.white24,
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            _hasSearched
-                                ? 'لا توجد نتائج بحث لـ "${_controller.text}"'
-                                : 'ابحث عن الأفلام والمسلسلات المفضلة لديك',
-                            style: const TextStyle(
-                              color: CupertinoColors.systemGrey,
-                              fontSize: 17,
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(20, 0, 20, 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'مصدر البحث',
+                    textAlign: TextAlign.start,
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 7),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: SizedBox(
+                      width: 250,
+                      child: CupertinoSlidingSegmentedControl<_SearchSource>(
+                        groupValue: _searchSource,
+                        backgroundColor: AppColors.surface,
+                        thumbColor: AppColors.surfaceElevated,
+                        padding: const EdgeInsets.all(2),
+                        proportionalWidth: true,
+                        children: {
+                          _SearchSource.faselPlus: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 5,
+                            ),
+                            child: Text(
+                              'أجنبي',
+                              style: TextStyle(
+                                color: _searchSource == _SearchSource.faselPlus
+                                    ? AppColors.textPrimary
+                                    : AppColors.textSecondary,
+                                fontFamily: 'ThmanyahSans',
+                                fontSize: 12,
+                              ),
                             ),
                           ),
-                        ],
+                          _SearchSource.shooflive: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 5,
+                            ),
+                            child: Text(
+                              'مسلسلات شوف لايف',
+                              style: TextStyle(
+                                color: _searchSource == _SearchSource.shooflive
+                                    ? AppColors.textPrimary
+                                    : AppColors.textSecondary,
+                                fontFamily: 'ThmanyahSans',
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        },
+                        onValueChanged: _selectSearchSource,
+                      ),
+                    ),
+                  ),
+                  if (_sourceSelectionRequired) ...[
+                    const SizedBox(height: 6),
+                    const Text(
+                      'اختر مصدر البحث أولاً',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontFamily: 'ThmanyahSans',
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+            Expanded(
+              child: _isLoading
+                  ? Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 22,
+                          vertical: 20,
+                        ),
+                        decoration: BoxDecoration(
+                          color: AppColors.surface,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: const Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            CupertinoActivityIndicator(
+                              radius: 16,
+                              color: AppColors.primary,
+                            ),
+                            SizedBox(height: 12),
+                            Text(
+                              'جار البحث…',
+                              style: TextStyle(
+                                color: AppColors.textSecondary,
+                                fontFamily: 'ThmanyahSans',
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : _results.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Container(
+                          constraints: const BoxConstraints(maxWidth: 480),
+                          padding: const EdgeInsets.all(24),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: AppColors.border),
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 60,
+                                height: 60,
+                                decoration: BoxDecoration(
+                                  color: AppColors.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: const Icon(
+                                  CupertinoIcons.search,
+                                  size: 26,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                              Text(
+                                _searchError ??
+                                    (_hasSearched
+                                        ? 'لا توجد نتائج بحث لـ "${_controller.text}"'
+                                        : _searchSource == null
+                                        ? 'اختر مصدر البحث ثم ابحث عن المحتوى'
+                                        : 'ابحث عن الأفلام والمسلسلات المفضلة لديك'),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontFamily: 'ThmanyahSans',
+                                  fontSize: 16,
+                                  height: 1.4,
+                                ),
+                              ),
+                              if (_searchError != null)
+                                CupertinoButton(
+                                  onPressed: _doSearch,
+                                  child: const Text(
+                                    'إعادة المحاولة',
+                                    style: TextStyle(
+                                      color: AppColors.primary,
+                                      fontFamily: 'ThmanyahSans',
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
                       ),
                     )
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(
-                            start: 20.0,
-                            end: 20.0,
-                            top: 16.0,
-                            bottom: 8.0,
-                          ),
-                          child: Text(
-                            'نتائج البحث (${_results.length})',
-                            style: const TextStyle(
-                              color: CupertinoColors.systemGrey,
-                              fontSize: 14,
+                        if (_searchError != null)
+                          Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              start: 20,
+                              end: 20,
+                              bottom: 4,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _searchError!,
+                                    style: const TextStyle(
+                                      color: AppColors.accent,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                                CupertinoButton(
+                                  padding: const EdgeInsetsDirectional.only(
+                                    start: 8,
+                                    end: 0,
+                                    top: 2,
+                                    bottom: 2,
+                                  ),
+                                  onPressed: _doSearch,
+                                  child: const Text(
+                                    'إعادة البحث',
+                                    style: TextStyle(
+                                      color: AppColors.primary,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ),
                         Expanded(
                           child: SingleChildScrollView(
                             controller: _scroll,
                             physics: const BouncingScrollPhysics(),
                             child: Padding(
                               padding: EdgeInsetsDirectional.only(
-                                top: context.dp(12.0),
+                                start: 0,
+                                end: 0,
+                                top: context.dp(6.0),
                                 bottom: context.dp(80.0),
                               ),
                               // Same fixed-size poster layout the browse page
@@ -282,14 +524,14 @@ class _SearchPageState extends State<SearchPage> {
                               // the same size instead of merely close.
                               child: Builder(
                                 builder: (context) {
+                                  final gaps = context.dp(9.0);
+                                  final perRow = AppSizes.posterPerRow(context);
                                   final cardWidth = AppSizes.posterWidth(
                                     context,
                                   );
                                   final cardHeight = AppSizes.posterHeight(
                                     context,
                                   );
-                                  final gaps = context.dp(7.0);
-                                  final perRow = AppSizes.posterPerRow(context);
                                   final rowCount =
                                       (_results.length + perRow - 1) ~/ perRow;
                                   return ListView.builder(
@@ -307,8 +549,8 @@ class _SearchPageState extends State<SearchPage> {
                                             vertical: 20,
                                           ),
                                           child: Center(
-                                            child: AppLoader(
-                                              size: AppLoader.small,
+                                            child: CupertinoActivityIndicator(
+                                              radius: 12,
                                             ),
                                           ),
                                         );
@@ -346,24 +588,17 @@ class _SearchPageState extends State<SearchPage> {
                                                           .isNotEmpty
                                                       ? _results[i].genres.first
                                                       : null,
-                                                  showTitle: true,
                                                   onTap: () {
                                                     Navigator.push(
                                                       context,
-                                                      CupertinoPageRoute(
-                                                        builder: (_) =>
-                                                            ContentDetailsPage(
-                                                              service: widget
-                                                                  .service,
-                                                              movie:
-                                                                  _results[i],
-                                                              profile:
-                                                                  widget
-                                                                      .profile ??
-                                                                  widget
-                                                                      .service
-                                                                      .currentProfile,
-                                                            ),
+                                                      ContentDetailsPage.prefetchRoute(
+                                                        service: widget.service,
+                                                        movie: _results[i],
+                                                        profile:
+                                                            widget.profile ??
+                                                            widget
+                                                                .service
+                                                                .currentProfile,
                                                       ),
                                                     );
                                                   },

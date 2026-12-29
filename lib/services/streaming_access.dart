@@ -53,6 +53,7 @@ class StreamingAccess {
             ? StreamingAccessKind.trialExpired
             : StreamingAccessKind.expired;
       case SubscriptionStatus.otherDevice:
+      case SubscriptionStatus.deviceLimit:
         return StreamingAccessKind.otherDevice;
       case SubscriptionStatus.required:
       case SubscriptionStatus.invalidCode:
@@ -86,13 +87,13 @@ class StreamingAccess {
       final snapshot = await _service.redeem(user, code);
       if (snapshot.status == SubscriptionStatus.active) return null;
       return switch (snapshot.status) {
-        SubscriptionStatus.invalidCode => 'الكود غير صالح أو سبق استخدامه.',
+        SubscriptionStatus.invalidCode => 'الرمز غير صالح أو سبق استخدامه.',
         SubscriptionStatus.otherDevice => 'الحساب مفعّل على جهاز آخر.',
         SubscriptionStatus.required => 'لم يُعثر على اشتراك لهذا الحساب.',
-        _ => 'تعذّر التحقق من الكود. تحقق من الاتصال وحاول مرة أخرى.',
+        _ => 'تعذّر التحقق من الرمز. تحقّق من اتصالك وحاول مجددًا.',
       };
     } on Exception {
-      return 'تعذّر التحقق من الكود. تحقق من الاتصال وحاول مرة أخرى.';
+      return 'تعذّر التحقق من الرمز. تحقّق من اتصالك وحاول مجددًا.';
     }
   }
 

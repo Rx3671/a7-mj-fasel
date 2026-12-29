@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/cupertino.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
@@ -24,7 +25,7 @@ class EpisodesSection extends StatefulWidget {
   /// Newest resume point for this title; marks the episode with an «أكمل» badge.
   final ResumeEntry? resumeEntry;
 
-  /// Completed episodes for this title. Draws the gold check under the episode
+  /// Completed episodes for this title. Draws a neutral check under the episode
   /// number so «تمت المشاهدة» is visible inside the list too.
   final List<ResumeEntry> finishedEntries;
 
@@ -48,6 +49,8 @@ class _EpisodesSectionState extends State<EpisodesSection> {
   List<Episode> _currentEpisodes = [];
   bool _isLoadingEpisodes = false;
   int _seasonLoadId = 0;
+  int _viewCountsLoadId = 0;
+  Map<int, int> _seasonViewCounts = const {};
   final Set<String> _loadingDownloads = {};
   final ScrollController _scrollController = ScrollController();
   String? _highlightEpisodeUrl;
@@ -78,12 +81,53 @@ class _EpisodesSectionState extends State<EpisodesSection> {
       _scheduleScrollToHighlight();
     }
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {});
+    if (widget.details.seasons.isNotEmpty &&
+        widget.details.source != ContentSource.shooflive) {
+      unawaited(_loadSeasonViewCounts());
+    }
   }
+
+  Future<void> _loadSeasonViewCounts() async {
+    final requestId = ++_viewCountsLoadId;
+    try {
+      final counts = await widget.service.fetchMirrorSeasonViewCounts(
+        widget.details.title,
+      );
+      if (!mounted || requestId != _viewCountsLoadId || counts.isEmpty) return;
+      setState(() => _seasonViewCounts = counts);
+    } catch (_) {
+      // Mirror-only metadata must never block the FaselPlus episode selector.
+    }
+  }
+
+  int? _viewCountFor(Season season, int index) {
+    final number = MirrorStreamService.seasonNumberForLabel(season.name, index);
+    return number < 1 ? null : _seasonViewCounts[number];
+  }
+
+  int? get _selectedSeasonViewCount {
+    final seasons = widget.details.seasons;
+    for (var index = 0; index < seasons.length; index++) {
+      if (seasons[index].id == _selectedSeasonId) {
+        return _viewCountFor(seasons[index], index);
+      }
+    }
+    return null;
+  }
+
+  static String _formatViewCount(int count) => count
+      .toString()
+      .replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => '٬');
 
   @override
   void didUpdateWidget(covariant EpisodesSection oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.details.title != widget.details.title &&
+        widget.details.seasons.isNotEmpty &&
+        widget.details.source != ContentSource.shooflive) {
+      _seasonViewCounts = const {};
+      unawaited(_loadSeasonViewCounts());
+    }
     final incoming = widget.initialSeasonId;
     if (incoming != null &&
         incoming != _selectedSeasonId &&
@@ -103,24 +147,37 @@ class _EpisodesSectionState extends State<EpisodesSection> {
     super.dispose();
   }
 
-  /// Loads episodes for the auto-selected initial season
-  void _loadInitialSeason() async {
+  /// Loads episodes for the auto-selected initial season. Network errors must
+  /// not escape this fire-and-forget callback during details-page construction.
+  void _loadInitialSeason() {
+    final seasonId = _selectedSeasonId;
+    if (seasonId != null) unawaited(_loadSeasonEpisodes(seasonId));
+  }
+
+  Future<void> _loadSeasonEpisodes(String seasonId) async {
     final currentLoadId = ++_seasonLoadId;
-    setState(() => _isLoadingEpisodes = true);
-
-    final titleId =
-        FaselService.extractIdFromUrl(widget.movie.contentUrl) ?? '';
-    final eps = await widget.service.fetchSeasonEpisodes(
-      titleId,
-      _selectedSeasonId!,
-    );
-
-    if (currentLoadId != _seasonLoadId || !mounted) return;
     setState(() {
-      _currentEpisodes = eps;
-      _isLoadingEpisodes = false;
+      _isLoadingEpisodes = true;
+      _currentEpisodes = const [];
     });
-    _scheduleScrollToHighlight();
+    try {
+      final titleId =
+          FaselService.extractIdFromUrl(widget.movie.contentUrl) ?? '';
+      final episodes = await widget.service.fetchSeasonEpisodes(
+        titleId,
+        seasonId,
+      );
+      if (!mounted || currentLoadId != _seasonLoadId) return;
+      setState(() {
+        _currentEpisodes = episodes;
+        _isLoadingEpisodes = false;
+      });
+      _scheduleScrollToHighlight();
+    } catch (error) {
+      if (!mounted || currentLoadId != _seasonLoadId) return;
+      debugPrint('Unable to load season episodes (${error.runtimeType}).');
+      setState(() => _isLoadingEpisodes = false);
+    }
   }
 
   /// Checks if an episode's watchUrl matches the highlight target
@@ -193,28 +250,10 @@ class _EpisodesSectionState extends State<EpisodesSection> {
     });
   }
 
-  void _onSeasonChanged(String? newId) async {
+  void _onSeasonChanged(String? newId) {
     if (newId == null || newId == _selectedSeasonId) return;
-    final currentLoadId = ++_seasonLoadId;
-
-    setState(() {
-      _selectedSeasonId = newId;
-      _isLoadingEpisodes = true;
-    });
-
-    // Use shared helper instead of manual URL splitting
-    final titleId =
-        FaselService.extractIdFromUrl(widget.movie.contentUrl) ?? '';
-
-    final eps = await widget.service.fetchSeasonEpisodes(titleId, newId);
-
-    // Only apply if this is still the latest season request
-    if (currentLoadId != _seasonLoadId || !mounted) return;
-    setState(() {
-      _currentEpisodes = eps;
-      _isLoadingEpisodes = false;
-    });
-    _scheduleScrollToHighlight();
+    setState(() => _selectedSeasonId = newId);
+    unawaited(_loadSeasonEpisodes(newId));
   }
 
   /// Season number of the season currently selected in the list.
@@ -234,7 +273,20 @@ class _EpisodesSectionState extends State<EpisodesSection> {
     return null;
   }
 
-  void _openWatchLink(String url, {String? episodeTitle}) {
+  void _openWatchLink(Episode episode) {
+    final url = episode.watchUrl;
+    final episodeTitle = episode.title;
+    final decodedUrl = MirrorStreamService.decodeUrlSafely(
+      url,
+    ).replaceAll(RegExp(r'[-–_]'), ' ');
+    final markers = MirrorStreamService.parseEpisodeMarkers(
+      '$episodeTitle $decodedUrl',
+    );
+    // Shooflive parses these markers before cleaning episode labels. Prefer
+    // that metadata so the player saves the same episode identity used by its
+    // card, even when the cleaned title or URL has no visible episode number.
+    final episodeNumber = episode.episodeNumber ?? markers.episode;
+    final season = episode.seasonNumber ?? _seasonNumber ?? markers.season;
     final uri = Uri.tryParse(url);
     if (widget.details.source == ContentSource.shooflive ||
         (uri != null && ShoofliveService.isShoofliveUrl(uri))) {
@@ -245,23 +297,19 @@ class _EpisodesSectionState extends State<EpisodesSection> {
             service: widget.service,
             episodeUrl: url,
             title: widget.details.title,
-            episodeTitle: episodeTitle ?? 'الحلقة',
+            episodeTitle: episodeTitle,
+            posterUrl: widget.details.imageUrl,
+            season: season,
+            episode: episodeNumber,
+            seasonEpisodes: List.unmodifiable(_currentEpisodes),
+            shoofliveService: widget.service.shooflive,
           ),
         ),
       );
       return;
     }
-    // The episode number comes from the episode label or the watch URL, and is
-    // handed to the player so the mirror is asked for this episode and the
-    // header can show «الموسم X • الحلقة Y».
-    // The selected season in the list is authoritative: an episode label or URL
-    // may omit the season, and trusting `الحلقة N` alone fetched episode N of
-    // season 1 for every season.
-    final markers = MirrorStreamService.parseEpisodeMarkers(
-      '$episodeTitle ${Uri.decodeFull(url).replaceAll(RegExp(r'[-–_]'), ' ')}',
-    );
-    final season = _seasonNumber ?? markers.season;
-
+    // The selected season in the list is authoritative when episode markup
+    // omits it; episode metadata from the parser is still preferred when set.
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -273,11 +321,42 @@ class _EpisodesSectionState extends State<EpisodesSection> {
           posterUrl: widget.details.imageUrl,
           dataType: widget.details.isSeries ? 'series' : 'movie',
           season: season,
-          episode: markers.episode,
+          episode: episodeNumber,
           seasonEpisodes: List.unmodifiable(_currentEpisodes),
         ),
       ),
     );
+  }
+
+  static String? _watchIdentity(String? value) {
+    if (value == null || value.trim().isEmpty) return null;
+    final uri = Uri.tryParse(value.trim());
+    if (uri == null || uri.path.isEmpty) return null;
+    final keys = uri.queryParameters.keys.toList()..sort();
+    return Uri(
+      path: uri.path.startsWith('/') ? uri.path : '/${uri.path}',
+      queryParameters: {for (final key in keys) key: uri.queryParameters[key]!},
+    ).toString();
+  }
+
+  static bool _sameEpisodeUrl(String? left, String? right) {
+    final leftIdentity = _watchIdentity(left);
+    return leftIdentity != null && leftIdentity == _watchIdentity(right);
+  }
+
+  static bool _entryMatchesEpisode(
+    ResumeEntry entry,
+    Episode episode,
+    int? episodeNumber,
+    int? seasonNumber,
+  ) {
+    // URL identity is the most reliable key for Shooflive: its catalogue can
+    // omit markers from cleaned labels even though playback stored the URL.
+    if (_sameEpisodeUrl(entry.watchUrl, episode.watchUrl)) return true;
+    if (episodeNumber == null || entry.episode != episodeNumber) return false;
+    return entry.season == null ||
+        seasonNumber == null ||
+        entry.season == seasonNumber;
   }
 
   // Kept for when downloads ship; the list shows a disabled icon for now.
@@ -718,7 +797,9 @@ class _EpisodesSectionState extends State<EpisodesSection> {
   }
 
   String _getSelectedSeasonName() {
-    if (_selectedSeasonId == null) return 'اختر الموسم';
+    if (_selectedSeasonId == null || widget.details.seasons.isEmpty) {
+      return 'اختر الموسم';
+    }
     final season = widget.details.seasons.firstWhere(
       (s) => s.id == _selectedSeasonId,
       orElse: () => widget.details.seasons.first,
@@ -872,6 +953,48 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                                                           ),
                                                         ),
                                                       ),
+                                                      if (_viewCountFor(
+                                                            season,
+                                                            widget
+                                                                .details
+                                                                .seasons
+                                                                .indexOf(
+                                                                  season,
+                                                                ),
+                                                          )
+                                                          case final viewCount?) ...[
+                                                        const SizedBox(
+                                                          width: 8,
+                                                        ),
+                                                        Row(
+                                                          mainAxisSize:
+                                                              MainAxisSize.min,
+                                                          children: [
+                                                            const Icon(
+                                                              CupertinoIcons
+                                                                  .eye,
+                                                              color: Colors
+                                                                  .white54,
+                                                              size: 13,
+                                                            ),
+                                                            const SizedBox(
+                                                              width: 4,
+                                                            ),
+                                                            Text(
+                                                              _formatViewCount(
+                                                                viewCount,
+                                                              ),
+                                                              style: const TextStyle(
+                                                                color: Colors
+                                                                    .white70,
+                                                                fontSize: 11.5,
+                                                                fontFamily:
+                                                                    'ThmanyahSans',
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                      ],
                                                       if (isSelected) ...[
                                                         const SizedBox(
                                                           width: 8,
@@ -976,6 +1099,24 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                               fontFamily: 'ThmanyahSans',
                             ),
                           ),
+                          if (_selectedSeasonViewCount
+                              case final viewCount?) ...[
+                            const SizedBox(width: 8),
+                            const Icon(
+                              CupertinoIcons.eye,
+                              color: Colors.white70,
+                              size: 13,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _formatViewCount(viewCount),
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 11,
+                                fontFamily: 'ThmanyahSans',
+                              ),
+                            ),
+                          ],
                           SizedBox(width: isLandscape ? 6.0 : 8.0),
                           Icon(
                             CupertinoIcons.chevron_down,
@@ -1026,18 +1167,7 @@ class _EpisodesSectionState extends State<EpisodesSection> {
             child: Center(child: AppLoader(size: AppLoader.medium)),
           )
         else if (_currentEpisodes.isEmpty)
-          const SizedBox(
-            height: 100,
-            child: Center(
-              child: Text(
-                'لا توجد حلقات',
-                style: TextStyle(
-                  color: CupertinoColors.systemGrey,
-                  fontSize: 15,
-                ),
-              ),
-            ),
-          )
+          _buildEmptyEpisodesState()
         else
           Builder(
             builder: (context) {
@@ -1081,29 +1211,105 @@ class _EpisodesSectionState extends State<EpisodesSection> {
     );
   }
 
+  Widget _buildEmptyEpisodesState() {
+    final isUpcoming =
+        widget.movie.isUpcoming ||
+        (widget.details.status?.contains('قريب') ?? false);
+    if (!isUpcoming) {
+      return const SizedBox(
+        height: 100,
+        child: Center(
+          child: Text(
+            'لا توجد حلقات',
+            style: TextStyle(color: CupertinoColors.systemGrey, fontSize: 15),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      key: const ValueKey('upcoming-episodes-empty-state'),
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      decoration: BoxDecoration(
+        color: AppColors.primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.primary.withValues(alpha: 0.28)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              color: AppColors.primary.withValues(alpha: 0.14),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              CupertinoIcons.clock,
+              color: AppColors.primary,
+              size: 20,
+            ),
+          ),
+          const SizedBox(width: 12),
+          const Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'قريبًا',
+                  style: TextStyle(
+                    color: AppColors.primary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                    fontFamily: 'ThmanyahSans',
+                  ),
+                ),
+                SizedBox(height: 4),
+                Text(
+                  'ستتوفر الحلقات عند طرحها.',
+                  style: TextStyle(
+                    color: Colors.white70,
+                    fontSize: 12,
+                    height: 1.4,
+                    fontFamily: 'ThmanyahSans',
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildEpisodeCard(Episode ep) {
+    // Shooflive preserves this explicit prefix for preview-only episode cards.
+    // Do not infer an advertisement from a URL or a thumbnail: playable
+    // episodes can contain unrelated promotional text.
+    final isAdvertisement =
+        ep.source == ContentSource.shooflive &&
+        RegExp(r'^إعلان(?:\s|$)').hasMatch(ep.title.trim());
     final isHighlighted = _matchesHighlight(ep.watchUrl);
     final resume = widget.resumeEntry;
+    final decodedUrl = MirrorStreamService.decodeUrlSafely(
+      ep.watchUrl,
+    ).replaceAll(RegExp(r'[-–_]'), ' ');
     final epNumber =
+        ep.episodeNumber ??
         MirrorStreamService.parseEpisodeMarkers(ep.title).episode ??
-        MirrorStreamService.parseEpisodeMarkers(
-          Uri.decodeFull(ep.watchUrl).replaceAll(RegExp(r'[-–_]'), ' '),
-        ).episode;
-    final seasonNumber = _seasonNumber;
+        MirrorStreamService.parseEpisodeMarkers(decodedUrl).episode;
+    final seasonNumber = ep.seasonNumber ?? _seasonNumber;
     final showResumeBadge =
-        resume?.episode != null &&
-        epNumber == resume!.episode &&
-        (resume.season == null ||
-            seasonNumber == null ||
-            resume.season == seasonNumber);
-    final isFinished = widget.finishedEntries.any(
-      (entry) =>
-          epNumber != null &&
-          entry.episode == epNumber &&
-          (entry.season == null ||
-              seasonNumber == null ||
-              entry.season == seasonNumber),
-    );
+        !isAdvertisement &&
+        resume != null &&
+        _entryMatchesEpisode(resume, ep, epNumber, seasonNumber);
+    final isFinished =
+        !isAdvertisement &&
+        widget.finishedEntries.any(
+          (entry) => _entryMatchesEpisode(entry, ep, epNumber, seasonNumber),
+        );
 
     return Container(
       decoration: isHighlighted
@@ -1119,7 +1325,7 @@ class _EpisodesSectionState extends State<EpisodesSection> {
       padding: EdgeInsets.all(isHighlighted ? 4 : 2),
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
-        onTap: () => _openWatchLink(ep.watchUrl, episodeTitle: ep.title),
+        onTap: isAdvertisement ? null : () => _openWatchLink(ep),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           child: Row(
@@ -1147,23 +1353,50 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                         )
                       else
                         const ColoredBox(color: Color(0xFF1C1C1E)),
-                      Center(
-                        child: Container(
-                          width: 30,
-                          height: 30,
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.92),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(
-                            CupertinoIcons.play_fill,
-                            color: Colors.black,
-                            size: 15,
+                      if (!isAdvertisement)
+                        Center(
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.92),
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              CupertinoIcons.play_fill,
+                              color: Colors.black,
+                              size: 15,
+                            ),
                           ),
                         ),
-                      ),
+                      // Preview-only announcements are clearly identified on
+                      // the artwork and cannot be mistaken for playable video.
+                      if (isAdvertisement)
+                        Positioned(
+                          top: 4,
+                          right: 4,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: const Text(
+                              'إعلان',
+                              style: TextStyle(
+                                color: Colors.black,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                fontFamily: 'ThmanyahSans',
+                              ),
+                            ),
+                          ),
+                        ),
                       // «أكمل» sits on the top-right corner of the artwork.
-                      if (showResumeBadge)
+                      if (showResumeBadge && !isAdvertisement)
                         Positioned(
                           top: 4,
                           right: 4,
@@ -1215,8 +1448,8 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                 ),
               ),
               const SizedBox(width: 12),
-              // Episode number and its state. «تمت المشاهدة» is a gold check
-              // directly under the number so the row reads at a glance.
+              // Episode number and its state. «تمت المشاهدة» uses a compact
+              // checkmark under the number so the row reads at a glance.
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1270,23 +1503,24 @@ class _EpisodesSectionState extends State<EpisodesSection> {
                 ),
               ),
               const SizedBox(width: 6),
-              // Download is intentionally disabled until the feature ships.
-              CupertinoButton(
-                padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                onPressed: () {
-                  TopNotification.show(
-                    context,
-                    title: 'التحميلات',
-                    message: 'التحميل تحت التطوير',
-                    type: NotificationType.info,
-                  );
-                },
-                child: Icon(
-                  CupertinoIcons.cloud_download,
-                  color: Colors.white.withValues(alpha: 0.3),
-                  size: 22,
+              // Announcements are preview cards, not downloadable episodes.
+              if (!isAdvertisement)
+                CupertinoButton(
+                  padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                  onPressed: () {
+                    TopNotification.show(
+                      context,
+                      title: 'التحميلات',
+                      message: 'ميزة التحميل غير متاحة حاليًا.',
+                      type: NotificationType.info,
+                    );
+                  },
+                  child: Icon(
+                    CupertinoIcons.cloud_download,
+                    color: Colors.white.withValues(alpha: 0.3),
+                    size: 22,
+                  ),
                 ),
-              ),
             ],
           ),
         ),

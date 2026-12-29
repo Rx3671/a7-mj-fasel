@@ -37,12 +37,14 @@ Future<void> showAppUpdateDialog(
                   update.forced
                       ? CupertinoIcons.exclamationmark_triangle_fill
                       : CupertinoIcons.arrow_down_circle_fill,
-                  color: update.forced ? Colors.orangeAccent : AppColors.primary,
+                  color: update.forced
+                      ? Colors.orangeAccent
+                      : AppColors.primary,
                   size: 44,
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  update.forced ? 'تحديث إجباري' : 'يتوفر تحديث جديد',
+                  update.forced ? 'تحديث مطلوب' : 'يتوفر تحديث جديد',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: Colors.white,
@@ -96,7 +98,7 @@ Future<void> showAppUpdateDialog(
                   child: FilledButton(
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
+                      foregroundColor: Colors.black,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),

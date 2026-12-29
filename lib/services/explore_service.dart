@@ -74,12 +74,42 @@ class ExploreService extends BaseService {
   );
 
   Future<List<Movie>> _loadPersonWorks(String personId, int page) async {
-    final response = await fastNet.get(
-      '/person/$personId?page=$page',
-      cookieJar: cookieJar,
-    );
-    if (response.isSuccess) {
-      return HtmlParser.parseMovies(parser.parse(response.data));
+    final path = '/person/$personId';
+    final query = {'page': '$page'};
+
+    // The regular fast client is the cheap path: it downloads only the HTML
+    // document (not its images, CSS, fonts, or scripts). Person pages are
+    // server-rendered, so a successful parse needs no browser/WebView resources.
+    try {
+      final response = await fastNet.get(
+        '$path?page=$page',
+        headers: {'Accept': 'text/html,application/xhtml+xml;q=0.9'},
+        cookieJar: cookieJar,
+      );
+      if (response.isSuccess) {
+        final works = HtmlParser.parseMovies(parser.parse(response.data));
+        if (works.isNotEmpty) return works;
+      }
+    } catch (_) {
+      // Retry below with the shared browser-compatible Dio settings.
+    }
+
+    // Some edge/CDN responses are 2xx but omit the full server-rendered card
+    // markup for the fast client. Retry only on that failure path; using Dio's
+    // explicit HTML-page options avoids requesting an AJAX fragment instead.
+    try {
+      final response = await dio.get<String>(
+        path,
+        queryParameters: query,
+        options: BaseService.htmlPageOptions(
+          referer: '${BaseService.baseUrl}$path',
+        ),
+      );
+      if (response.statusCode == 200 && response.data != null) {
+        return HtmlParser.parseMovies(parser.parse(response.data!));
+      }
+    } catch (_) {
+      // Return an empty list to the page's retryable empty/error state.
     }
     return [];
   }

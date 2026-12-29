@@ -7,6 +7,7 @@ export 'local_account_store.dart';
 export 'local_auth_path.dart';
 export 'poster_cache.dart';
 export 'resume_store.dart';
+export 'home_section_preferences.dart';
 export 'watchlist_store.dart';
 export 'silent_session_service.dart';
 export 'watchlist_service.dart';

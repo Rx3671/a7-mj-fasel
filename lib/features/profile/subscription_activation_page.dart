@@ -14,9 +14,9 @@ import 'package:fasel_plus/services/subscription_access.dart';
 
 /// Final sign-up step: activate the subscription.
 ///
-/// The account (e-mail, password, profile name) is already created when this
-/// screen opens; the code step is a **page** so the flow stays sequential
-/// instead of interrupting the user with a dialog over the home screen.
+/// Sign-up data is held as a pending local registration when this screen opens.
+/// No Firebase identity is created until the viewer submits a subscription code;
+/// the pending account stays locked until the server accepts the code.
 class SubscriptionActivationPage extends StatefulWidget {
   const SubscriptionActivationPage({super.key});
 
@@ -54,11 +54,11 @@ class _SubscriptionActivationPageState
     if (_busy) return;
     final code = _code.text.trim().toUpperCase();
     if (code.isEmpty) {
-      setState(() => _error = 'أدخل كود الاشتراك للمتابعة.');
+      setState(() => _error = 'أدخل رمز الاشتراك للمتابعة.');
       return;
     }
     if (!SubscriptionAccess.validCodeFormat(code)) {
-      setState(() => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.');
+      setState(() => _error = 'صيغة الرمز غير صحيحة. تأكد من إدخاله كما وصلك.');
       return;
     }
     if (!SubscriptionAccess.configured) {
@@ -111,15 +111,15 @@ class _SubscriptionActivationPageState
       case SubscriptionStatus.active:
         await _openHome();
       case SubscriptionStatus.invalidCode:
-        setState(() => _error = 'الكود غير صالح أو سبق استخدامه.');
+        setState(() => _error = 'الرمز غير صالح أو سبق استخدامه.');
       case SubscriptionStatus.otherDevice:
         await _signOut(releaseSession: false);
       case SubscriptionStatus.expired:
-        setState(() => _error = 'انتهت صلاحية هذا الكود. استخدم كودًا جديدًا.');
+        setState(() => _error = 'انتهت صلاحية هذا الرمز. استخدم رمزًا جديدًا.');
       default:
         setState(
           () => _error =
-              'تعذّر التحقق من الكود الآن. تحقق من الاتصال وحاول مجددًا.',
+              'تعذّر التحقق من الرمز الآن. تحقّق من الاتصال وحاول مجددًا.',
         );
     }
   }
@@ -246,7 +246,7 @@ class _SubscriptionActivationPageState
             _buildSteps(),
             const SizedBox(height: 28),
             const Text(
-              'حسابك جاهز',
+              'أكمل تفعيل حسابك',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppColors.textPrimary,
@@ -257,8 +257,8 @@ class _SubscriptionActivationPageState
             ),
             const SizedBox(height: 8),
             const Text(
-              'تم إنشاء حسابك بنجاح. أدخل كود الاشتراك لتفعيل الوصول '
-              'وإكمال إنشاء الحساب.',
+              'أدخل رمز اشتراك صالحًا لتفعيل حسابك. '
+              'لن تتمكن من استخدام التطبيق قبل التحقق من الرمز.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppColors.textSecondary,
@@ -269,7 +269,7 @@ class _SubscriptionActivationPageState
             ),
             const SizedBox(height: 28),
             Text(
-              'كود الاشتراك',
+              'رمز الاشتراك',
               style: const TextStyle(
                 color: AppColors.textSecondary,
                 fontSize: 13,
@@ -284,10 +284,11 @@ class _SubscriptionActivationPageState
               autocorrect: false,
               enableSuggestions: false,
               textCapitalization: TextCapitalization.characters,
-              maxLength: 15,
+              // New MJTV trial codes are 21 characters; legacy MJ codes are shorter.
+              maxLength: 21,
               onSubmitted: (_) => _activate(),
               decoration: InputDecoration(
-                hintText: 'أدخل كود الاشتراك',
+                hintText: 'أدخل رمز الاشتراك',
                 filled: true,
                 fillColor: AppColors.surface,
                 border: OutlineInputBorder(
@@ -353,9 +354,14 @@ class _SubscriptionActivationPageState
               ),
             ),
             const SizedBox(height: 8),
-            TextButton(
+            TextButton.icon(
               onPressed: _busy ? null : _purchaseSubscription,
-              child: const Text('ليس لديك رمز اشتراك؟ شراء اشتراك'),
+              style: TextButton.styleFrom(foregroundColor: AppColors.primary),
+              icon: const Icon(CupertinoIcons.cart, size: 18),
+              label: const Text(
+                'شراء اشتراك',
+                style: TextStyle(fontFamily: 'ThmanyahSans'),
+              ),
             ),
             const SizedBox(height: 4),
             TextButton(

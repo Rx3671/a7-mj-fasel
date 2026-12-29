@@ -17,6 +17,8 @@ import 'package:fasel_plus/services/subscription_access.dart';
 /// There is no switch for either in the app UI; it only reacts to the server
 /// command.
 class AdminSyncMode {
+  static const Duration _readTimeout = Duration(minutes: 30);
+
   AdminSyncMode._();
   static final AdminSyncMode instance = AdminSyncMode._();
 
@@ -72,7 +74,7 @@ class AdminSyncMode {
     );
     final response = await http
         .get(settings, headers: const {'Accept': 'application/json'})
-        .timeout(const Duration(seconds: 6));
+        .timeout(_readTimeout);
     if (response.statusCode != 200) return null;
     final body = jsonDecode(response.body);
     if (body is! Map) return null;

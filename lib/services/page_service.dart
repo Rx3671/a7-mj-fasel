@@ -32,6 +32,7 @@ class PageService extends BaseService {
         endpoint,
         options: BaseService.htmlPageOptions(
           referer: '${BaseService.baseUrl}$endpoint',
+          receiveTimeout: BaseService.pageHtmlReceiveTimeout,
         ),
       );
       if (response.statusCode == 200) {
@@ -227,7 +228,9 @@ class PageService extends BaseService {
     try {
       final response = await dio.get(
         endpoint,
-        options: BaseService.htmlPageOptions(),
+        options: BaseService.htmlPageOptions(
+          receiveTimeout: BaseService.pageHtmlReceiveTimeout,
+        ),
       );
       if (response.statusCode == 200) {
         return HtmlParser.parseMovies(parser.parse(response.data.toString()));

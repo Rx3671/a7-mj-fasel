@@ -5,33 +5,69 @@ import 'package:path_provider/path_provider.dart';
 
 /// Filesystem locations the app can actually write to.
 ///
-/// Every path provider call can fail on Windows: `getApplicationDocumentsDirectory`
-/// resolves to `%USERPROFILE%\Documents`, which is often ACL-protected, and
-/// `getApplicationSupportDirectory` fails when the executable sits in a
-/// protected location (running the built exe from the Desktop is the usual
-/// case). Both produced `PathAccessException … errno 5` here, and the cookie
-/// store took the whole network layer down with it.
-///
-/// Every helper therefore walks a chain and ends at the system temp folder,
-/// which is writable for any user — except [documentsForUser], where handing the
-/// user a temp path would silently lose their file.
+/// Path-provider calls can return directories which exist but are not writable
+/// under the current Windows account. Each candidate is verified with a real
+/// create/write/delete probe before the app uses it; the system temp folder is
+/// only a final candidate because it can also be denied by policy.
+typedef DirectoryProvider = Future<Directory> Function();
+
 class AppPaths {
   AppPaths._();
 
+  static int _probeSequence = 0;
+
   /// Per-user writable folder for caches and small state (cookie jar).
-  static Future<Directory> writableBase() async {
-    for (final candidate in <Future<Directory> Function()>[
-      getApplicationSupportDirectory,
-      getApplicationCacheDirectory,
-    ]) {
+  static Future<Directory> writableBase({
+    List<DirectoryProvider>? candidates,
+  }) async {
+    final providers =
+        candidates ??
+        <DirectoryProvider>[
+          getApplicationSupportDirectory,
+          getApplicationCacheDirectory,
+          () async {
+            final downloads = await getDownloadsDirectory();
+            if (downloads == null) {
+              throw const FileSystemException('Downloads folder unavailable');
+            }
+            return Directory('${downloads.path}${Platform.pathSeparator}MJ TV');
+          },
+          () async => Directory(
+            '${Directory.current.path}${Platform.pathSeparator}.mjtv-runtime',
+          ),
+          () async => Directory.systemTemp,
+        ];
+
+    for (final candidate in providers) {
       try {
-        return await candidate();
-      } catch (e) {
-        debugPrint('[AppPaths] directory unavailable: $e');
+        final directory = await candidate();
+        await ensureWritableDirectory(directory);
+        return directory;
+      } catch (error) {
+        debugPrint(
+          '[AppPaths] candidate unavailable (${error.runtimeType}); trying next location.',
+        );
       }
     }
-    debugPrint('[AppPaths] falling back to the temp folder');
-    return Directory.systemTemp;
+    throw const FileSystemException(
+      'No writable application data directory is available',
+    );
+  }
+
+  /// Creates [directory] and verifies that files can be written and removed.
+  static Future<void> ensureWritableDirectory(Directory directory) async {
+    await directory.create(recursive: true);
+    final probe = File(
+      '${directory.path}${Platform.pathSeparator}.mjtv-write-probe-'
+      '${DateTime.now().microsecondsSinceEpoch}-${_probeSequence++}',
+    );
+    try {
+      await probe.writeAsBytes(const <int>[0x4d, 0x4a], flush: true);
+    } finally {
+      if (await probe.exists()) {
+        await probe.delete();
+      }
+    }
   }
 
   /// Folder for user-visible downloads.
@@ -47,7 +83,7 @@ class AppPaths {
       try {
         final dir = await candidate();
         if (dir == null) continue;
-        await dir.create(recursive: true);
+        await ensureWritableDirectory(dir);
         return dir;
       } catch (e) {
         debugPrint('[AppPaths] downloads directory unavailable: $e');

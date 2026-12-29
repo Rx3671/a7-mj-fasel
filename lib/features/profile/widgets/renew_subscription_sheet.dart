@@ -8,25 +8,34 @@ import 'package:fasel_plus/services/subscription_status_service.dart';
 /// Opens the code entry as a bottom sheet, not an alert dialog.
 ///
 /// A centred alert on a dark player read as a foreign popup (grey Material box
-/// over the video). The sheet matches the rest of the app: dark surface, gold
-/// action, drag handle, and it rises with the keyboard.
+/// over the video). The sheet matches the rest of the app: dark surface,
+/// neutral white action, drag handle, and it rises with the keyboard.
 Future<bool?> showRenewSubscriptionSheet(
   BuildContext context, {
   required Future<SubscriptionSnapshot> Function(String code) onSubmit,
 }) {
-  // Compact on purpose: on a landscape phone the screen is only ~430 pt tall,
-  // and a sheet that fills it read as a page. The cap keeps it a short card;
-  // the body scrolls when the keyboard is up.
-  final screenHeight = MediaQuery.sizeOf(context).height;
-  final maxHeight = (screenHeight * 0.62).clamp(250.0, 400.0);
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
     barrierColor: const Color(0x99000000),
-    constraints: BoxConstraints(maxWidth: 560, maxHeight: maxHeight),
-    builder: (_) => RenewSubscriptionSheet(onSubmit: onSubmit),
+    constraints: const BoxConstraints(maxWidth: 560),
+    builder: (sheetContext) {
+      // Recompute against the usable viewport after the keyboard animates in.
+      // A height computed before opening the sheet leaves a large, clipped
+      // surface behind the keyboard on phones using a tall software keyboard.
+      final media = MediaQuery.of(sheetContext);
+      final usableHeight = (media.size.height - media.viewInsets.bottom).clamp(
+        0.0,
+        media.size.height,
+      );
+      final maxHeight = (usableHeight * 0.72).clamp(240.0, 460.0);
+      return ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxHeight),
+        child: RenewSubscriptionSheet(onSubmit: onSubmit),
+      );
+    },
   );
 }
 
@@ -63,34 +72,44 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
     if (_checking) return;
     final next = _nextAttemptAt;
     if (next != null && DateTime.now().isBefore(next)) {
-      setState(() => _error = 'انتظر لحظات قبل إعادة المحاولة.');
+      setState(() => _error = 'انتظر ثانيتين قبل المحاولة مرة ثانية.');
       return;
     }
     final code = _controller.text.trim().toUpperCase();
     if (!SubscriptionAccess.validCodeFormat(code)) {
-      setState(() => _error = 'صيغة الكود غير صحيحة. تأكد من كتابته كما وصلك.');
+      setState(() => _error = 'الرمز غير صحيح. راجع كتابته وجرّب مرة ثانية.');
       return;
     }
     setState(() {
       _checking = true;
       _error = null;
     });
-    final snapshot = await widget.onSubmit(code);
-    if (!mounted) return;
-    if (snapshot.status == SubscriptionStatus.active) {
-      Navigator.of(context).pop(true);
-      return;
+    try {
+      final snapshot = await widget.onSubmit(code);
+      if (!mounted) return;
+      if (snapshot.status == SubscriptionStatus.active) {
+        Navigator.of(context).pop(true);
+        return;
+      }
+      _nextAttemptAt = DateTime.now().add(_retryDelay);
+      setState(() {
+        _checking = false;
+        _error = switch (snapshot.status) {
+          SubscriptionStatus.invalidCode => 'الرمز غير صالح أو استُخدم من قبل.',
+          SubscriptionStatus.otherDevice => 'الحساب مفعّل على جهاز ثاني.',
+          SubscriptionStatus.required => 'ما لقينا اشتراكًا لهذا الحساب.',
+          _ => 'ما قدرنا نتحقق من الرمز. تأكد من اتصالك وجرّب مرة ثانية.',
+        };
+      });
+    } catch (_) {
+      if (!mounted) return;
+      _nextAttemptAt = DateTime.now().add(_retryDelay);
+      setState(() {
+        _checking = false;
+        _error =
+            'ما قدرنا نتصل بخدمة الاشتراك. تأكد من اتصالك وجرّب مرة ثانية.';
+      });
     }
-    _nextAttemptAt = DateTime.now().add(_retryDelay);
-    setState(() {
-      _checking = false;
-      _error = switch (snapshot.status) {
-        SubscriptionStatus.invalidCode => 'الكود غير صالح أو سبق استخدامه.',
-        SubscriptionStatus.otherDevice => 'الحساب مفعّل على جهاز آخر.',
-        SubscriptionStatus.required => 'لم يُعثر على اشتراك لهذا الحساب.',
-        _ => 'تعذّر التحقق من الكود. تحقق من الاتصال وحاول مرة أخرى.',
-      };
-    });
   }
 
   @override
@@ -161,7 +180,7 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                   ),
                   const SizedBox(height: 2),
                   const Text(
-                    'أدخل كود التجديد لمواصلة المشاهدة.',
+                    'أدخل رمز اشتراكك عشان تواصل المشاهدة.',
                     style: TextStyle(
                       color: AppColors.textSecondary,
                       fontSize: 12.5,
@@ -178,7 +197,8 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                     textAlignVertical: TextAlignVertical.center,
                     autocorrect: false,
                     enableSuggestions: false,
-                    maxLength: 35,
+                    // Maximum length of a new MJTV trial code.
+                    maxLength: 21,
                     textCapitalization: TextCapitalization.characters,
                     style: const TextStyle(
                       color: AppColors.textPrimary,
@@ -187,7 +207,7 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                       fontFamily: 'ThmanyahSans',
                     ),
                     decoration: InputDecoration(
-                      hintText: 'أدخل كود الاشتراك',
+                      hintText: 'أدخل رمز اشتراكك',
                       hintStyle: const TextStyle(
                         color: AppColors.textMuted,
                         letterSpacing: 0,

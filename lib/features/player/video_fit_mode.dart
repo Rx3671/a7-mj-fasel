@@ -14,9 +14,9 @@ extension VideoFitModeX on VideoFitMode {
   };
 
   String get label => switch (this) {
-    VideoFitMode.original => 'الأصلي',
+    VideoFitMode.original => 'الأبعاد الأصلية',
     VideoFitMode.cover => 'ملء الشاشة',
-    VideoFitMode.stretch => 'تمدّد',
+    VideoFitMode.stretch => 'تمديد الصورة',
   };
 
   IconData get icon => switch (this) {

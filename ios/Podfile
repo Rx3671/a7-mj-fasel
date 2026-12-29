@@ -27,7 +27,7 @@ require File.expand_path(File.join('packages', 'flutter_tools', 'bin', 'podhelpe
 
 flutter_ios_podfile_setup
 
-target 'Runner' do
+target 'MJTV' do
   # Native plugins used by the app: the headless WebView bridge, the media
   # player, cookies, storage and the rest come in through this.
   use_frameworks!

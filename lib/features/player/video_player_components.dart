@@ -1071,6 +1071,14 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
 
   Future<void> _showEpisodesList() async {
     VideoLogger.log(PlayerOp.ui, 'Opening Episodes List Menu');
+    if (widget.directStreamUrl != null) {
+      TopNotification.show(
+        context,
+        message: 'اختر الحلقة من صفحة المسلسل',
+        type: NotificationType.warning,
+      );
+      return;
+    }
     // Opening the sheet twice stacks two copies of it; ignore re-entrant taps.
     if (_episodesSheetOpen || _playerSettingsOpen) return;
     _episodesSheetOpen = true;
@@ -1470,7 +1478,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           episode:
               MirrorStreamService.parseEpisodeMarkers(ep.title).episode ??
               MirrorStreamService.parseEpisodeMarkers(
-                Uri.decodeFull(ep.watchUrl).replaceAll(RegExp(r'[-–_]'), ' '),
+                MirrorStreamService.decodeUrlSafely(
+                  ep.watchUrl,
+                ).replaceAll(RegExp(r'[-–_]'), ' '),
               ).episode,
         ),
         transitionsBuilder: (context, anim, secondaryAnim, child) {
@@ -1489,12 +1499,15 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     if (_playerSettingsOpen || _episodesSheetOpen) return;
     _playerSettingsOpen = true;
     final showQuality = !speedOnly && !widget.isLocalPage;
+    StateSetter? refreshPanel;
+    void onServersChanged() => refreshPanel?.call(() {});
 
     try {
       // Startup already resolved this item's signed links. Fetch full details
       // at most once only when it did not include selectable renditions; never
       // re-resolve the mirror every time the settings panel is opened.
       if (showQuality &&
+          widget.directStreamUrl == null &&
           !_qualityLinks.hasSpecificQualities &&
           !_qualityLookupAttempted) {
         _qualityLookupAttempted = true;
@@ -1508,12 +1521,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         }
       }
       if (!mounted) return;
-      final qualities = _qualityLinks.options;
-      final active = _currentQualityLabel.toLowerCase() == 'auto'
-          ? 'تلقائي'
-          : _currentQualityLabel;
       const speeds = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
       var applyingSpeed = false;
+      widget.directStreamServerUpdates?.addListener(onServersChanged);
 
       await showModalBottomSheet<void>(
         context: context,
@@ -1523,6 +1533,24 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         constraints: const BoxConstraints(maxWidth: 680),
         builder: (sheetContext) => StatefulBuilder(
           builder: (panelContext, updatePanel) {
+            refreshPanel = panelContext.mounted ? updatePanel : null;
+            final shoofServer = _activeShoofliveServer;
+            final qualities = widget.directStreamUrl != null
+                ? <String, String>{
+                    'تلقائي': shoofServer?.url ?? widget.directStreamUrl!,
+                    for (final entry
+                        in shoofServer?.qualities.entries ??
+                            const <MapEntry<String, String>>[])
+                      if (entry.key.toLowerCase() != 'auto' &&
+                          entry.key != 'تلقائي')
+                        entry.key: entry.value,
+                  }
+                : _qualityLinks.options;
+            final active = widget.directStreamUrl != null
+                ? _activeShoofliveQuality
+                : _currentQualityLabel.toLowerCase() == 'auto'
+                ? 'تلقائي'
+                : _currentQualityLabel;
             Widget group(String label, List<Widget> choices) => Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1538,6 +1566,19 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
               ],
             );
 
+            final serverOptions = group('خادم البث', [
+              for (final server in _shoofliveServers)
+                _playerChoice(
+                  server.name,
+                  selected: identical(server, _activeShoofliveServer),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    if (!identical(server, _activeShoofliveServer)) {
+                      _changeShoofliveSource(server);
+                    }
+                  },
+                ),
+            ]);
             final qualityOptions = group('جودة الفيديو', [
               if (qualities.isEmpty)
                 const Text('لا توجد خيارات جودة متاحة')
@@ -1549,7 +1590,14 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                     onTap: () {
                       Navigator.pop(sheetContext);
                       if (active != entry.key) {
-                        _changeQuality(entry.key);
+                        if (widget.directStreamUrl != null) {
+                          _changeShoofliveSource(
+                            shoofServer,
+                            quality: entry.key,
+                          );
+                        } else {
+                          _changeQuality(entry.key);
+                        }
                       }
                     },
                   ),
@@ -1591,15 +1639,37 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                       return Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(child: qualityOptions),
+                          Expanded(
+                            child: _shoofliveServers.isNotEmpty
+                                ? serverOptions
+                                : qualityOptions,
+                          ),
                           const SizedBox(width: 24),
-                          Expanded(child: speedOptions),
+                          Expanded(
+                            child: _shoofliveServers.isNotEmpty
+                                ? Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      qualityOptions,
+                                      const SizedBox(height: 16),
+                                      speedOptions,
+                                    ],
+                                  )
+                                : speedOptions,
+                          ),
                         ],
                       );
                     }
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if (_shoofliveServers.isNotEmpty) ...[
+                          serverOptions,
+                          const SizedBox(height: 16),
+                          const Divider(height: 1, color: AppColors.border),
+                          const SizedBox(height: 16),
+                        ],
                         qualityOptions,
                         const SizedBox(height: 16),
                         const Divider(height: 1, color: AppColors.border),
@@ -1615,6 +1685,8 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
         ),
       );
     } finally {
+      refreshPanel = null;
+      widget.directStreamServerUpdates?.removeListener(onServersChanged);
       _playerSettingsOpen = false;
     }
   }
@@ -2248,6 +2320,105 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
     });
   }
 
+  /// Switches Shooflive provider or rendition from the already-resolved
+  /// episode lease. Never calls the Fasel mirror or stores signed media URLs.
+  Future<void> _changeShoofliveSource(
+    ShoofliveServer? server, {
+    String quality = 'تلقائي',
+  }) async {
+    if (server == null || !mounted || _qualitySwitching) return;
+    final url = quality == 'تلقائي' ? server.url : server.qualities[quality];
+    if (url == null) return;
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return;
+    final old = _controller;
+    if (old == null || !old.value.isInitialized) return;
+    if (url == _currentResolvedStreamUrl &&
+        identical(server, _activeShoofliveServer)) {
+      setState(() => _activeShoofliveQuality = quality);
+      return;
+    }
+    _qualitySwitching = true;
+    final switchId = ++_qualitySwitchId;
+    final loadId = _loadId;
+    final initId = _playerInitId;
+    bool isCurrent() =>
+        mounted &&
+        !_isDisposed &&
+        switchId == _qualitySwitchId &&
+        loadId == _loadId &&
+        initId == _playerInitId &&
+        identical(old, _controller) &&
+        _accessKind == null &&
+        !_needsSignIn &&
+        !_needsActivation;
+    VideoPlayerController? replacement;
+    var pausedOld = false;
+    final originallyPlaying = old.value.isPlaying;
+    try {
+      // Keep the working stream alive until the replacement is ready. The
+      // candidate has no listener, so its errors cannot trigger recovery.
+      replacement = _createController(url, server.headers);
+      await _playbackRecovery.withTimeout(
+        replacement.initialize(),
+        PlaybackRecovery.playerInitializationTimeout,
+      );
+      if (!isCurrent()) return;
+      final position = old.value.position;
+      final wasPlaying = old.value.isPlaying;
+      final duration = replacement.value.duration;
+      if (position > Duration.zero && duration > Duration.zero) {
+        await replacement.seekTo(position < duration ? position : duration);
+      }
+      if (!isCurrent()) return;
+      await replacement.setVolume(_currentVolume);
+      if (_playbackSpeed != 1) {
+        await replacement.setPlaybackSpeed(_playbackSpeed);
+      }
+      if (!isCurrent()) return;
+      await _saveAndSyncProgress(localOnly: true);
+      if (!isCurrent()) return;
+      await old.pause();
+      pausedOld = true;
+      if (!isCurrent()) return;
+      if (wasPlaying) await replacement.play();
+      if (!isCurrent()) return;
+      _stallTimer?.cancel();
+      old.removeListener(_onControllerChanged);
+      _controller = replacement;
+      replacement.addListener(_onControllerChanged);
+      _currentResolvedStreamUrl = url;
+      _previewUrl = url;
+      _previewHeaders = server.headers;
+      _disposePreviewController();
+      setState(() {
+        _activeShoofliveServer = server;
+        _activeShoofliveQuality = quality;
+        _currentQualityLabel = quality;
+      });
+      _onControllerChanged();
+      _disposeController(old);
+      replacement = null;
+      _showQualityToast('${server.name} • $quality', switched: true);
+    } catch (_) {
+      if (isCurrent()) {
+        if (pausedOld && originallyPlaying && !old.value.isPlaying) {
+          try {
+            await old.play();
+          } catch (_) {
+            // Preserve the selected stream even when playback cannot resume.
+          }
+        }
+        if (isCurrent()) {
+          _showQualityToast('${server.name} • $quality', switched: false);
+        }
+      }
+    } finally {
+      if (replacement != null) _disposeController(replacement);
+      if (switchId == _qualitySwitchId) _qualitySwitching = false;
+    }
+  }
+
   /// Switches quality: stop, swap the stream, resume at the same second.
   ///
   /// A cached URL for this item is used first, so a switch is immediate; only
@@ -2484,7 +2655,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'وصلت للنهاية تقريباً',
+                  'شارف الفيديو على الانتهاء',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Colors.white,
@@ -2495,9 +2666,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'حاب تكمل من النقطة اللي وقفت فيها '
-                  '(${_formatDuration(savedAt)}) ولا تعيد '
-                  '$kind من جديد؟',
+                  'هل تريد متابعة المشاهدة من الموضع المحفوظ '
+                  '(${_formatDuration(savedAt)}) أم إعادة '
+                  '$kind من البداية؟',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: Colors.white70,
@@ -2512,14 +2683,14 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                   child: FilledButton(
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
+                      foregroundColor: Colors.black,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
                     ),
                     onPressed: () => Navigator.of(context).pop(false),
                     child: const Text(
-                      'تكملة من حيث وقفت',
+                      'متابعة المشاهدة',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.bold,
@@ -3073,7 +3244,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                             ),
                             const SizedBox(width: 8),
                             const Text(
-                              'البث على الشاشة (Cast)',
+                              'البث إلى شاشة',
                               style: TextStyle(
                                 color: Colors.white,
                                 fontSize: 16,
@@ -3346,8 +3517,8 @@ class LoadingAnimationBackgroundState extends State<LoadingAnimationBackground>
               begin: alignment,
               end: oppositeAlignment,
               colors: [
-                const Color(0xFFFF4081).withValues(alpha: 0.30),
-                const Color(0xFF00B0FF).withValues(alpha: 0.30),
+                const Color(0xFFE6E7EB).withValues(alpha: 0.12),
+                const Color(0xFF5D616A).withValues(alpha: 0.14),
               ],
               stops: const [0.0, 1.0],
             ),
@@ -3464,7 +3635,7 @@ class _PlayerFocusActionState extends State<_PlayerFocusAction> {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: _focused ? AppColors.primary : Colors.transparent,
+                color: _focused ? const Color(0xFFD8F4EE) : Colors.transparent,
                 width: 2,
               ),
             ),
@@ -3498,7 +3669,6 @@ class _PlayerSeekFocus extends StatefulWidget {
 
 class _PlayerSeekFocusState extends State<_PlayerSeekFocus> {
   final FocusNode _focusNode = FocusNode(debugLabel: 'player timeline');
-  bool _focused = false;
 
   @override
   void dispose() {
@@ -3514,10 +3684,7 @@ class _PlayerSeekFocusState extends State<_PlayerSeekFocus> {
       child: Focus(
         focusNode: _focusNode,
         canRequestFocus: widget.canRequestFocus,
-        onFocusChange: (focused) {
-          setState(() => _focused = focused);
-          widget.onFocusChanged(focused);
-        },
+        onFocusChange: widget.onFocusChanged,
         onKeyEvent: (_, event) {
           if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
             return KeyEventResult.ignored;
@@ -3536,13 +3703,10 @@ class _PlayerSeekFocusState extends State<_PlayerSeekFocus> {
           onPointerDown: (_) => _focusNode.requestFocus(),
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 120),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: _focused ? AppColors.primary : Colors.transparent,
-                width: 2,
-              ),
-            ),
+            // A rounded focus outline around the whole timeline looks like an
+            // unwanted selection box on touch devices. Keep D-pad focus and
+            // keyboard seeking semantics without drawing a frame around it.
+            decoration: const BoxDecoration(),
             child: widget.child,
           ),
         ),

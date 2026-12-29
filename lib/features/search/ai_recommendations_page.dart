@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
@@ -24,7 +23,7 @@ class AiRecommendationsPage extends StatefulWidget {
   State<AiRecommendationsPage> createState() => _AiRecommendationsPageState();
 }
 
-class _AiRecommendationsPageState extends State<AiRecommendationsPage> with SingleTickerProviderStateMixin {
+class _AiRecommendationsPageState extends State<AiRecommendationsPage> {
   bool _isLoading = false; // Do not auto-run on open
   bool _hasGenerated = false;
   bool _isRecalculating = false;
@@ -36,31 +35,30 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
   String _selectedType = 'الكل';
   String _selectedGenre = 'الكل';
 
-  final List<String> _typesList = ['الكل', 'أفلام', 'مسلسلات', 'برامج تلفزيونية', 'أنمي'];
-  final List<String> _genresList = ['الكل', 'أكشن', 'مغامرة', 'دراما', 'كوميدي', 'رعب', 'خيال علمي', 'رومانسية', 'عائلي'];
-
-  AnimationController? _bgController;
-
-  @override
-  void initState() {
-    super.initState();
-    _bgController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 10),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _bgController?.dispose();
-    super.dispose();
-  }
+  final List<String> _typesList = [
+    'الكل',
+    'أفلام',
+    'مسلسلات',
+    'برامج تلفزيونية',
+    'أنمي',
+  ];
+  final List<String> _genresList = [
+    'الكل',
+    'أكشن',
+    'مغامرة',
+    'دراما',
+    'كوميدي',
+    'رعب',
+    'خيال علمي',
+    'رومانسية',
+    'عائلي',
+  ];
 
   bool _isSeries(Movie candidate) {
     return candidate.dataType == 'series' ||
-           candidate.dataType == 'anime' ||
-           candidate.contentUrl.contains('/series/') ||
-           candidate.contentUrl.contains('/anime/');
+        candidate.dataType == 'anime' ||
+        candidate.contentUrl.contains('/series/') ||
+        candidate.contentUrl.contains('/anime/');
   }
 
   Future<void> _generateRecommendations() async {
@@ -74,10 +72,16 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
       final pool = <Movie>[];
 
       final dataResults = await Future.wait([
-        widget.service.fetchMoviesPageData().catchError((_) => <SliderSection>[]),
-        widget.service.fetchSeriesPageData().catchError((_) => <SliderSection>[]),
+        widget.service.fetchMoviesPageData().catchError(
+          (_) => <SliderSection>[],
+        ),
+        widget.service.fetchSeriesPageData().catchError(
+          (_) => <SliderSection>[],
+        ),
         widget.service.fetchHomeData().catchError((_) => <SliderSection>[]),
-        widget.service.fetchHomeFeaturedContent().catchError((_) => <FeaturedContent>[]),
+        widget.service.fetchHomeFeaturedContent().catchError(
+          (_) => <FeaturedContent>[],
+        ),
       ]);
 
       final movieSections = dataResults[0] as List<SliderSection>;
@@ -104,7 +108,9 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
       for (final sec in sectionsToFetch) {
         if (sec.initialMovies.isEmpty) {
           fetchFutures.add(
-            widget.service.fetchSectionContent(sec.requestKey).catchError((_) => <Movie>[])
+            widget.service
+                .fetchSectionContent(sec.requestKey)
+                .catchError((_) => <Movie>[]),
           );
         }
       }
@@ -136,7 +142,9 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
           } else if (_selectedType == 'مسلسلات') {
             return type == 'series';
           } else if (_selectedType == 'برامج تلفزيونية') {
-            return type == 'show' || type == 'shows' || movie.contentUrl.contains('/show/');
+            return type == 'show' ||
+                type == 'shows' ||
+                movie.contentUrl.contains('/show/');
           } else if (_selectedType == 'أنمي') {
             return type == 'anime' || movie.contentUrl.contains('/anime/');
           }
@@ -159,7 +167,11 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
         filteredPool = filteredPool.where((movie) {
           final hasGenre = movie.genres.any((g) => g.contains(_selectedGenre));
           final titleLower = movie.title.toLowerCase();
-          final hasKeyword = genreKeywords[_selectedGenre]?.any((k) => titleLower.contains(k)) ?? false;
+          final hasKeyword =
+              genreKeywords[_selectedGenre]?.any(
+                (k) => titleLower.contains(k),
+              ) ??
+              false;
           return hasGenre || hasKeyword;
         }).toList();
       }
@@ -209,9 +221,9 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
       margin: const EdgeInsets.symmetric(vertical: 12),
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.03),
+        color: AppColors.surface,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        border: Border.all(color: AppColors.border),
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.25),
@@ -225,9 +237,10 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
         children: [
           Row(
             children: [
-              const ShaderMask(
-                shaderCallback: _brandShader,
-                child: Icon(CupertinoIcons.sparkles, color: Colors.white, size: 22),
+              const Icon(
+                CupertinoIcons.sparkles,
+                color: AppColors.primary,
+                size: 22,
               ),
               const SizedBox(width: 10),
               Text(
@@ -286,7 +299,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
                       Text(
                         '${(percentage * 100).toStringAsFixed(0)}%',
                         style: const TextStyle(
-                          color: Color(0xFF00B0FF),
+                          color: AppColors.primary,
                           fontSize: 13,
                           fontWeight: FontWeight.w900,
                         ),
@@ -304,15 +317,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
                         alignment: Alignment.centerRight,
                         child: FractionallySizedBox(
                           widthFactor: percentage,
-                          child: Container(
-                            decoration: const BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [Color(0xFFFF4081), Color(0xFF00B0FF)],
-                                begin: Alignment.centerRight,
-                                end: Alignment.centerLeft,
-                              ),
-                            ),
-                          ),
+                          child: Container(color: AppColors.primary),
                         ),
                       ),
                     ),
@@ -326,63 +331,70 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
     );
   }
 
-  static Shader _brandShader(Rect bounds) {
-    return const LinearGradient(
-      colors: [Color(0xFFFF4081), Color(0xFF00B0FF)],
-    ).createShader(bounds);
-  }
-
   Widget _buildEmptyState() {
     final isSmallScreen = MediaQuery.of(context).size.width < 600;
     return Center(
       child: Padding(
-        padding: const EdgeInsets.all(32.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(
-              CupertinoIcons.sparkles,
-              size: 56,
-              color: Colors.white30,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              'لا توجد بيانات كافية للاقتراح',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: isSmallScreen ? 16 : 20,
-                fontWeight: FontWeight.bold,
+        padding: const EdgeInsets.all(20),
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 520),
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                CupertinoIcons.sparkles,
+                size: 48,
+                color: AppColors.primary,
               ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'شاهد بعض الأفلام والمسلسلات أو أضف أعمالًا إلى قائمتك للحصول على اقتراحات تستند إلى اهتماماتك.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Colors.white60,
-                fontSize: 13,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 32),
-            CupertinoButton(
-              color: const Color(0xFFFFC107),
-              borderRadius: BorderRadius.circular(30),
-              onPressed: () {
-                setState(() {
-                  _hasGenerated = false;
-                });
-              },
-              child: const Text(
-                'تغيير الاختيارات والفلاتر',
+              const SizedBox(height: 16),
+              Text(
+                'لا توجد بيانات كافية للاقتراح',
                 style: TextStyle(
-                  color: Colors.black,
+                  color: AppColors.textPrimary,
+                  fontFamily: 'ThmanyahSans',
+                  fontSize: isSmallScreen ? 16 : 20,
                   fontWeight: FontWeight.bold,
-                  fontSize: 14,
+                ),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'شاهد بعض الأفلام والمسلسلات أو أضف أعمالًا إلى قائمتك للحصول على اقتراحات تستند إلى اهتماماتك.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontFamily: 'ThmanyahSans',
+                  fontSize: 13,
+                  height: 1.4,
                 ),
               ),
-            ),
-          ],
+              const SizedBox(height: 24),
+              CupertinoButton(
+                color: AppColors.primary,
+                borderRadius: BorderRadius.circular(14),
+                onPressed: () {
+                  setState(() {
+                    _hasGenerated = false;
+                  });
+                },
+                child: const Text(
+                  'تغيير الاختيارات والفلاتر',
+                  style: TextStyle(
+                    color: AppColors.background,
+                    fontFamily: 'ThmanyahSans',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -399,38 +411,17 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
         duration: const Duration(milliseconds: 200),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
+          color: isSelected ? AppColors.primary : AppColors.surface,
           borderRadius: BorderRadius.circular(30),
-          gradient: isSelected
-              ? const LinearGradient(
-                  colors: [Color(0xFFFF4081), Color(0xFF00B0FF)],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                )
-              : null,
-          color: isSelected ? null : Colors.white.withValues(alpha: 0.04),
           border: Border.all(
-            color: isSelected ? Colors.transparent : Colors.white.withValues(alpha: 0.1),
-            width: 1,
+            color: isSelected ? AppColors.primary : AppColors.border,
           ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: const Color(0xFFFF4081).withValues(alpha: 0.2),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                  BoxShadow(
-                    color: const Color(0xFF00B0FF).withValues(alpha: 0.2),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ]
-              : [],
         ),
         child: Text(
           label,
           style: TextStyle(
-            color: isSelected ? Colors.white : Colors.white70,
+            color: isSelected ? AppColors.background : AppColors.textSecondary,
+            fontFamily: 'ThmanyahSans',
             fontSize: 12,
             fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
           ),
@@ -453,13 +444,10 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
           Center(
             child: Column(
               children: [
-                ShaderMask(
-                  shaderCallback: _brandShader,
-                  child: const Icon(
-                    CupertinoIcons.sparkles,
-                    color: Colors.white,
-                    size: 48,
-                  ),
+                const Icon(
+                  CupertinoIcons.sparkles,
+                  color: AppColors.primary,
+                  size: 48,
                 ),
                 const SizedBox(height: 16),
                 const Text(
@@ -486,7 +474,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
             ),
           ),
           const SizedBox(height: 28),
-          
+
           // Section 1: Type Selection
           Row(
             children: [
@@ -494,11 +482,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
                 width: 3.0,
                 height: 14,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFFFF4081), Color(0xFF00B0FF)],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  ),
+                  color: AppColors.primary,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -525,7 +509,7 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
               );
             }).toList(),
           ),
-          
+
           const SizedBox(height: 24),
 
           // Section 2: Genre Selection
@@ -535,17 +519,13 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
                 width: 3.0,
                 height: 14,
                 decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFFFF4081), Color(0xFF00B0FF)],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                  ),
+                  color: AppColors.primary,
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
               const SizedBox(width: 8),
               const Text(
-                'تصنيف العمل (Genre)',
+                'التصنيف',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 14.5,
@@ -576,35 +556,24 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
               width: double.infinity,
               height: 46,
               decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(30),
-                gradient: const LinearGradient(
-                  colors: [Color(0xFFFF4081), Color(0xFF00B0FF)],
-                  begin: Alignment.centerLeft,
-                  end: Alignment.centerRight,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: const Color(0xFFFF4081).withValues(alpha: 0.3),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                  BoxShadow(
-                    color: const Color(0xFF00B0FF).withValues(alpha: 0.3),
-                    blurRadius: 12,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
+                color: AppColors.primary,
+                borderRadius: BorderRadius.circular(14),
               ),
               child: const Center(
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(CupertinoIcons.sparkles, color: Colors.white, size: 18),
+                    Icon(
+                      CupertinoIcons.sparkles,
+                      color: AppColors.background,
+                      size: 18,
+                    ),
                     SizedBox(width: 8),
                     Text(
                       'عرض الاقتراحات',
                       style: TextStyle(
-                        color: Colors.white,
+                        color: AppColors.background,
+                        fontFamily: 'ThmanyahSans',
                         fontSize: 14.5,
                         fontWeight: FontWeight.bold,
                         letterSpacing: 0.5,
@@ -633,7 +602,9 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
     final resultsList = uniqueResults.values.toList();
 
     final size = MediaQuery.of(context).size;
-    final int crossAxisCount = size.width > 900 ? 5 : (size.width > 600 ? 4 : 3);
+    final int crossAxisCount = size.width > 900
+        ? 5
+        : (size.width > 600 ? 4 : 3);
     final double childAspectRatio = AppSizes.posterAspectRatio;
 
     return SingleChildScrollView(
@@ -648,12 +619,12 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
         children: [
           _buildTasteProfile(),
           const SizedBox(height: 16),
-          
+
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               const Text(
-                'الترشيحات الموصى بها',
+                'الاقتراحات',
                 style: TextStyle(
                   color: Colors.white,
                   fontSize: 18,
@@ -666,10 +637,17 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
                     _hasGenerated = false;
                   });
                 },
-                icon: const Icon(CupertinoIcons.slider_horizontal_3, color: Color(0xFFFFC107), size: 16),
+                icon: const Icon(
+                  CupertinoIcons.slider_horizontal_3,
+                  color: AppColors.primary,
+                  size: 16,
+                ),
                 label: const Text(
                   'تعديل الفلاتر',
-                  style: TextStyle(color: Color(0xFFFFC107), fontWeight: FontWeight.bold),
+                  style: TextStyle(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
             ],
@@ -706,91 +684,62 @@ class _AiRecommendationsPageState extends State<AiRecommendationsPage> with Sing
   Widget build(BuildContext context) {
     final Widget bodyContent;
     if (_isLoading) {
-      bodyContent = const Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AppLoader(),
-            SizedBox(height: 20),
-            Text(
-              'جارٍ إعداد الاقتراحات…',
-              style: TextStyle(
-                color: Colors.white70,
-                fontSize: 14.5,
-                fontWeight: FontWeight.bold,
+      bodyContent = Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 22),
+          decoration: BoxDecoration(
+            color: AppColors.surface,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: const Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppLoader(),
+              SizedBox(height: 16),
+              Text(
+                'جارٍ إعداد الاقتراحات…',
+                style: TextStyle(
+                  color: AppColors.textSecondary,
+                  fontFamily: 'ThmanyahSans',
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       );
     } else {
       bodyContent = _hasGenerated ? _buildResultsView() : _buildSetupView();
     }
 
-    final controller = _bgController;
-
     final Widget animatedBackgroundWithBody = Stack(
       children: [
-        Positioned.fill(
-          child: controller == null
-              ? Container(color: const Color(0xFF09090B))
-              : AnimatedBuilder(
-                  animation: controller,
-                  builder: (context, child) {
-                    final angle = controller.value * 2 * math.pi;
-                    final alignment = Alignment(
-                      math.cos(angle) * 0.8,
-                      math.sin(angle) * 0.8,
-                    );
-                    final oppositeAlignment = Alignment(
-                      -math.cos(angle) * 0.8,
-                      -math.sin(angle) * 0.8,
-                    );
-
-                    return Container(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: alignment,
-                          end: oppositeAlignment,
-                          colors: [
-                            const Color(0xFFFF4081).withValues(alpha: 0.30),
-                            const Color(0xFF00B0FF).withValues(alpha: 0.30),
-                          ],
-                          stops: const [0.0, 1.0],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-        ),
+        const Positioned.fill(child: ColoredBox(color: AppColors.background)),
         Positioned.fill(child: bodyContent),
       ],
     );
 
     final pageTheme = Theme.of(context).copyWith(
-      textTheme: Theme.of(context).textTheme.apply(
-            fontFamily: 'ThmanyahSans',
-          ),
+      textTheme: Theme.of(context).textTheme.apply(fontFamily: 'ThmanyahSans'),
     );
 
     if (widget.embedded) {
-      return Theme(
-        data: pageTheme,
-        child: animatedBackgroundWithBody,
-      );
+      return Theme(data: pageTheme, child: animatedBackgroundWithBody);
     }
 
     return Theme(
       data: pageTheme,
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppColors.background,
         extendBodyBehindAppBar: true,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
           automaticallyImplyLeading: false,
           elevation: 0,
           leading: const AppBackButton(),
-          title: const Text('صُنِع لأجلك'),
+          title: const Text('اقتراحات لك'),
           centerTitle: true,
         ),
         body: animatedBackgroundWithBody,

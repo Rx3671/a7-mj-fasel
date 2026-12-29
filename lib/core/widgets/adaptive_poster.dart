@@ -74,9 +74,11 @@ class _AdaptivePosterState extends State<AdaptivePoster>
   Widget build(BuildContext context) {
     final scaleFactor = context.scale;
     // Calculate adaptive width based on design system standards if not supplied
-    final width = widget.customWidth ?? (context.isPhone 
-        ? 110.0 * scaleFactor 
-        : (context.isTablet ? 150.0 * scaleFactor : 180.0 * scaleFactor));
+    final width =
+        widget.customWidth ??
+        (context.isPhone
+            ? 110.0 * scaleFactor
+            : (context.isTablet ? 150.0 * scaleFactor : 180.0 * scaleFactor));
     // Default to a premium movie poster aspect ratio (~0.71) if custom height is not provided
     final height = widget.customHeight ?? (width * 1.4);
 
@@ -87,10 +89,7 @@ class _AdaptivePosterState extends State<AdaptivePoster>
         color: AppColors.surface,
         borderRadius: BorderRadius.circular(AppRadius.md),
         boxShadow: AppShadows.poster,
-        border: Border.all(
-          color: AppColors.border,
-          width: 1.0,
-        ),
+        border: Border.all(color: AppColors.border, width: 1.0),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
@@ -104,15 +103,15 @@ class _AdaptivePosterState extends State<AdaptivePoster>
             child: AppCachedImage(
               imageUrl: widget.imageUrl,
               fit: BoxFit.contain,
+              width: width,
+              height: height,
             ),
           ),
 
           // Hover Overlay Highlight (transparent/no-gradient)
           if (_isHovered)
             Container(
-              decoration: const BoxDecoration(
-                color: Colors.transparent,
-              ),
+              decoration: const BoxDecoration(color: Colors.transparent),
             ),
 
           // Bottom Info Overlay & Progress Indicator
@@ -147,7 +146,8 @@ class _AdaptivePosterState extends State<AdaptivePoster>
                           shadows: AppShadows.text,
                         ),
                       ),
-                    if (widget.subtitle != null && widget.subtitle!.isNotEmpty) ...[
+                    if (widget.subtitle != null &&
+                        widget.subtitle!.isNotEmpty) ...[
                       SizedBox(height: context.dp(2.0)),
                       Text(
                         widget.subtitle!,
@@ -161,7 +161,8 @@ class _AdaptivePosterState extends State<AdaptivePoster>
                         ),
                       ),
                     ],
-                    if (widget.resumePercentage != null && widget.resumePercentage! > 0) ...[
+                    if (widget.resumePercentage != null &&
+                        widget.resumePercentage! > 0) ...[
                       SizedBox(height: context.dp(6.0)),
                       ClipRRect(
                         borderRadius: BorderRadius.circular(AppRadius.circular),
@@ -185,10 +186,7 @@ class _AdaptivePosterState extends State<AdaptivePoster>
     );
 
     if (widget.heroTag != null) {
-      cardContent = Hero(
-        tag: widget.heroTag!,
-        child: cardContent,
-      );
+      cardContent = Hero(tag: widget.heroTag!, child: cardContent);
     }
 
     return MouseRegion(
@@ -199,10 +197,7 @@ class _AdaptivePosterState extends State<AdaptivePoster>
         onTapUp: _onTapUp,
         onTapCancel: _onTapCancel,
         onTap: widget.onTap,
-        child: ScaleTransition(
-          scale: _scaleAnimation,
-          child: cardContent,
-        ),
+        child: ScaleTransition(scale: _scaleAnimation, child: cardContent),
       ),
     );
   }

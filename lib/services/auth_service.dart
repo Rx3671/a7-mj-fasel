@@ -8,6 +8,70 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Handles authentication and profile management.
 class AuthService extends BaseService {
+  // Only the next fetchProfiles() may consume a successful verification page.
+  // Keep this on the service instance, not in a process-wide/network cache.
+  String? _verifiedProfilesHtml;
+  String? _verifiedSessionSignature;
+  DateTime? _verifiedAt;
+  int _verificationGeneration = 0;
+  bool _lastProfilesFetchHadSelectableProfiles = false;
+  bool get lastProfilesFetchHadSelectableProfiles =>
+      _lastProfilesFetchHadSelectableProfiles;
+  bool _lastProfilesFetchHadTransientFailure = false;
+  bool get lastProfilesFetchHadTransientFailure =>
+      _lastProfilesFetchHadTransientFailure;
+  static const _verifiedProfilesLifetime = Duration(seconds: 10);
+
+  void _clearVerifiedProfiles() {
+    _verificationGeneration++;
+    _verifiedProfilesHtml = null;
+    _verifiedSessionSignature = null;
+    _verifiedAt = null;
+  }
+
+  // Include both session and selected-profile cookies so an account/profile
+  // change cannot reuse a previous session's page. Never print this value.
+  String _sessionSignature(List<Cookie> cookies) {
+    final relevant =
+        cookies
+            .where((cookie) {
+              final name = cookie.name.toLowerCase();
+              return name.contains('access-token') ||
+                  name.contains('remember_web') ||
+                  name.contains('session') ||
+                  name.contains('profile-id');
+            })
+            .map((cookie) => '${cookie.name}=${cookie.value}')
+            .toList()
+          ..sort();
+    return relevant.join('\u0000');
+  }
+
+  Future<String?> _takeVerifiedProfiles() async {
+    final html = _verifiedProfilesHtml;
+    final signature = _verifiedSessionSignature;
+    final verifiedAt = _verifiedAt;
+    _clearVerifiedProfiles(); // Single-use, including on an expired/mismatched hit.
+    final generation = _verificationGeneration;
+    if (html == null ||
+        signature == null ||
+        verifiedAt == null ||
+        DateTime.now().difference(verifiedAt) >= _verifiedProfilesLifetime) {
+      return null;
+    }
+    try {
+      final cookies = await cookieJar.loadForRequest(
+        Uri.parse(BaseService.baseUrl),
+      );
+      return _verificationGeneration == generation &&
+              _sessionSignature(cookies) == signature
+          ? html
+          : null;
+    } catch (_) {
+      return null; // Preserve the ordinary network/fallback path.
+    }
+  }
+
   UserProfile? _currentProfile;
   UserProfile? get currentProfile => _currentProfile;
 
@@ -17,6 +81,7 @@ class AuthService extends BaseService {
 
   /// Login with email and password using High-Performance Client.
   Future<bool> login(String email, String password) async {
+    _clearVerifiedProfiles();
     try {
       final response = await dio.post(
         '/api/login',
@@ -107,9 +172,25 @@ class AuthService extends BaseService {
         html.contains('Just a moment');
   }
 
+  bool _isFullProfilesHtml(String html) {
+    if (!RegExp(
+      r'<(?:!doctype\s+html|html\b)',
+      caseSensitive: false,
+    ).hasMatch(html)) {
+      return false;
+    }
+    return html.contains('select-profile/') ||
+        html.contains('usr-det-box-item-card') ||
+        html.contains('p-user-card') ||
+        html.contains('profiles-list') ||
+        html.contains('profile-item');
+  }
+
   /// Verifies if the local persistent session is still valid.
   /// Bypasses the login screen completely if true.
   Future<bool> hasValidSession() async {
+    _clearVerifiedProfiles();
+    final generation = _verificationGeneration;
     // 1. Check local persistent cookies directly
     final cookies = await cookieJar.loadForRequest(
       Uri.parse(BaseService.baseUrl),
@@ -133,18 +214,15 @@ class AuthService extends BaseService {
     try {
       final response = await dio.get(
         '/profiles',
-        options: Options(
-          headers: {'X-Requested-With': null},
-          followRedirects: true,
+        options: BaseService.htmlPageOptions(
+          referer: '${BaseService.baseUrl}/login',
         ),
       );
 
       if (response.statusCode == 200) {
         final html = response.data.toString();
         // If the server forced a redirect to login form, the session expired
-        if (html.contains('id="exampleInputEmail1"') ||
-            html.contains('action="/api/login"') ||
-            html.contains('name="email"')) {
+        if (_looksLikeLoginPage(html)) {
           debugPrint('Session invalidated by server response');
           cookieJar.deleteAll();
           try {
@@ -152,6 +230,21 @@ class AuthService extends BaseService {
             await prefs.remove('remembered_profile_uuid');
           } catch (_) {}
           return false;
+        }
+        if (response.data is String &&
+            _isFullProfilesHtml(html) &&
+            !_looksLikeCloudflareChallenge(html)) {
+          // Never retain a page if cookies changed during verification, even
+          // when a redirect/refresh returned a superficially valid HTML page.
+          final currentCookies = await cookieJar.loadForRequest(
+            Uri.parse(BaseService.baseUrl),
+          );
+          if (_verificationGeneration == generation &&
+              _sessionSignature(currentCookies) == _sessionSignature(cookies)) {
+            _verifiedProfilesHtml = html;
+            _verifiedSessionSignature = _sessionSignature(currentCookies);
+            _verifiedAt = DateTime.now();
+          }
         }
         return true;
       }
@@ -170,6 +263,7 @@ class AuthService extends BaseService {
 
   /// Logout and clear cookies.
   Future<bool> logout() async {
+    _clearVerifiedProfiles();
     final response = await fastNet.get(
       '/api/logout',
       cookieJar: cookieJar,
@@ -215,7 +309,6 @@ class AuthService extends BaseService {
       );
 
       debugPrint('Update Profile Status: ${response.statusCode}');
-      debugPrint('Update Profile Data: ${response.data}');
 
       final data = response.data;
       if (data is Map) {
@@ -496,7 +589,9 @@ class AuthService extends BaseService {
         options: Options(contentType: Headers.formUrlEncodedContentType),
       );
       final data = response.data;
-      if (data is Map && data['response'] == 'success' && data['status'] == 200) {
+      if (data is Map &&
+          data['response'] == 'success' &&
+          data['status'] == 200) {
         return true;
       }
     } catch (e) {
@@ -519,7 +614,9 @@ class AuthService extends BaseService {
         options: Options(contentType: Headers.formUrlEncodedContentType),
       );
       final data = response.data;
-      if (data is Map && data['response'] == 'success' && data['status'] == 200) {
+      if (data is Map &&
+          data['response'] == 'success' &&
+          data['status'] == 200) {
         return true;
       }
     } catch (e) {
@@ -528,19 +625,36 @@ class AuthService extends BaseService {
     return false;
   }
 
+  bool _isTransientProfilesFailure(DioException error) {
+    if (error.type == DioExceptionType.connectionTimeout ||
+        error.type == DioExceptionType.receiveTimeout ||
+        error.type == DioExceptionType.sendTimeout ||
+        error.type == DioExceptionType.connectionError) {
+      return true;
+    }
+    final statusCode = error.response?.statusCode;
+    return statusCode != null && statusCode >= 500;
+  }
+
   /// Fetch all profiles for the current user.
   Future<List<UserProfile>> fetchProfiles() async {
+    _lastProfilesFetchHadSelectableProfiles = false;
+    _lastProfilesFetchHadTransientFailure = false;
+    final verifiedHtml = await _takeVerifiedProfiles();
     try {
-      // Step 1: Use Dio first so CookieManager owns the release/iOS cookie path.
-      final response = await dio.get(
-        '/profiles',
-        options: BaseService.htmlPageOptions(
-          referer: '${BaseService.baseUrl}/login',
-        ),
-      );
+      // Reuse only the immediately verified page; otherwise keep the normal
+      // Dio -> settings -> fast client fallback behavior unchanged.
+      final response = verifiedHtml == null
+          ? await dio.get(
+              '/profiles',
+              options: BaseService.htmlPageOptions(
+                referer: '${BaseService.baseUrl}/login',
+              ),
+            )
+          : null;
 
-      if (response.statusCode == 200) {
-        final html = response.data.toString();
+      if (verifiedHtml != null || response?.statusCode == 200) {
+        final html = verifiedHtml ?? response!.data.toString();
         debugPrint('Profiles Page Load Success. Body length: ${html.length}');
 
         if (_looksLikeLoginPage(html)) {
@@ -550,8 +664,11 @@ class AuthService extends BaseService {
         } else if (_looksLikeCloudflareChallenge(html)) {
           debugPrint('Profiles request returned Cloudflare/bot protection.');
         } else {
-          var profiles = _parseProfiles(html);
-          if (profiles.isNotEmpty) return profiles;
+          final profiles = _parseProfiles(html);
+          if (profiles.isNotEmpty) {
+            _lastProfilesFetchHadSelectableProfiles = true;
+            return profiles;
+          }
         }
 
         // Step 2: Fallback - try settings page if profiles page was empty.
@@ -566,9 +683,15 @@ class AuthService extends BaseService {
         if (settingsResponse.statusCode == 200) {
           final settingsHtml = settingsResponse.data.toString();
           final profiles = _parseProfiles(settingsHtml);
-          if (profiles.isNotEmpty) return profiles;
+          if (profiles.isNotEmpty) {
+            _lastProfilesFetchHadSelectableProfiles = true;
+            return profiles;
+          }
         }
       }
+    } on DioException catch (e) {
+      _lastProfilesFetchHadTransientFailure = _isTransientProfilesFailure(e);
+      debugPrint('Dio Fetch Profiles Error, trying fast client fallback: $e');
     } catch (e) {
       debugPrint('Dio Fetch Profiles Error, trying fast client fallback: $e');
     }
@@ -579,6 +702,8 @@ class AuthService extends BaseService {
         cookieJar: cookieJar,
         referer: '${BaseService.baseUrl}/login',
       );
+      _lastProfilesFetchHadTransientFailure =
+          !response.isSuccess && response.statusCode >= 500;
 
       if (response.isSuccess) {
         if (_looksLikeLoginPage(response.data)) {
@@ -592,7 +717,10 @@ class AuthService extends BaseService {
           return [];
         }
         final profiles = _parseProfiles(response.data);
-        if (profiles.isNotEmpty) return profiles;
+        if (profiles.isNotEmpty) {
+          _lastProfilesFetchHadSelectableProfiles = true;
+          return profiles;
+        }
       }
     } catch (e) {
       debugPrint('Fast Fetch Profiles Error: $e');
@@ -623,10 +751,7 @@ class AuthService extends BaseService {
     debugPrint('Parsing Profiles: Found ${cards.length} potential cards');
 
     if (cards.isEmpty && !htmlBody.contains('Cloudflare')) {
-      // Log a snippet of the body to help diagnose missing selectors
-      debugPrint(
-        'No profile cards found. Body snippet: ${htmlBody.length > 500 ? htmlBody.substring(0, 500) : htmlBody}',
-      );
+      debugPrint('No profile cards found in profiles response');
     }
 
     List<UserProfile> profiles = [];
@@ -694,7 +819,6 @@ class AuthService extends BaseService {
       if (name.isEmpty) name = 'User';
 
       profiles.add(UserProfile(uuid: uuid, name: name, avatarUrl: avatar));
-      debugPrint('Parsed Profile: $name ($uuid)');
     }
 
     // Deduplicate profiles by UUID
@@ -706,6 +830,7 @@ class AuthService extends BaseService {
 
   /// Select a profile by UUID.
   Future<bool> selectProfile(String uuid) async {
+    _clearVerifiedProfiles();
     try {
       // Get the domain from the current base URL dynamically
       final baseUri = Uri.parse(BaseService.baseUrl);
@@ -724,7 +849,7 @@ class AuthService extends BaseService {
 
       final check = await cookieJar.loadForRequest(baseUri);
       final inJar = check.any((c) => c.name == '_faselplus-profile-id');
-      debugPrint('Profile cookie ${inJar ? 'stored' : 'MISSING'} for $uuid');
+      debugPrint('Profile cookie ${inJar ? 'stored' : 'MISSING'}');
 
       // Save profile uuid to SharedPreferences
       final prefs = await SharedPreferences.getInstance();

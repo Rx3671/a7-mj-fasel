@@ -3,8 +3,10 @@ import 'dart:io';
 import 'dart:ui' hide TextStyle, Gradient;
 import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:video_player/video_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
@@ -22,11 +24,14 @@ import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/features/profile/sign_up_page.dart';
 import 'package:fasel_plus/features/profile/subscription_activation_page.dart';
 import 'package:fasel_plus/features/player/playback_recovery.dart';
+import 'package:fasel_plus/features/player/source_player_fallback.dart';
+import 'package:fasel_plus/features/player/shooflive_player_page.dart';
 import 'package:fasel_plus/features/player/episode_display_label.dart';
 import 'package:fasel_plus/features/player/video_fit_mode.dart';
 import 'package:fasel_plus/features/player/airplay_route_picker.dart';
 import 'package:fasel_plus/features/player/playback_quality_links.dart';
 import 'package:fasel_plus/services/streaming_access.dart';
+import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/features/profile/widgets/streaming_blocked_view.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/app_loader.dart';
@@ -49,6 +54,18 @@ class VideoPlayerPage extends StatefulWidget {
   final Movie? fallbackMovie;
   final bool isAutoNext;
 
+  /// Optional already-resolved media URL. When set, skips the Fasel resolver
+  /// while retaining the episode URL as the resume/history identity.
+  final String? directStreamUrl;
+  final Map<String, String> directStreamHeaders;
+
+  /// Ephemeral, pre-resolved Shooflive server/quality URLs for this episode.
+  /// Kept in memory only; not written to resume/history or shared with Fasel.
+  final List<ShoofliveServer> directStreamServers;
+
+  /// Route-local updates while other providers finish resolving. Not persisted.
+  final ValueListenable<List<ShoofliveServer>>? directStreamServerUpdates;
+
   /// Season and episode numbers of what is playing.
   ///
   /// Passed explicitly by the caller that knows them (`episodes_section`), so
@@ -69,6 +86,10 @@ class VideoPlayerPage extends StatefulWidget {
     this.dataType,
     this.fallbackMovie,
     this.isAutoNext = false,
+    this.directStreamUrl,
+    this.directStreamHeaders = const {},
+    this.directStreamServers = const [],
+    this.directStreamServerUpdates,
     this.season,
     this.episode,
     this.seasonEpisodes = const [],
@@ -89,6 +110,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   bool _isLoading = true;
   bool _hasError = false;
   String _errorMessage = '';
+  bool _authorizationFailureSeen = false;
+  bool _useSourcePlayerFallback = false;
+  String? _sourcePlayerFallbackUrl;
+  String? _sourcePlayerFallbackReferer;
 
   // Granular notifiers — only rebuild the widgets that listen to them
   final ValueNotifier<Duration> _positionNotifier = ValueNotifier(
@@ -200,6 +225,25 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   // or share them across episodes; a new resolution clears the old lease first.
   final PlaybackQualityLinks _qualityLinks = PlaybackQualityLinks();
   bool _qualityLookupAttempted = false;
+  ShoofliveServer? _activeShoofliveServer;
+  String _activeShoofliveQuality = 'تلقائي';
+
+  List<ShoofliveServer> get _shoofliveServers =>
+      widget.directStreamServerUpdates?.value ?? widget.directStreamServers;
+
+  void _onShoofliveServersChanged() {
+    if (!mounted || _isDisposed) return;
+    final selected = _activeShoofliveServer;
+    if (selected != null) {
+      for (final server in _shoofliveServers) {
+        if (server.name == selected.name && server.url == selected.url) {
+          _activeShoofliveServer = server;
+          break;
+        }
+      }
+    }
+    setState(() {});
+  }
 
   /// Label shown in the switch badge, and whether the switch failed.
   String _qualityBadgeLabel = '';
@@ -210,6 +254,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// stays true while the short "done" badge is visible, so a second pick is not
   /// silently ignored during that confirmation window.
   bool _qualitySwitching = false;
+  int _qualitySwitchId = 0;
 
   // Watch Progress throttling
   double _lastSentPosition = -1;
@@ -242,6 +287,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   @override
   void initState() {
     super.initState();
+    for (final server in _shoofliveServers) {
+      if (server.url == widget.directStreamUrl) {
+        _activeShoofliveServer = server;
+        break;
+      }
+    }
+    widget.directStreamServerUpdates?.addListener(_onShoofliveServersChanged);
     CastService().addListener(_onCastServiceChanged);
 
     // Enter portrait first: the subscription check (and its code card) happens
@@ -368,6 +420,128 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _loadVideo();
   }
 
+  Future<bool> _acquireStreamLease() async {
+    if (_isLocalPlayback) return true;
+    final releasing = _streamLeaseRelease;
+    if (releasing != null) await releasing;
+    if (_streamLeaseId != null) return true;
+    final pending = _streamLeaseStart;
+    if (pending != null) return pending;
+    final operation = _requestStreamLease();
+    _streamLeaseStart = operation;
+    return operation.whenComplete(() {
+      if (identical(_streamLeaseStart, operation)) _streamLeaseStart = null;
+    });
+  }
+
+  Future<bool> _requestStreamLease() async {
+    final user = CloudAccount.instance.auth.currentUser;
+    if (user == null) return false;
+    final access = SubscriptionAccess();
+    StreamLeaseResult result;
+    try {
+      result = await access.startStream(user);
+    } finally {
+      access.close();
+    }
+    final leaseId = result.leaseId;
+    if (!result.allowed || leaseId == null) return false;
+    if (!mounted || _isDisposed) {
+      final cleanup = SubscriptionAccess();
+      try {
+        await cleanup.stopStream(user, leaseId);
+      } finally {
+        cleanup.close();
+      }
+      return false;
+    }
+    _streamLeaseId = leaseId;
+    _streamLeaseTimer?.cancel();
+    _streamLeaseTimer = Timer.periodic(
+      const Duration(seconds: 25),
+      (_) => unawaited(_renewStreamLease()),
+    );
+    return true;
+  }
+
+  Future<void> _renewStreamLease() async {
+    final leaseId = _streamLeaseId;
+    if (leaseId == null || _streamLeaseRenewing || _isDisposed) return;
+    final user = CloudAccount.instance.auth.currentUser;
+    if (user == null) {
+      await _loseStreamLease(leaseId);
+      return;
+    }
+    _streamLeaseRenewing = true;
+    var renewed = false;
+    final access = SubscriptionAccess();
+    try {
+      renewed = await access.renewStream(user, leaseId);
+    } finally {
+      access.close();
+      _streamLeaseRenewing = false;
+    }
+    if (_streamLeaseId != leaseId || _isDisposed) return;
+    if (!renewed) await _loseStreamLease(leaseId);
+  }
+
+  Future<void> _loseStreamLease(String leaseId) async {
+    if (_streamLeaseId != leaseId) return;
+    _streamLeaseId = null;
+    _streamLeaseTimer?.cancel();
+    _streamLeaseTimer = null;
+    try {
+      await _controller?.pause();
+    } catch (_) {}
+    final user = CloudAccount.instance.auth.currentUser;
+    if (user != null) {
+      final access = SubscriptionAccess();
+      try {
+        await access.stopStream(user, leaseId);
+      } finally {
+        access.close();
+      }
+    }
+    if (mounted && !_isDisposed) {
+      _stopAccessWatchers();
+      setState(() => _accessKind = StreamingAccessKind.otherDevice);
+    }
+  }
+
+  Future<void> _releaseStreamLease() {
+    final pending = _streamLeaseRelease;
+    if (pending != null) return pending;
+    final operation = _releaseStreamLeaseImpl();
+    _streamLeaseRelease = operation;
+    return operation.whenComplete(() {
+      if (identical(_streamLeaseRelease, operation)) {
+        _streamLeaseRelease = null;
+      }
+    });
+  }
+
+  Future<void> _releaseStreamLeaseImpl() async {
+    final pendingStart = _streamLeaseStart;
+    if (pendingStart != null) {
+      try {
+        await pendingStart;
+      } catch (_) {}
+    }
+    final leaseId = _streamLeaseId;
+    _streamLeaseId = null;
+    _streamLeaseTimer?.cancel();
+    _streamLeaseTimer = null;
+    if (leaseId == null) return;
+    final user = CloudAccount.instance.auth.currentUser;
+    if (user == null) return;
+    final access = SubscriptionAccess();
+    try {
+      await access.stopStream(user, leaseId);
+    } finally {
+      access.close();
+    }
+  }
+
   /// Enters the immersive player presentation.
   ///
   /// Phones still lock to landscape so the video gets a consistent fullscreen
@@ -427,6 +601,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       if (!mounted || _isDisposed) return;
       _stopAccessWatchers();
       await _controller?.pause();
+      await _releaseStreamLease();
       if (!mounted || _isDisposed) return;
       unawaited(_saveAndSyncProgress(forced: true, localOnly: true));
       setState(() {
@@ -441,6 +616,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (account == null || !account.activated) {
       _stopAccessWatchers();
       await _controller?.pause();
+      await _releaseStreamLease();
       if (!mounted || _isDisposed) return;
       unawaited(_saveAndSyncProgress(forced: true, localOnly: true));
       setState(() {
@@ -463,6 +639,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     }
     _stopAccessWatchers();
     await _controller?.pause();
+    await _releaseStreamLease();
     if (!mounted || _isDisposed) return;
     unawaited(_saveAndSyncProgress(forced: true, localOnly: true));
     setState(() => _accessKind = result.kind);
@@ -482,11 +659,25 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     });
   }
 
+  Future<void> _pauseAndReleaseForBackground() async {
+    if (CastService().isCasting) CastService().disconnect();
+    try {
+      await _controller?.pause();
+    } catch (_) {}
+    await _releaseStreamLease();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
+      if (state == AppLifecycleState.paused && !_isLocalPlayback) {
+        // A suspended app cannot guarantee heartbeat delivery. Stop owned local
+        // and Cast playback before releasing the server lock; user play resumes
+        // only after the listener reacquires a lease.
+        unawaited(_pauseAndReleaseForBackground());
+      }
       // The viewer is leaving the foreground: this is exactly the moment the
       // saved time should reach the cloud (the local write is already durable).
       unawaited(
@@ -496,8 +687,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       // suspends the app, so a 20 s budget could expire while the user is away.
       _stallTimer?.cancel();
     } else if (state == AppLifecycleState.resumed) {
-      // A subscription can end while the app is away; ask before resuming.
-      if (!_isLocalPlayback) unawaited(_refreshAccessSilently());
+      // Validate both the subscription and its exclusive stream lease after
+      // background suspension; a missed heartbeat must fail closed.
+      if (!_isLocalPlayback) {
+        unawaited(_refreshAccessSilently());
+        unawaited(_renewStreamLease());
+      }
       if (_isLoading && !_hasError && _controller != null) {
         // A still-starting stream gets a fresh full budget after returning.
         _startStallWatchdog(_playerInitId, _playbackRecovery.generation);
@@ -542,6 +737,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// Network playback waits for a subscription answer; local files never do.
   bool _accessChecking = false;
   bool _needsSignIn = false;
+  String? _streamLeaseId;
+  Future<bool>? _streamLeaseStart;
+  Future<void>? _streamLeaseRelease;
+  Timer? _streamLeaseTimer;
+  bool _streamLeaseRenewing = false;
+  bool _leasePlayPending = false;
   bool _needsActivation = false;
   StreamingAccessKind? _accessKind;
   Timer? _accessExpiryTimer;
@@ -584,6 +785,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // Reset ALL transient playback state so nothing leaks from previous episode
     _watchData = null;
     _fullWatchDataFuture = null;
+    _authorizationFailureSeen = false;
+    _useSourcePlayerFallback = false;
+    _sourcePlayerFallbackUrl = null;
+    _sourcePlayerFallbackReferer = null;
+    _hasError = false;
+    _errorMessage = '';
     _showSkipIntro = false;
     _showNextEpisode = false;
     _showAutoplay = false;
@@ -595,6 +802,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     _showBackwardSeek = false;
     _isChangingQuality = false;
     _qualitySwitching = false;
+    ++_qualitySwitchId;
     _qualityBadgeDone = false;
     _qualityBadgeFailed = false;
     _currentQualityLabel = 'تلقائي';
@@ -628,6 +836,25 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           _isLoading = false;
         });
         _initializePlayer(widget.watchUrl, currentLoadId);
+        return;
+      }
+
+      final directStream = widget.directStreamUrl;
+      if (directStream != null && directStream.isNotEmpty) {
+        final uri = Uri.tryParse(directStream);
+        if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) {
+          setState(() {
+            _isLoading = false;
+            _hasError = true;
+            _errorMessage = 'رابط البث غير صالح أو غير آمن';
+          });
+          return;
+        }
+        _initializePlayer(
+          directStream,
+          currentLoadId,
+          headers: widget.directStreamHeaders,
+        );
         return;
       }
 
@@ -720,6 +947,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// tapping "إعادة المحاولة" used to work while the first open did not.
   /// Returns `true` when a retry was scheduled (caller should not show an error).
   bool _scheduleAutoRetry(int loadId) {
+    // Shooflive signed URLs can only be refreshed by the Shooflive resolver;
+    // never send their episode identity to the Fasel cache or resolver.
+    if (widget.directStreamUrl != null) return false;
     if (!_playbackRecovery.tryScheduleAutomaticRetry()) return false;
     VideoLogger.log(
       PlayerOp.network,
@@ -906,6 +1136,36 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     return widget.service.streamRequestHeaders(page, referer: raw);
   }
 
+  Future<void> _gatePlaybackStart(VideoPlayerController controller) async {
+    if (_leasePlayPending) return;
+    _leasePlayPending = true;
+    try {
+      await controller.pause();
+      if (!mounted || _isDisposed || !identical(controller, _controller)) {
+        return;
+      }
+      final allowed = await _acquireStreamLease();
+      if (!mounted || _isDisposed || !identical(controller, _controller)) {
+        return;
+      }
+      if (!allowed) {
+        _stopAccessWatchers();
+        setState(() {
+          _accessChecking = false;
+          _accessKind = StreamingAccessKind.otherDevice;
+        });
+        return;
+      }
+      await controller.play();
+    } catch (_) {
+      if (mounted && !_isDisposed) {
+        setState(() => _accessKind = StreamingAccessKind.unavailable);
+      }
+    } finally {
+      _leasePlayPending = false;
+    }
+  }
+
   /// Single listener for the current controller. Mirrors engine state into the
   /// granular notifiers the chrome already reads, so the control UI and its
   /// animations stay identical to the previous engine.
@@ -913,6 +1173,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     final controller = _controller;
     if (controller == null || !mounted) return;
     final value = controller.value;
+    if (!_isLocalPlayback &&
+        value.isPlaying &&
+        _streamLeaseId == null &&
+        !_leasePlayPending) {
+      unawaited(_gatePlaybackStart(controller));
+      return;
+    }
     _playbackRecovery.observePlaybackPosition(
       position: value.position,
       isPlaying: value.isPlaying && !_isLoading,
@@ -1008,6 +1275,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       return;
     }
 
+    if (_retryNextShoofliveServer()) return;
+
     _errorHandled = true;
     _stallTimer?.cancel();
     setState(() {
@@ -1066,12 +1335,45 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     // which is why the retry button succeeds when the first open did not.
     if (_scheduleAutoRetry(_loadId)) return;
 
+    if (_retryNextShoofliveServer()) return;
+
     _stallTimer?.cancel();
     setState(() {
       _isLoading = false;
       _hasError = true;
       _errorMessage = _errorText(null);
     });
+  }
+
+  /// Try the next unvisited Shooflive provider after the current one fails.
+  ///
+  /// Unlike FaselHD signed links, Shooflive's providers have no common renewal
+  /// endpoint. Selecting another independently resolved provider is the bounded
+  /// recovery for an HTTP refusal, unavailable host, or unsupported media.
+  bool _retryNextShoofliveServer() {
+    if (widget.directStreamUrl == null) return false;
+    final selected = _activeShoofliveServer;
+    if (selected == null) return false;
+    for (final server in _shoofliveServers) {
+      if (server.name == selected.name && server.url == selected.url) continue;
+      final url = _activeShoofliveQuality == 'تلقائي'
+          ? server.url
+          : server.qualities[_activeShoofliveQuality] ?? server.url;
+      if (url.isEmpty ||
+          _playbackRecovery.wasAttempted(url, _playbackRecovery.generation)) {
+        continue;
+      }
+      _activeShoofliveServer = server;
+      _errorHandled = true;
+      _stallTimer?.cancel();
+      VideoLogger.log(
+        PlayerOp.network,
+        'Shooflive provider refused stream; trying another provider',
+      );
+      unawaited(_initializePlayer(url, _loadId, headers: server.headers));
+      return true;
+    }
+    return false;
   }
 
   /// Failure text for the error screen.
@@ -1081,6 +1383,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   /// source's answer, not the phone's fault, so "على هذا الجهاز" only belongs on
   /// errors the device really causes.
   String _errorText(String? message) {
+    if (widget.directStreamUrl != null) {
+      return 'تعذّر تشغيل رابط البث. ارجع للحلقة وأعد فتحها للحصول على رابط جديد.';
+    }
     final detail = (message ?? '').trim();
     if (detail.isEmpty) {
       return 'تعذّر تشغيل الفيديو، تحقّق من اتصالك ثم أعد المحاولة';
@@ -1113,12 +1418,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     required int initId,
     required int recoveryGeneration,
   }) {
-    if (!_isAuthorizationFailure(message)) return false;
+    if (widget.directStreamUrl != null || !_isAuthorizationFailure(message)) {
+      return false;
+    }
     if (!_isCurrentPlaybackOperation(loadId, initId, recoveryGeneration)) {
       return true;
     }
 
     _errorHandled = true;
+    _authorizationFailureSeen = true;
     if (_playbackRecovery.tryBeginRenewal(recoveryGeneration)) {
       unawaited(
         _renewAndReopen(
@@ -1258,11 +1566,143 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     }
     _stallTimer?.cancel();
     _errorHandled = true;
+
+    // A source player fallback is useful only after the native player was
+    // refused. Its old token was already consumed while extracting qualities,
+    // so fetch a fresh token from the exact episode page before opening it.
+    if (_authorizationFailureSeen && widget.directStreamUrl == null) {
+      setState(() {
+        _isLoading = true;
+        _hasError = false;
+        _errorMessage = '';
+      });
+      unawaited(
+        _startFreshSourcePlayerFallback(
+          message,
+          loadId: loadId,
+          initId: initId,
+          recoveryGeneration: recoveryGeneration,
+        ),
+      );
+      return;
+    }
+    _showPlaybackFailure(message);
+  }
+
+  Future<void> _startFreshSourcePlayerFallback(
+    String? message, {
+    required int loadId,
+    required int initId,
+    required int recoveryGeneration,
+  }) async {
+    final mirror = MirrorStreamService();
+    final data =
+        _watchData ??
+        WatchPageData(
+          title: widget.title ?? '',
+          subtitle: widget.subtitle,
+          titlePageUrl: widget.watchUrl,
+        );
+    final minted = await mirror.freshSourcePlayerPageForFallback(
+      data: data,
+      isSeriesHint: _seriesHint(),
+      seriesTitleHint: widget.title,
+      subtitleHint: widget.subtitle,
+      watchUrlHint: widget.watchUrl,
+      seasonHint: _resumeSeasonNumber(),
+      episodeHint: _resumeEpisodeNumber(),
+    );
+    if (!_isCurrentPlaybackOperation(loadId, initId, recoveryGeneration)) {
+      return;
+    }
+
+    final playerPage = sourcePlayerFallbackForFailure(
+      authorizationFailed: _authorizationFailureSeen,
+      isDirectStream: widget.directStreamUrl != null,
+      playerPage: minted?.playerPage,
+      mirrorBaseUrl: mirror.baseUrl,
+    );
+    if (playerPage != null && minted != null) {
+      _disposeController();
+      _disposePreviewController();
+      setState(() {
+        _isLoading = false;
+        _hasError = false;
+        _useSourcePlayerFallback = true;
+        _sourcePlayerFallbackUrl = playerPage;
+        _sourcePlayerFallbackReferer = minted.contentPage;
+      });
+      return;
+    }
+
+    _showPlaybackFailure(message);
+  }
+
+  void _showPlaybackFailure(String? message) {
+    unawaited(_releaseStreamLease());
     setState(() {
       _isLoading = false;
       _hasError = true;
       _errorMessage = _errorText(message);
     });
+  }
+
+  Widget _buildSourcePlayerFallback() {
+    final value = _sourcePlayerFallbackUrl;
+    final uri = value == null ? null : Uri.tryParse(value);
+    if (uri == null) return _buildErrorState();
+
+    void reportFallbackLoadError() {
+      if (!mounted) return;
+      unawaited(_releaseStreamLease());
+      setState(() {
+        _useSourcePlayerFallback = false;
+        _hasError = true;
+        _errorMessage =
+            'تعذّر تشغيل مشغّل المصدر. أعد المحاولة أو ارجع إلى صفحة المحتوى.';
+      });
+    }
+
+    return InAppWebView(
+      key: ValueKey<String>('source-player-${uri.host}${uri.path}'),
+      initialUrlRequest: URLRequest(
+        url: WebUri(uri.toString()),
+        headers: {'Referer': _sourcePlayerFallbackReferer ?? '${uri.origin}/'},
+      ),
+      initialSettings: InAppWebViewSettings(
+        javaScriptEnabled: true,
+        mediaPlaybackRequiresUserGesture: false,
+        allowsInlineMediaPlayback: true,
+        supportZoom: false,
+        useShouldOverrideUrlLoading: true,
+      ),
+      shouldOverrideUrlLoading: (controller, action) async {
+        final target = action.request.url;
+        if (target == null) return NavigationActionPolicy.CANCEL;
+        return target.scheme == 'https' && target.host == uri.host
+            ? NavigationActionPolicy.ALLOW
+            : NavigationActionPolicy.CANCEL;
+      },
+      onReceivedError: (controller, request, error) {
+        if (request.isForMainFrame == true) {
+          VideoLogger.log(
+            PlayerOp.network,
+            'Source player main-frame load failed (${error.type})',
+          );
+          reportFallbackLoadError();
+        }
+      },
+      onReceivedHttpError: (controller, request, response) {
+        if (request.isForMainFrame == true &&
+            (response.statusCode ?? 0) >= 400) {
+          VideoLogger.log(
+            PlayerOp.network,
+            'Source player main-frame returned HTTP ${response.statusCode}',
+          );
+          reportFallbackLoadError();
+        }
+      },
+    );
   }
 
   /// Fails a load that produced no frames.
@@ -1300,7 +1740,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     });
   }
 
-  Future<void> _initializePlayer(String streamUrl, int loadIdRef) async {
+  Future<void> _initializePlayer(
+    String streamUrl,
+    int loadIdRef, {
+    Map<String, String>? headers,
+  }) async {
     if (!mounted || loadIdRef != _loadId) return;
     final recoveryGeneration = _playbackRecovery.generation;
     final resolvedUrl = streamUrl;
@@ -1328,7 +1772,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
 
       // The header session must exist before the asset is created: the native
       // player takes its headers at construction time.
-      final headers = await _headersForPlayback();
+      final playbackHeaders = headers ?? await _headersForPlayback();
       if (!_isCurrentPlaybackOperation(
         loadIdRef,
         currentInitId,
@@ -1337,14 +1781,34 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
         return;
       }
 
-      controller = _createController(resolvedUrl, headers);
+      if (!_isLocalPlayback) {
+        final leaseAllowed = await _acquireStreamLease();
+        if (!_isCurrentPlaybackOperation(
+          loadIdRef,
+          currentInitId,
+          recoveryGeneration,
+        )) {
+          return;
+        }
+        if (!leaseAllowed) {
+          _stopAccessWatchers();
+          setState(() {
+            _isLoading = false;
+            _accessChecking = false;
+            _accessKind = StreamingAccessKind.otherDevice;
+          });
+          return;
+        }
+      }
+
+      controller = _createController(resolvedUrl, playbackHeaders);
       _controller = controller;
       controller.addListener(_onControllerChanged);
 
       // The preview player reuses the exact stream the main one opened; it is
       // only constructed when the viewer starts scrubbing.
       _previewUrl = resolvedUrl;
-      _previewHeaders = headers;
+      _previewHeaders = playbackHeaders;
       _disposePreviewController();
 
       await _playbackRecovery.withTimeout(
@@ -1700,15 +2164,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       await controller.pause();
     } catch (e) {
       VideoLogger.log(PlayerOp.playback, 'Seek preview unavailable: $e');
-      await controller.dispose();
       if (identical(_previewController, controller)) {
         _previewController = null;
+        unawaited(controller.dispose());
       }
       if (mounted) setState(() => _previewLoading = false);
       return;
     }
     if (!mounted || !identical(_previewController, controller)) {
-      unawaited(controller.dispose());
+      // Replacement/disposal already released a stale preview controller.
       return;
     }
     setState(() => _previewLoading = false);
@@ -1874,6 +2338,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (_watchData?.hasAutoplay == true && !_autoplayCancelled) {
       _playNextEpisode();
     } else {
+      unawaited(_releaseStreamLease());
       unawaited(
         _saveAndSyncProgress(forced: true, pushCloud: true, urgent: true),
       );
@@ -2302,14 +2767,27 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   Episode? get _nextFromSeason {
     final episodes = widget.seasonEpisodes;
     if (episodes.isEmpty) return null;
-    final current = _resumeEpisodeNumber();
+    final isShooflive = ShoofliveService.isShoofliveUrl(
+      Uri.tryParse(widget.watchUrl) ?? Uri(),
+    );
+    final current =
+        _resumeEpisodeNumber() ??
+        (isShooflive
+            ? ShoofliveService.episodeNumberFrom(widget.watchUrl)
+            : null);
+    if (isShooflive) {
+      return current == null
+          ? null
+          : ShoofliveService.nextEpisodeAfter(episodes, current);
+    }
     if (current != null) {
       return episodes
           .where(
             (episode) =>
                 (MirrorStreamService.parseEpisodeMarkers(
-                      episode.title,
+                      '${episode.title} ${episode.watchUrl}',
                     ).episode ??
+                    ShoofliveService.episodeNumberFrom(episode.title) ??
                     int.tryParse(episode.title.trim())) ==
                 current + 1,
           )
@@ -2334,6 +2812,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     setState(() => _isTransitioningToNext = true);
     try {
       await _controller?.pause();
+      await _releaseStreamLease();
       // Wait for the outgoing episode's local progress/completion and queued
       // cloud sync before replacing its route. Otherwise dispose can race these
       // writes and the last episode may be missing from both history surfaces.
@@ -2355,18 +2834,37 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     Navigator.pushReplacement(
       context,
       PageRouteBuilder(
-        pageBuilder: (context, anim, secondaryAnim) => VideoPlayerPage(
-          service: widget.service,
-          watchUrl: url,
-          title: _resumeTitle(),
-          subtitle: next?.title ?? 'الحلقة التالية',
-          posterUrl: widget.posterUrl ?? _watchData?.posterUrl,
-          dataType: widget.dataType ?? 'series',
-          season: markers.season ?? _resumeSeasonNumber(),
-          episode: nextNumber,
-          seasonEpisodes: widget.seasonEpisodes,
-          isAutoNext: true,
-        ),
+        pageBuilder: (context, anim, secondaryAnim) {
+          final nextTitle = next?.title ?? 'الحلقة التالية';
+          final nextPoster = widget.posterUrl ?? _watchData?.posterUrl;
+          final nextSeason = markers.season ?? _resumeSeasonNumber();
+          final nextUri = Uri.tryParse(url);
+          if (nextUri != null && ShoofliveService.isShoofliveUrl(nextUri)) {
+            return ShooflivePlayerPage(
+              service: widget.service,
+              episodeUrl: url,
+              title: _resumeTitle() ?? widget.title ?? '',
+              episodeTitle: nextTitle,
+              posterUrl: nextPoster,
+              season: nextSeason,
+              episode: nextNumber,
+              seasonEpisodes: widget.seasonEpisodes,
+              shoofliveService: widget.service.shooflive,
+            );
+          }
+          return VideoPlayerPage(
+            service: widget.service,
+            watchUrl: url,
+            title: _resumeTitle(),
+            subtitle: nextTitle,
+            posterUrl: nextPoster,
+            dataType: widget.dataType ?? 'series',
+            season: nextSeason,
+            episode: nextNumber,
+            seasonEpisodes: widget.seasonEpisodes,
+            isAutoNext: true,
+          );
+        },
         transitionsBuilder: (context, anim, secondaryAnim, child) {
           return FadeTransition(opacity: anim, child: child);
         },
@@ -2404,10 +2902,12 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
     if (_isExiting) return; // Guard against double-tap
     _isExiting = true;
 
-    // Pause immediately for instant UX feedback.
+    // Stop local and Cast playback before releasing the exclusive server lease.
     try {
       await _controller?.pause();
     } catch (_) {}
+    if (CastService().isCasting) CastService().disconnect();
+    await _releaseStreamLease();
 
     // No GPU-thread flush is needed with AVPlayer (that was a libmpv/D3D
     // teardown concern); it is safe to pop right away.
@@ -2425,6 +2925,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
       );
     }
     _isDisposed = true; // Prevent callbacks from firing from here on
+    unawaited(_releaseStreamLease());
+    widget.directStreamServerUpdates?.removeListener(
+      _onShoofliveServersChanged,
+    );
     _stopAccessWatchers();
     CastService().removeListener(_onCastServiceChanged);
     if (CastService().isCasting) {
@@ -2572,9 +3076,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
   void _openGuestAuth({required bool signUp}) {
     Navigator.of(context).pushReplacement(
       MaterialPageRoute<void>(
-        builder: (_) => signUp
-            ? const SignUpPage()
-            : LoginPage(service: widget.service),
+        builder: (_) =>
+            signUp ? const SignUpPage() : LoginPage(service: widget.service),
       ),
     );
   }
@@ -2608,12 +3111,15 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Icon(CupertinoIcons.play_circle, size: 64,
-                    color: AppColors.primary),
+                const Icon(
+                  CupertinoIcons.play_circle,
+                  size: 64,
+                  color: AppColors.primary,
+                ),
                 const SizedBox(height: 20),
                 Text(
                   _needsActivation
-                      ? 'فعّل اشتراكك لبدء المشاهدة'
+                      ? 'فعّل حسابك لبدء المشاهدة'
                       : 'سجّل الدخول لبدء المشاهدة',
                   textAlign: TextAlign.center,
                   style: TextStyle(
@@ -2626,10 +3132,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                 const SizedBox(height: 10),
                 Text(
                   _needsActivation
-                      ? 'هذا الحساب لم يُفعّل بعد. أدخل كود الاشتراك للمتابعة. '
-                        'يمكنك تصفح المحتوى ومشاهدة الملفات المنزّلة الآن.'
+                      ? 'أدخل رمز اشتراك صالحًا لتفعيل الحساب. '
+                            'يمكنك تصفح المحتوى ومشاهدة التنزيلات الآن.'
                       : 'يتطلب تشغيل الفيديو عبر الإنترنت حسابًا. يمكنك تصفح المحتوى '
-                        'ومشاهدة الملفات المنزّلة دون تسجيل الدخول. بعد الدخول، اختر الفيديو مجددًا.',
+                            'ومشاهدة الملفات المنزّلة دون تسجيل الدخول. بعد الدخول، اختر الفيديو مجددًا.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppColors.textSecondary,
@@ -2643,7 +3149,9 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                   onPressed: _needsActivation
                       ? _openGuestActivation
                       : () => _openGuestAuth(signUp: false),
-                  child: Text(_needsActivation ? 'تفعيل الاشتراك' : 'تسجيل الدخول'),
+                  child: Text(
+                    _needsActivation ? 'تفعيل الاشتراك' : 'تسجيل الدخول',
+                  ),
                 ),
                 if (!_needsActivation)
                   TextButton(
@@ -2730,7 +3238,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
           body: Stack(
             children: [
               // === Video Layer ===
-              if (!_isLoading && !_hasError && _controller != null)
+              if (!_isLoading &&
+                  !_hasError &&
+                  !_useSourcePlayerFallback &&
+                  _controller != null)
                 if (CastService().isCasting)
                   // The cast screen is UI, not the stream: it must keep filling
                   // the surface instead of inheriting the video frame ratio.
@@ -2751,8 +3262,13 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                     ),
                   ),
 
+              // === Provider-player fallback after native HLS authorization failure ===
+              if (_useSourcePlayerFallback)
+                Positioned.fill(child: _buildSourcePlayerFallback()),
+
               // === Gesture Zones ===
-              if (!_isLoading && !_hasError) ..._buildGestureZones(),
+              if (!_isLoading && !_hasError && !_useSourcePlayerFallback)
+                ..._buildGestureZones(),
 
               // === Double Tap Seek Indicators ===
               if (_showBackwardSeek)
@@ -2778,7 +3294,10 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
                 ),
 
               // === Controls Overlay ===
-              if (!_isLoading && !_hasError && !_isLocked)
+              if (!_isLoading &&
+                  !_hasError &&
+                  !_useSourcePlayerFallback &&
+                  !_isLocked)
                 FadeTransition(
                   opacity: _controlsOpacity,
                   child: ExcludeFocus(
@@ -2913,7 +3432,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
               if (_hasError) _buildErrorState(),
 
               // === Buffering Spinner (Always Top) ===
-              if (!_isLoading && !_hasError)
+              if (!_isLoading && !_hasError && !_useSourcePlayerFallback)
                 IgnorePointer(
                   child: ValueListenableBuilder<bool>(
                     valueListenable: _playingNotifier,

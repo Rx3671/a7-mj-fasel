@@ -133,6 +133,7 @@ class SubscriptionStatusCard extends StatelessWidget {
               ),
               style: FilledButton.styleFrom(
                 backgroundColor: AppColors.primary,
+                foregroundColor: Colors.black,
                 disabledBackgroundColor: Colors.white.withValues(alpha: 0.08),
                 disabledForegroundColor: AppColors.textSecondary.withValues(
                   alpha: 0.6,
@@ -144,7 +145,7 @@ class SubscriptionStatusCard extends StatelessWidget {
           if (active) ...[
             const SizedBox(height: 8),
             Text(
-              'التجديد يتاح عند انتهاء الاشتراك الحالي.',
+              'تقدر تجدّد اشتراكك بعد ما ينتهي.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 color: AppColors.textSecondary,

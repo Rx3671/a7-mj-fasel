@@ -59,6 +59,33 @@ class MirrorMintRegistry {
     return _streamPlayers.get(streamUrl);
   }
 
+  /// Gets an unused source-player page from a freshly rendered content page.
+  ///
+  /// The existing [MirrorMintReference.playerPage] was already opened to
+  /// extract qualities. Tokens are single-use, so the fallback must mint again
+  /// from [MirrorMintReference.contentPage] and must not return that old token.
+  Future<MirrorMintReference?> freshPlayerPageForFallback({
+    required String contextKey,
+    required String? previouslyUsedPlayerPage,
+    required Future<List<String>> Function(String contentPage) loadPlayerTokens,
+    int maxPlayerServers = 3,
+  }) async {
+    final existing = referenceFor(contextKey);
+    if (existing == null) return null;
+
+    final tokens = await loadPlayerTokens(existing.contentPage);
+    final previous = previouslyUsedPlayerPage?.trim();
+    for (final rawToken in tokens.take(maxPlayerServers)) {
+      final token = rawToken.trim();
+      if (token.isEmpty || token == previous) continue;
+      return MirrorMintReference(
+        contentPage: existing.contentPage,
+        playerPage: token,
+      );
+    }
+    return null;
+  }
+
   /// Re-mints from the item's content document, not from its old player page.
   ///
   /// Returns `null` when no association exists or no fresh player succeeds.

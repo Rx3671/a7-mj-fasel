@@ -41,17 +41,10 @@ class SharedMovieCard extends StatefulWidget {
     this.ratio,
   });
 
-  /// Strips season/episode suffixes from series titles.
+  /// Strips source labels and season/episode suffixes from series titles.
   /// "Series Name - الموسم 2 - الحلقة 5" → "Series Name"
-  static String cleanSeriesTitle(String title) {
-    var cleaned = title.replaceAll(RegExp(r'\s*[-–]\s*الموسم.*'), '');
-    cleaned = cleaned.replaceAll(RegExp(r'\s*[-–]\s*(الحلقة|الحلقه).*'), '');
-    cleaned = cleaned.replaceAll(
-      RegExp(r'\s*[-–]\s*Season\s*\d+.*', caseSensitive: false),
-      '',
-    );
-    return cleaned.trim().isEmpty ? title : cleaned.trim();
-  }
+  static String cleanSeriesTitle(String title) =>
+      PosterCard.cleanSeriesTitle(title);
 
   /// Keep the selected episode's labels intact when opening weekly/recent rows.
   /// Cleaning the title here used to discard the only season/episode markers
@@ -163,7 +156,7 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
           } else if (!success && context.mounted) {
             TopNotification.show(
               context,
-              message: 'حدث خطأ أثناء الإزالة',
+              message: 'تعذّرت إزالة العنوان من سجل المشاهدة.',
               type: NotificationType.error,
             );
           }
@@ -196,10 +189,13 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
     }
 
     // Calculate width when sizing constraint exists (e.g. inside horizontal lists)
+    final isShooflive = widget.movie.source == ContentSource.shooflive;
     final double? targetWidth =
         widget.customWidth ??
         (widget.customHeight != null
-            ? widget.customHeight! / AppSizes.posterAspectRatio
+            ? isShooflive
+                  ? widget.customHeight! * PosterCard.landscapeAspectRatio
+                  : widget.customHeight! / AppSizes.posterAspectRatio
             : null);
 
     Widget card = PosterCard(
@@ -209,7 +205,10 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
           .title, // Pass raw title to let PosterCard handle smart badges
       subtitle: subtitleText,
       showTitle: widget.showTitleOverlay,
+      isUpcoming: widget.movie.isUpcoming,
       ratio: widget.ratio ?? AppSizes.posterAspectRatio,
+      landscapeArtwork: isShooflive,
+      landscapeFit: isShooflive ? BoxFit.fill : BoxFit.cover,
       resumePercentage: widget.movie.resumePercentage,
       overlayButton: removeButton,
       onTap: () {
@@ -241,17 +240,15 @@ class _SharedMovieCardState extends State<SharedMovieCard> {
         } else {
           Navigator.push(
             context,
-            CupertinoPageRoute(
-              builder: (_) => ContentDetailsPage(
-                service: widget.service,
-                movie: widget.movie,
-                profile: widget.profile,
-                enableAutoScroll:
-                    widget.showTitleOverlay ||
-                    widget.forcePlayer ||
-                    (widget.movie.resumePercentage != null &&
-                        widget.movie.resumePercentage! > 0),
-              ),
+            ContentDetailsPage.prefetchRoute(
+              service: widget.service,
+              movie: widget.movie,
+              profile: widget.profile,
+              enableAutoScroll:
+                  widget.showTitleOverlay ||
+                  widget.forcePlayer ||
+                  (widget.movie.resumePercentage != null &&
+                      widget.movie.resumePercentage! > 0),
             ),
           );
         }

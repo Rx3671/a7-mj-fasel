@@ -19,7 +19,7 @@ class CastSection extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.all(32),
           child: Text(
-            'لا يوجد معلومات عن طاقم العمل',
+            'لا تتوفر معلومات عن طاقم العمل',
             style: TextStyle(color: Colors.white60, fontSize: 14),
           ),
         ),
@@ -106,11 +106,11 @@ class CastSection extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            // Real Name (Yellow)
+            // Performer name
             Text(
               member.realName,
               style: TextStyle(
-                color: const Color(0xFFFFC107), // Yellow
+                color: Colors.white,
                 fontSize: screenWidth < 600 ? 10 : 12,
                 fontWeight: FontWeight.w700,
               ),

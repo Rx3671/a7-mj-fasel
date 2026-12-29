@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:dpad_container/dpad_container.dart';
 
 /// A TV-optimized focusable widget using the dpad_container library.
-/// Shows a yellow border when focused for clear visual feedback.
+/// Shows a high-contrast neutral border when focused for clear visual feedback.
 class TVFocusable extends StatefulWidget {
   final Widget child;
   final VoidCallback? onPressed;
@@ -51,17 +51,16 @@ class _TVFocusableState extends State<TVFocusable> {
               borderRadius: widget.borderRadius ?? BorderRadius.circular(12),
               border: _isFocused
                   ? Border.all(
-                      color:
-                          widget.focusColor ??
-                          const Color(0xFFFFC107), // Yellow
+                      color: widget.focusColor ?? Colors.white,
                       width: 4, // Thicker border for visibility
                     )
                   : Border.all(color: Colors.transparent, width: 4),
               boxShadow: _isFocused
                   ? [
                       BoxShadow(
-                        color: (widget.focusColor ?? const Color(0xFFFFC107))
-                            .withValues(alpha: 0.4),
+                        color: (widget.focusColor ?? Colors.white).withValues(
+                          alpha: 0.4,
+                        ),
                         blurRadius: 20,
                         spreadRadius: 2,
                       ),

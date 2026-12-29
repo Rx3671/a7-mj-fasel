@@ -203,18 +203,17 @@ class _ContentListPageState extends State<ContentListPage> {
             return PosterGridItem(
               imageUrl: movie.imageUrl,
               title: movie.title,
+              landscapeArtwork: movie.source == ContentSource.shooflive,
               subtitle: movie.genres.isNotEmpty ? movie.genres.first : null,
               resumePercentage: movie.resumePercentage,
               overlayButton: removeButton,
               onTap: () {
                 Navigator.push(
                   context,
-                  CupertinoPageRoute(
-                    builder: (_) => ContentDetailsPage(
-                      service: widget.service,
-                      movie: movie,
-                      profile: widget.profile ?? widget.service.currentProfile,
-                    ),
+                  ContentDetailsPage.prefetchRoute(
+                    service: widget.service,
+                    movie: movie,
+                    profile: widget.profile ?? widget.service.currentProfile,
                   ),
                 );
               },

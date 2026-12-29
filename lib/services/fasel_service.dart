@@ -48,6 +48,15 @@ class FaselService extends BaseService {
 
   UserProfile? get currentProfile => auth.currentProfile;
 
+  /// Starts per-source destination checks once at application launch. Each
+  /// resolver keeps its persisted verified origin available while rechecking.
+  Future<void> initializeSourceOrigins() async {
+    await Future.wait([
+      _mirror.initializeSourceOrigin(),
+      shooflive.initializeSourceOrigin(),
+    ]);
+  }
+
   FaselService._internal() {
     auth = AuthService();
     watchlist = WatchlistService();
@@ -160,11 +169,15 @@ class FaselService extends BaseService {
   Future<List<SliderSection>> fetchHomeData() => home.fetchHomeData();
   Future<List<FeaturedContent>> fetchHomeFeaturedContent() =>
       home.fetchHomeFeaturedContent();
+  Future<List<FeaturedContent>> fetchShoofliveHomeFeaturedContent() =>
+      shooflive.fetchHomeFeaturedContent();
   Future<List<Movie>> search(
     String query, {
     String type = 'all',
     int page = 1,
   }) => home.search(query, type: type, page: page);
+  Future<List<Movie>> searchShooflive(String query, {int page = 1}) =>
+      shooflive.search(query, page: page);
   Future<List<Movie>> fetchSectionContent(String requestKey) =>
       home.fetchSectionContent(requestKey);
 
@@ -203,10 +216,21 @@ class FaselService extends BaseService {
   Future<List<Movie>> fetchTurkishSeries({int page = 1}) =>
       shooflive.fetchTurkishSeries(page: page);
 
-  Future<ContentDetails?> fetchDetails(String url) {
+  Future<List<Movie>> fetchSeriesCategory(
+    ShoofliveSeriesCategory category, {
+    int page = 1,
+  }) => shooflive.fetchSeriesCategory(category, page: page);
+
+  void invalidateSeriesCategoryCache({ShoofliveSeriesCategory? category}) =>
+      shooflive.invalidateSeriesCategoryCache(category: category);
+
+  Future<ContentDetails?> fetchDetails(String url, {String? sourceCategory}) {
     final uri = Uri.tryParse(url);
     if (uri != null && ShoofliveService.isShoofliveUrl(uri)) {
-      return shooflive.fetchSeriesDetails(uri.toString());
+      return shooflive.fetchSeriesDetails(
+        uri.toString(),
+        sourceCategory: sourceCategory,
+      );
     }
     return content.fetchDetails(url);
   }
@@ -921,6 +945,10 @@ class FaselService extends BaseService {
     Uri page, {
     String? referer,
   }) => _mirror.streamRequestHeaders(page, referer: referer);
+
+  /// Season view counts from the FaselHD mirror, keyed by season number.
+  Future<Map<int, int>> fetchMirrorSeasonViewCounts(String title) =>
+      _mirror.fetchSeasonViewCounts(title);
 
   /// Fresh signature for one item, without the search/series/episode chain.
   ///

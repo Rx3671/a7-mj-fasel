@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/constants/app_constants.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
+import 'package:fasel_plus/core/widgets/landscape_poster_art.dart';
 import 'package:fasel_plus/core/extensions/layout_extension.dart';
 
 // Compiled once — poster titles are cleaned for every visible card, and these
@@ -9,6 +10,18 @@ final RegExp _seasonSuffixRegex = RegExp(r'\s*[-–]\s*الموسم.*');
 final RegExp _episodeSuffixRegex = RegExp(r'\s*[-–]\s*(الحلقة|الحلقه).*');
 final RegExp _latinSeasonSuffixRegex = RegExp(
   r'\s*[-–]\s*Season\s*\d+.*',
+  caseSensitive: false,
+);
+final RegExp _seriesTypePrefixRegex = RegExp(
+  r'^\s*(?:مسلسل(?:ات)?|مسلسلة)'
+  r'(?:\s+(?:تركي|تركية|تركيه|عربي|عربية|عربيه|آسيوي|آسيوية|اسيوي|اسيوية|'
+  r'مدبلج|مدبلجة|مترجم|مترجمة|قصير|قصيرة)){0,2}\s*[:：-]?\s*',
+  caseSensitive: false,
+);
+final RegExp _seriesTypeSuffixRegex = RegExp(
+  r'[\s:：|•—–-]*(?:مسلسل(?:ات)?|مسلسلة)'
+  r'(?:\s+(?:تركي|تركية|تركيه|عربي|عربية|عربيه|آسيوي|آسيوية|اسيوي|اسيوية|'
+  r'مدبلج|مدبلجة|مترجم|مترجمة|قصير|قصيرة)){0,2}\s*$',
   caseSensitive: false,
 );
 final RegExp _seasonNumberRegex = RegExp(
@@ -39,6 +52,15 @@ class PosterCard extends StatelessWidget {
   final Widget? overlayButton;
   final VoidCallback? onTap;
   final bool showTitle;
+  final bool isUpcoming;
+
+  /// Shooflive uses a real horizontal card rather than a portrait letterbox.
+  final bool landscapeArtwork;
+
+  /// Landscape catalogue artwork fills its card by default; callers may opt out.
+  final BoxFit landscapeFit;
+
+  static const double landscapeAspectRatio = 16 / 9;
 
   /// Frame ratio for this card.
   ///
@@ -55,6 +77,9 @@ class PosterCard extends StatelessWidget {
     this.overlayButton,
     this.onTap,
     this.showTitle = false,
+    this.isUpcoming = false,
+    this.landscapeArtwork = false,
+    this.landscapeFit = BoxFit.fill,
     this.ratio = AppSizes.posterAspectRatio,
   });
 
@@ -62,7 +87,16 @@ class PosterCard extends StatelessWidget {
     var cleaned = title.replaceAll(_seasonSuffixRegex, '');
     cleaned = cleaned.replaceAll(_episodeSuffixRegex, '');
     cleaned = cleaned.replaceAll(_latinSeasonSuffixRegex, '');
-    return cleaned.trim().isEmpty ? title : cleaned.trim();
+    for (var pass = 0; pass < 3; pass++) {
+      final withoutSourceLabels = cleaned
+          .replaceAll(_seriesTypePrefixRegex, '')
+          .replaceAll(_seriesTypeSuffixRegex, '')
+          .trim();
+      if (withoutSourceLabels == cleaned) break;
+      cleaned = withoutSourceLabels;
+    }
+    cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return cleaned.isEmpty ? title : cleaned;
   }
 
   static String? parseSeason(String title) {
@@ -87,9 +121,11 @@ class PosterCard extends StatelessWidget {
     final episodeStr = parseEpisode(title);
     final cleanTitle = cleanSeriesTitle(title);
     return AspectRatio(
-      aspectRatio: ratio,
+      aspectRatio: landscapeArtwork ? landscapeAspectRatio : ratio,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(4.0), // Mandated border radius of 4.0
+        borderRadius: BorderRadius.circular(
+          4.0,
+        ), // Mandated border radius of 4.0
         child: GestureDetector(
           onTap: onTap,
           child: LayoutBuilder(
@@ -108,41 +144,105 @@ class PosterCard extends StatelessWidget {
               final double episodeTopPos = seasonStr != null
                   ? badgeTop + badgeFontSize + (badgePaddingV * 2) + 5.0
                   : badgeTop;
-              final isContinueWatching = resumePercentage != null && resumePercentage! > 0;
-              final shouldShowTitle = isContinueWatching || (showTitle && forceShowTitlesGlobally);
+              final isContinueWatching =
+                  resumePercentage != null && resumePercentage! > 0;
+              final shouldShowTitle =
+                  isContinueWatching || (showTitle && forceShowTitlesGlobally);
 
               return Stack(
                 fit: StackFit.expand,
                 children: [
-                  // Poster Image.
-                  //
-                  // The frame matches the artwork's own ratio (1 : 1.45), so cover
-                  // fills it edge to edge without cropping the poster. The surface
-                  // behind only shows while the image loads or if it fails.
-                  ColoredBox(
-                    color: AppColors.surface,
-                    child: AppCachedImage(
-                      imageUrl: imageUrl,
-                      fit: BoxFit.cover,
+                  // Shooflive artwork fills the horizontal card.
+                  if (landscapeArtwork)
+                    LandscapePosterArt(imageUrl: imageUrl, fit: landscapeFit)
+                  else
+                    ColoredBox(
+                      color: AppColors.surface,
+                      child: AppCachedImage(
+                        imageUrl: imageUrl,
+                        fit: BoxFit.cover,
+                      ),
                     ),
-                  ),
 
+                  if (isUpcoming)
+                    Positioned(
+                      top: badgeTop,
+                      right: badgeSide,
+                      child: Semantics(
+                        label: 'قريبًا',
+                        child: Container(
+                          key: const ValueKey('poster-upcoming-badge'),
+                          constraints: const BoxConstraints(maxWidth: 58),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.78),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: AppColors.primary.withValues(alpha: 0.38),
+                              width: 0.7,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.18),
+                                blurRadius: 4,
+                                offset: const Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.access_time_rounded,
+                                size: 9,
+                                color: AppColors.primaryMuted,
+                              ),
+                              const SizedBox(width: 2),
+                              Flexible(
+                                child: Text(
+                                  'قريبًا',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: AppColors.primary,
+                                    fontSize: badgeFontSize
+                                        .clamp(9.0, 10.0)
+                                        .toDouble(),
+                                    fontWeight: FontWeight.w700,
+                                    fontFamily: 'ThmanyahSans',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   // Top-Left Season Mark
                   if (seasonStr != null)
                     Positioned(
                       top: badgeTop,
                       left: badgeSide,
                       child: Container(
-                        padding: EdgeInsets.symmetric(horizontal: badgePaddingH, vertical: badgePaddingV),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: badgePaddingH,
+                          vertical: badgePaddingV,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.75),
                           borderRadius: BorderRadius.circular(badgeRadius),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.15), width: 0.5),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.15),
+                            width: 0.5,
+                          ),
                         ),
                         child: Text(
                           seasonStr,
                           style: TextStyle(
-                            color: const Color(0xFFFFC107), // Gold accent
+                            color: AppColors.primary, // Neutral emphasis
                             fontSize: badgeFontSize,
                             fontWeight: FontWeight.bold,
                             fontFamily: 'ThmanyahSans',
@@ -156,11 +256,17 @@ class PosterCard extends StatelessWidget {
                       top: episodeTopPos,
                       left: badgeSide,
                       child: Container(
-                        padding: EdgeInsets.symmetric(horizontal: badgePaddingH, vertical: badgePaddingV),
+                        padding: EdgeInsets.symmetric(
+                          horizontal: badgePaddingH,
+                          vertical: badgePaddingV,
+                        ),
                         decoration: BoxDecoration(
                           color: Colors.black.withValues(alpha: 0.75),
                           borderRadius: BorderRadius.circular(badgeRadius),
-                          border: Border.all(color: Colors.white.withValues(alpha: 0.15), width: 0.5),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.15),
+                            width: 0.5,
+                          ),
                         ),
                         child: Text(
                           episodeStr,
@@ -175,7 +281,9 @@ class PosterCard extends StatelessWidget {
                     ),
 
                   // Static container at the bottom (touch-optimized, visible on all views, with black gradient)
-                  if (shouldShowTitle || (subtitle != null && subtitle!.isNotEmpty) || (resumePercentage != null && resumePercentage! > 0))
+                  if (shouldShowTitle ||
+                      (subtitle != null && subtitle!.isNotEmpty) ||
+                      (resumePercentage != null && resumePercentage! > 0))
                     Positioned.directional(
                       textDirection: Directionality.of(context),
                       start: 0.0,
@@ -193,7 +301,12 @@ class PosterCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                        padding: const EdgeInsetsDirectional.fromSTEB(8.0, 24.0, 8.0, 8.0),
+                        padding: const EdgeInsetsDirectional.fromSTEB(
+                          8.0,
+                          24.0,
+                          8.0,
+                          8.0,
+                        ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -211,7 +324,9 @@ class PosterCard extends StatelessWidget {
                                   height: 1.2,
                                 ),
                               ),
-                              if ((subtitle != null && subtitle!.isNotEmpty) || (resumePercentage != null && resumePercentage! > 0))
+                              if ((subtitle != null && subtitle!.isNotEmpty) ||
+                                  (resumePercentage != null &&
+                                      resumePercentage! > 0))
                                 const SizedBox(height: 4.0),
                             ],
                             if (subtitle != null && subtitle!.isNotEmpty)
@@ -225,15 +340,17 @@ class PosterCard extends StatelessWidget {
                                   fontSize: 10.0,
                                 ),
                               ),
-                            if (resumePercentage != null && resumePercentage! > 0) ...[
-                              if ((shouldShowTitle && cleanTitle.isNotEmpty) || (subtitle != null && subtitle!.isNotEmpty))
+                            if (resumePercentage != null &&
+                                resumePercentage! > 0) ...[
+                              if ((shouldShowTitle && cleanTitle.isNotEmpty) ||
+                                  (subtitle != null && subtitle!.isNotEmpty))
                                 const SizedBox(height: 6.0),
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(999.0),
                                 child: LinearProgressIndicator(
                                   value: resumePercentage!,
                                   backgroundColor: Colors.white24,
-                                  color: const Color(0xFFFFC107), // Gold accent
+                                  color: AppColors.primary, // Neutral emphasis
                                   minHeight: 3.0,
                                 ),
                               ),
@@ -288,16 +405,28 @@ class PosterGridSection extends StatelessWidget {
             : width >= 600
             ? 18.0
             : 14.0;
-        final availableWidth = width - hPadding * 2;
-        final targetWidth = AppSizes.posterWidth(context);
-        final crossAxisCount = width < 600
+        final landscapeOnly =
+            items.isNotEmpty && items.every((item) => item.landscapeArtwork);
+        final effectivePadding = landscapeOnly && width < 600 ? 20.0 : hPadding;
+        final availableWidth = width - effectivePadding * 2;
+        final targetWidth = landscapeOnly
+            ? AppSizes.rowPosterWidth(context) * 1.25
+            : AppSizes.posterWidth(context);
+        final crossAxisCount = landscapeOnly
+            ? ((availableWidth + spacing) / (targetWidth + spacing))
+                  .floor()
+                  .clamp(2, 999)
+            : width < 600
             ? 3
             : ((availableWidth + spacing) / (targetWidth + spacing))
-                .floor()
-                .clamp(1, 999);
+                  .floor()
+                  .clamp(1, 999);
 
         return Padding(
-          padding: EdgeInsetsDirectional.only(start: hPadding, end: hPadding),
+          padding: EdgeInsetsDirectional.only(
+            start: effectivePadding,
+            end: effectivePadding,
+          ),
           child: GridView.builder(
             padding: EdgeInsets.zero,
             shrinkWrap: shrinkWrap,
@@ -307,17 +436,33 @@ class PosterGridSection extends StatelessWidget {
               crossAxisCount: crossAxisCount,
               crossAxisSpacing: spacing,
               mainAxisSpacing: spacing,
-              childAspectRatio: AppSizes.posterAspectRatio,
+              childAspectRatio: landscapeOnly
+                  ? PosterCard.landscapeAspectRatio
+                  : AppSizes.posterAspectRatio,
             ),
             itemBuilder: (context, index) {
               final item = items[index];
-              return PosterCard(
+              final card = PosterCard(
                 imageUrl: item.imageUrl,
                 title: item.title,
                 subtitle: item.subtitle,
                 resumePercentage: item.resumePercentage,
                 overlayButton: item.overlayButton,
                 onTap: item.onTap,
+                landscapeArtwork: item.landscapeArtwork,
+              );
+              if (!item.landscapeArtwork || landscapeOnly) return card;
+              // Preserve FaselPlus tracks in mixed feeds while giving Shooflive
+              // a genuinely horizontal painted and tappable card.
+              return LayoutBuilder(
+                builder: (context, slot) => Align(
+                  alignment: Alignment.topCenter,
+                  child: SizedBox(
+                    width: slot.maxWidth,
+                    height: slot.maxWidth / PosterCard.landscapeAspectRatio,
+                    child: card,
+                  ),
+                ),
               );
             },
           ),
@@ -335,6 +480,7 @@ class PosterGridItem {
   final double? resumePercentage;
   final Widget? overlayButton;
   final VoidCallback? onTap;
+  final bool landscapeArtwork;
 
   const PosterGridItem({
     required this.imageUrl,
@@ -343,6 +489,7 @@ class PosterGridItem {
     this.resumePercentage,
     this.overlayButton,
     this.onTap,
+    this.landscapeArtwork = false,
   });
 }
 
@@ -355,10 +502,7 @@ class PosterGridItem {
 class SectionHeader extends StatelessWidget {
   final String title;
 
-  const SectionHeader({
-    super.key,
-    required this.title,
-  });
+  const SectionHeader({super.key, required this.title});
 
   @override
   Widget build(BuildContext context) {
@@ -506,7 +650,8 @@ class HeroBackdrop extends StatelessWidget {
           synopsisWidth = 488.9;
           startOffset = width * 0.10; // Left offset = 10% of width
         } else if (width < 1440) {
-          aspectRatio = 1.82; // 1.82 : 1 aspect ratio on tablet landscape / desktop
+          aspectRatio =
+              1.82; // 1.82 : 1 aspect ratio on tablet landscape / desktop
           showDetails = true;
           synopsisWidth = 509.4;
           startOffset = width * 0.30; // Left offset = 30% of width
@@ -523,7 +668,10 @@ class HeroBackdrop extends StatelessWidget {
         }
 
         // Clamp the dynamic background height on tablet/desktop to stay within bounds
-        final double height = (width / aspectRatio).clamp(240.0, width < 600 ? 360.0 : 480.0);
+        final double height = (width / aspectRatio).clamp(
+          240.0,
+          width < 600 ? 360.0 : 480.0,
+        );
 
         return Container(
           width: width,
@@ -533,10 +681,7 @@ class HeroBackdrop extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               // Backdrop Image (BoxFit.cover)
-              AppCachedImage(
-                imageUrl: imageUrl,
-                fit: BoxFit.cover,
-              ),
+              AppCachedImage(imageUrl: imageUrl, fit: BoxFit.cover),
 
               // Ambient blend overlays for premium text legibility
               // Overlay 1: Bottom fade matching global dark mode backdrop
@@ -568,7 +713,9 @@ class HeroBackdrop extends StatelessWidget {
                 top: 0.0,
                 bottom: 0.0,
                 child: Container(
-                  width: showDetails ? (startOffset + synopsisWidth + 80.0).clamp(0.0, width) : width,
+                  width: showDetails
+                      ? (startOffset + synopsisWidth + 80.0).clamp(0.0, width)
+                      : width,
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: AlignmentDirectional.centerStart,
@@ -602,7 +749,8 @@ class HeroBackdrop extends StatelessWidget {
                       // Text column (on the left in RTL, right in LTR)
                       Expanded(
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start, // Align to right in RTL
+                          crossAxisAlignment:
+                              CrossAxisAlignment.start, // Align to right in RTL
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             // Title Text
@@ -623,7 +771,8 @@ class HeroBackdrop extends StatelessWidget {
                             // Metadata Row
                             if (metadata.isNotEmpty)
                               Directionality(
-                                textDirection: TextDirection.rtl, // Forces metadata item ordering RTL
+                                textDirection: TextDirection
+                                    .rtl, // Forces metadata item ordering RTL
                                 child: Wrap(
                                   spacing: 8.0,
                                   runSpacing: 4.0,
@@ -638,14 +787,20 @@ class HeroBackdrop extends StatelessWidget {
                                       ),
                                       decoration: BoxDecoration(
                                         color: Colors.white10,
-                                        borderRadius: BorderRadius.circular(4.0),
-                                        border: Border.all(color: Colors.white12),
+                                        borderRadius: BorderRadius.circular(
+                                          4.0,
+                                        ),
+                                        border: Border.all(
+                                          color: Colors.white12,
+                                        ),
                                       ),
                                       child: Text(
                                         meta,
                                         style: TextStyle(
                                           color: Colors.white,
-                                          fontSize: context.sp(12.0).clamp(10.0, 14.0),
+                                          fontSize: context
+                                              .sp(12.0)
+                                              .clamp(10.0, 14.0),
                                           fontWeight: FontWeight.w500,
                                         ),
                                       ),
@@ -656,7 +811,8 @@ class HeroBackdrop extends StatelessWidget {
                             const SizedBox(height: 16.0),
 
                             // Touch-optimized actions
-                            if (onPlayPressed != null || watchlistButton != null) ...[
+                            if (onPlayPressed != null ||
+                                watchlistButton != null) ...[
                               Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -664,13 +820,21 @@ class HeroBackdrop extends StatelessWidget {
                                     GestureDetector(
                                       onTap: onPlayPressed,
                                       child: Container(
-                                        padding: EdgeInsetsDirectional.symmetric(
-                                          horizontal: context.dp(24.0).clamp(16.0, 32.0),
-                                          vertical: context.dp(10.0).clamp(8.0, 14.0),
-                                        ),
+                                        padding:
+                                            EdgeInsetsDirectional.symmetric(
+                                              horizontal: context
+                                                  .dp(24.0)
+                                                  .clamp(16.0, 32.0),
+                                              vertical: context
+                                                  .dp(10.0)
+                                                  .clamp(8.0, 14.0),
+                                            ),
                                         decoration: BoxDecoration(
-                                          color: const Color(0xFFFFC107), // Gold/amber brand accent
-                                          borderRadius: BorderRadius.circular(4.0),
+                                          color:
+                                              AppColors.primary, // Brand accent
+                                          borderRadius: BorderRadius.circular(
+                                            4.0,
+                                          ),
                                         ),
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
@@ -678,7 +842,9 @@ class HeroBackdrop extends StatelessWidget {
                                             Icon(
                                               Icons.play_arrow,
                                               color: Colors.black,
-                                              size: context.dp(20.0).clamp(18.0, 24.0),
+                                              size: context
+                                                  .dp(20.0)
+                                                  .clamp(18.0, 24.0),
                                             ),
                                             const SizedBox(width: 8.0),
                                             Text(
@@ -686,15 +852,20 @@ class HeroBackdrop extends StatelessWidget {
                                               style: TextStyle(
                                                 color: Colors.black,
                                                 fontWeight: FontWeight.bold,
-                                                fontSize: context.sp(16.0).clamp(14.0, 18.0),
+                                                fontSize: context
+                                                    .sp(16.0)
+                                                    .clamp(14.0, 18.0),
                                               ),
                                             ),
                                           ],
                                         ),
                                       ),
                                     ),
-                                  if (watchlistButton != null && onPlayPressed != null)
-                                    SizedBox(width: context.dp(12.0).clamp(8.0, 16.0)),
+                                  if (watchlistButton != null &&
+                                      onPlayPressed != null)
+                                    SizedBox(
+                                      width: context.dp(12.0).clamp(8.0, 16.0),
+                                    ),
                                   watchlistButton ?? const SizedBox.shrink(),
                                 ],
                               ),
@@ -710,7 +881,9 @@ class HeroBackdrop extends StatelessWidget {
                                   textAlign: TextAlign.start,
                                   style: TextStyle(
                                     color: Colors.white70,
-                                    fontSize: context.sp(14.0).clamp(12.0, 16.0),
+                                    fontSize: context
+                                        .sp(14.0)
+                                        .clamp(12.0, 16.0),
                                     height: 1.6,
                                   ),
                                 ),
@@ -765,13 +938,17 @@ class HeroBackdrop extends StatelessWidget {
                                 bottom: 8.0,
                               ),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFFFC107),
+                                color: AppColors.primary,
                                 borderRadius: BorderRadius.circular(4.0),
                               ),
                               child: const Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.play_arrow, color: Colors.black, size: 20),
+                                  Icon(
+                                    Icons.play_arrow,
+                                    color: Colors.black,
+                                    size: 20,
+                                  ),
                                   SizedBox(width: 6.0),
                                   Text(
                                     'تشغيل',
@@ -796,16 +973,3 @@ class HeroBackdrop extends StatelessWidget {
     );
   }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-

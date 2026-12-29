@@ -7,6 +7,7 @@ import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/tv_text_field.dart';
 import 'package:fasel_plus/features/profile/avatar_picker_sheet.dart';
+import 'package:fasel_plus/features/profile/widgets/settings_primitives.dart';
 import 'package:fasel_plus/services/services.dart';
 
 /// Local profile settings: avatar and profile name.
@@ -77,7 +78,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     TopNotification.show(
       context,
       title: error == null ? 'تم' : 'تنبيه',
-      message: error ?? 'تم حفظ الملف الشخصي',
+      message: error ?? 'تم حفظ التغييرات.',
       type: error == null ? NotificationType.success : NotificationType.error,
     );
     if (error == null) await _load();
@@ -102,82 +103,94 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
         body: account == null
             ? const Center(
                 child: Text(
-                  'لا يوجد حساب',
+                  'ما لقينا حساب مسجّل.',
                   style: TextStyle(color: Colors.white54),
                 ),
               )
-            : ListView(
-                padding: const EdgeInsets.all(24),
-                children: [
-                  Center(
-                    child: GestureDetector(
-                      onTap: _pickAvatar,
-                      child: CircleAvatar(
-                        radius: 52,
-                        backgroundColor: AppColors.surface,
-                        child: _avatar.isEmpty
-                            ? const Icon(
-                                CupertinoIcons.person,
-                                size: 44,
-                                color: Colors.white38,
-                              )
-                            : ClipOval(
-                                child: AppCachedImage(
-                                  imageUrl: _avatar,
-                                  width: 104,
-                                  height: 104,
-                                ),
-                              ),
+            : Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: ListView(
+                    padding: const EdgeInsets.all(24),
+                    children: [
+                      const SettingsPageIntro(
+                        title: 'صورتك واسم البروفايل',
+                        description:
+                            'عدّل الاسم والصورة اللي تظهر لك داخل التطبيق.',
+                        icon: CupertinoIcons.person_crop_circle,
+                        padding: EdgeInsets.only(bottom: 16),
                       ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Center(
-                    child: TextButton(
-                      onPressed: _pickAvatar,
-                      child: const Text(
-                        'تغيير الصورة الشخصية',
-                        style: TextStyle(color: AppColors.primary),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 8),
-                    child: Text(
-                      'اسم الملف الشخصي',
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  TVTextField(
-                    controller: _name,
-                    placeholder: 'اسم الملف الشخصي',
-                    icon: CupertinoIcons.person,
-                  ),
-                  const SizedBox(height: 20),
-                  SizedBox(
-                    height: 50,
-                    child: ElevatedButton(
-                      onPressed: _busy ? null : _save,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.black,
-                        disabledBackgroundColor: AppColors.surface,
-                        shape: const StadiumBorder(),
-                      ),
-                      child: const Text(
-                        'حفظ',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 15,
+                      Center(
+                        child: GestureDetector(
+                          onTap: _pickAvatar,
+                          child: CircleAvatar(
+                            radius: 52,
+                            backgroundColor: AppColors.surface,
+                            child: _avatar.isEmpty
+                                ? const Icon(
+                                    CupertinoIcons.person,
+                                    size: 44,
+                                    color: Colors.white38,
+                                  )
+                                : ClipOval(
+                                    child: AppCachedImage(
+                                      imageUrl: _avatar,
+                                      width: 104,
+                                      height: 104,
+                                    ),
+                                  ),
+                          ),
                         ),
                       ),
-                    ),
+                      const SizedBox(height: 8),
+                      Center(
+                        child: TextButton(
+                          onPressed: _pickAvatar,
+                          child: const Text(
+                            'غيّر صورتك الشخصية',
+                            style: TextStyle(color: AppColors.primary),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      const Padding(
+                        padding: EdgeInsets.only(bottom: 8),
+                        child: Text(
+                          'اسم البروفايل',
+                          style: TextStyle(
+                            color: AppColors.textSecondary,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      TVTextField(
+                        controller: _name,
+                        placeholder: 'اسم البروفايل',
+                        icon: CupertinoIcons.person,
+                      ),
+                      const SizedBox(height: 20),
+                      SizedBox(
+                        height: 50,
+                        child: ElevatedButton(
+                          onPressed: _busy ? null : _save,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: Colors.black,
+                            disabledBackgroundColor: AppColors.surface,
+                            shape: const StadiumBorder(),
+                          ),
+                          child: const Text(
+                            'حفظ',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
       ),
     );

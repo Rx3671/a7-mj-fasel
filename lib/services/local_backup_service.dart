@@ -39,6 +39,22 @@ class LocalBackupService {
     iOptions: IOSOptions(accessibility: KeychainAccessibility.first_unlock),
   );
 
+  /// A backup belongs only to a signed-in, activated local account. The cached
+  /// account may remain after sign-out, so checking only [current] is not enough.
+  Future<LocalAccount?> _activeAccount() async {
+    if (!await LocalAccountStore.isSignedIn()) return null;
+    final account = await LocalAccountStore.current();
+    final owner = account?.email.trim().toLowerCase();
+    if (account == null ||
+        !account.activated ||
+        owner == null ||
+        owner.isEmpty ||
+        AccountDataScope.owner != owner) {
+      return null;
+    }
+    return account;
+  }
+
   /// Removes protected snapshots owned by the account being deleted.
   Future<void> clearCurrentAccountBackup() async {
     final owner = AccountDataScope.owner;
@@ -58,8 +74,10 @@ class LocalBackupService {
 
   Future<void> backupNow() async {
     try {
+      final account = await _activeAccount();
+      if (account == null) return;
       final key = AccountDataScope.key(_key);
-      final payload = await _buildPayload();
+      final payload = await _buildPayload(account);
       final body = jsonEncode(payload);
       final envelope = jsonEncode({
         'sha256': sha.sha256.convert(utf8.encode(body)).toString(),
@@ -72,11 +90,10 @@ class LocalBackupService {
     }
   }
 
-  Future<Map<String, dynamic>> _buildPayload() async {
-    final account = await LocalAccountStore.current();
+  Future<Map<String, dynamic>> _buildPayload(LocalAccount account) async {
     final owner = AccountDataScope.owner;
-    if (account == null || owner != account.email.trim().toLowerCase()) {
-      throw StateError('No matching account for backup');
+    if (owner != account.email.trim().toLowerCase()) {
+      throw StateError('Account changed during backup');
     }
     final payload = <String, dynamic>{
       'v': _version,
@@ -107,7 +124,9 @@ class LocalBackupService {
   /// format recognizable, and the GCM tag rejects any tampering.
   Future<String?> exportToFile() async {
     try {
-      final body = jsonEncode(await _buildPayload());
+      final account = await _activeAccount();
+      if (account == null) return null;
+      final body = jsonEncode(await _buildPayload(account));
       final sealed = await _encrypt(body);
       final dir = await getApplicationDocumentsDirectory();
       final stamp = DateTime.now().toUtc().toIso8601String().replaceAll(
@@ -124,12 +143,13 @@ class LocalBackupService {
   }
 
   Future<void> shareFile(String path) => SharePlus.instance.share(
-    ShareParams(files: [XFile(path)], subject: 'نسخة احتياطية — MJ TV'),
+    ShareParams(files: [XFile(path)], subject: 'نسخة احتياطية — MJTV'),
   );
 
   /// Restores an encrypted backup file the user picked from Files.
   Future<bool> importFromFile(String path) async {
     try {
+      if (await _activeAccount() == null) return false;
       final raw = await File(path).readAsString();
       if (!raw.startsWith('$_fileHeader\n')) return false;
       final body = await _decrypt(raw.substring(_fileHeader.length + 1));
@@ -145,13 +165,13 @@ class LocalBackupService {
   Future<bool> _restorePayload(Map<String, dynamic> decoded) async {
     // A backup belongs to the account that created it: restoring another
     // account's lists into this one would show the wrong viewer's data.
-    final current = await LocalAccountStore.current();
+    final current = await _activeAccount();
+    if (current == null) return false;
     final backupAccount = decoded['account'];
     final backupEmail = backupAccount is Map
         ? (backupAccount['email']?.toString() ?? '').trim().toLowerCase()
         : '';
-    if (current == null ||
-        backupEmail.isEmpty ||
+    if (backupEmail.isEmpty ||
         backupEmail != current.email.trim().toLowerCase() ||
         AccountDataScope.owner != backupEmail) {
       debugPrint('[Backup] ignoring a backup that belongs to another account');
@@ -213,6 +233,7 @@ class LocalBackupService {
   /// fresher progress; it only fills what is missing.
   Future<bool> restoreNow() async {
     try {
+      if (await _activeAccount() == null) return false;
       final decoded = await _readVerified();
       if (decoded == null) return false;
       final restored = await _restorePayload(decoded);
@@ -229,6 +250,7 @@ class LocalBackupService {
   /// Returns true when data was restored. Never touches an existing position, so
   /// a backup from another account cannot override fresher local progress.
   Future<bool> restoreIfEmpty() async {
+    if (await _activeAccount() == null) return false;
     final hasResume = (await ResumeStore.forSync()).isNotEmpty;
     final hasFinished = (await ResumeStore.finishedForSync()).isNotEmpty;
     final hasWatchlist = (await WatchlistStore.rawItems()).isNotEmpty;
