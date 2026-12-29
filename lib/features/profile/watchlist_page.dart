@@ -117,12 +117,10 @@ class _WatchlistPageState extends State<WatchlistPage> {
       onTap: () {
         Navigator.push(
           context,
-          CupertinoPageRoute(
-            builder: (_) => ContentDetailsPage(
-              service: widget.service,
-              movie: movie,
-              profile: widget.profile ?? widget.service.currentProfile,
-            ),
+          ContentDetailsPage.prefetchRoute(
+            service: widget.service,
+            movie: movie,
+            profile: widget.profile ?? widget.service.currentProfile,
           ),
         );
       },
@@ -130,17 +128,21 @@ class _WatchlistPageState extends State<WatchlistPage> {
         children: [
           Container(
             decoration: BoxDecoration(
+              color: AppColors.surface,
               borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: AppColors.border.withValues(alpha: 0.72),
+              ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.4),
-                  blurRadius: 6,
-                  offset: const Offset(0, 3),
+                  color: Colors.black.withValues(alpha: 0.28),
+                  blurRadius: 12,
+                  offset: const Offset(0, 5),
                 ),
               ],
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(9),
               child: ColoredBox(
                 color: AppColors.surface,
                 child: AppCachedImage(
@@ -176,8 +178,11 @@ class _WatchlistPageState extends State<WatchlistPage> {
               child: Container(
                 padding: const EdgeInsets.all(5),
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.7),
+                  color: AppColors.background.withValues(alpha: 0.86),
                   shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.14),
+                  ),
                 ),
                 child: const Icon(Icons.close, color: Colors.white, size: 14),
               ),
@@ -198,17 +203,34 @@ class _WatchlistPageState extends State<WatchlistPage> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Icon(Icons.error_outline, color: Colors.red, size: 48),
+            Icon(
+              Icons.error_outline,
+              color: AppColors.accent.withValues(alpha: 0.8),
+              size: 44,
+            ),
             const SizedBox(height: 16),
-            Text(_errorMessage!, style: const TextStyle(color: Colors.grey)),
+            Text(
+              _errorMessage!,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontFamily: 'ThmanyahSans',
+              ),
+            ),
             const SizedBox(height: 16),
             ElevatedButton(
               onPressed: _loadContent,
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.white,
-                foregroundColor: Colors.black,
+                backgroundColor: AppColors.primary,
+                foregroundColor: AppColors.background,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
-              child: const Text('إعادة المحاولة'),
+              child: const Text(
+                'إعادة المحاولة',
+                style: TextStyle(fontFamily: 'ThmanyahSans'),
+              ),
             ),
           ],
         ),
@@ -228,7 +250,11 @@ class _WatchlistPageState extends State<WatchlistPage> {
             const SizedBox(height: 20),
             const Text(
               'القائمة فارغة',
-              style: TextStyle(color: CupertinoColors.systemGrey, fontSize: 17),
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 16,
+                fontFamily: 'ThmanyahSans',
+              ),
             ),
           ],
         ),
@@ -244,7 +270,11 @@ class _WatchlistPageState extends State<WatchlistPage> {
       ),
       physics: const BouncingScrollPhysics(),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: AppSizes.posterColumns(context, horizontalPadding: context.dp(16.0), spacing: context.gridSpacing),
+        crossAxisCount: AppSizes.posterColumns(
+          context,
+          horizontalPadding: context.dp(16.0),
+          spacing: context.gridSpacing,
+        ),
         childAspectRatio: AppSizes.posterAspectRatio,
         crossAxisSpacing: context.gridSpacing,
         mainAxisSpacing: context.gridSpacing,
@@ -268,7 +298,9 @@ class _WatchlistPageState extends State<WatchlistPage> {
                 context.dp(16.0),
                 MediaQuery.of(context).size.width >= 600
                     ? context.dp(115.0)
-                    : context.dp(155.0), // Responsive, DPI-scaled top spacing to prevent header overlaps
+                    : context.dp(
+                        155.0,
+                      ), // Responsive, DPI-scaled top spacing to prevent header overlaps
                 context.dp(16.0),
                 context.dp(4.0),
               ),
@@ -292,15 +324,21 @@ class _WatchlistPageState extends State<WatchlistPage> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppColors.background,
         appBar: AppBar(
-          backgroundColor: Colors.black,
+          backgroundColor: AppColors.background,
+          surfaceTintColor: Colors.transparent,
+          foregroundColor: AppColors.textPrimary,
           automaticallyImplyLeading: false,
           elevation: 0,
           centerTitle: true,
           title: const Text(
             'قائمتي',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
+            style: TextStyle(
+              fontFamily: 'ThmanyahSans',
+              fontWeight: FontWeight.bold,
+              fontSize: 20,
+            ),
           ),
           leading: const AppBackButton(),
         ),

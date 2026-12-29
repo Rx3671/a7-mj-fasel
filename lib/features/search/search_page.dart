@@ -344,7 +344,7 @@ class _SearchPageState extends State<SearchPage> {
                               vertical: 5,
                             ),
                             child: Text(
-                              'مسلسلات وأفلام تركية وعربية',
+                              'مسلسلات شوف لايف',
                               style: TextStyle(
                                 color: _searchSource == _SearchSource.shooflive
                                     ? AppColors.textPrimary
@@ -591,20 +591,14 @@ class _SearchPageState extends State<SearchPage> {
                                                   onTap: () {
                                                     Navigator.push(
                                                       context,
-                                                      CupertinoPageRoute(
-                                                        builder: (_) =>
-                                                            ContentDetailsPage(
-                                                              service: widget
-                                                                  .service,
-                                                              movie:
-                                                                  _results[i],
-                                                              profile:
-                                                                  widget
-                                                                      .profile ??
-                                                                  widget
-                                                                      .service
-                                                                      .currentProfile,
-                                                            ),
+                                                      ContentDetailsPage.prefetchRoute(
+                                                        service: widget.service,
+                                                        movie: _results[i],
+                                                        profile:
+                                                            widget.profile ??
+                                                            widget
+                                                                .service
+                                                                .currentProfile,
                                                       ),
                                                     );
                                                   },

@@ -16,7 +16,7 @@ class WatchScraper {
   factory WatchScraper() => _instance;
 
   late final HttpClient _client;
-  final String _userAgent = 
+  final String _userAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 
   WatchScraper._internal() {
@@ -49,11 +49,11 @@ class WatchScraper {
     CookieJar? cookieJar,
   }) async {
     final requestStopwatch = Stopwatch()..start();
-    
+
     try {
       final uri = Uri.parse(url);
       final request = await _client.getUrl(uri);
-      
+
       request.headers.set(HttpHeaders.userAgentHeader, _userAgent);
       request.headers.set(HttpHeaders.acceptHeader, 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8');
       request.headers.set(HttpHeaders.acceptLanguageHeader, 'ar;q=0.8');
@@ -71,9 +71,11 @@ class WatchScraper {
       request.headers.set('sec-ch-ua', '"Chromium";v="158", "Not.A/Brand";v="24", "Brave";v="158"');
       request.headers.set('sec-ch-ua-platform', '"Windows"');
       request.headers.set('sec-gpc', '1');
-      // NOTE: No Accept-Encoding header — faselplus returns non-standard deflate
-      // (raw RFC-1951 without zlib wrapper) which causes 'Filter error, bad data'.
-      // Keep-Alive TCP reuse already provides the main performance benefit.
+      // HttpClient still advertises and auto-decompresses gzip by default even
+      // though this scraper sets no explicit Accept-Encoding header. Some
+      // FaselPlus responses have been observed as raw-deflate; do not add an
+      // explicit deflate negotiation/decoder without a captured, sanitized
+      // response fixture and native iOS/Android verification.
 
       if (cookieJar != null) {
         final cookies = await cookieJar.loadForRequest(uri);
@@ -138,7 +140,7 @@ class WatchScraper {
     String? streamUrl;
     String? selectedStreamUrl;
     final Map<String, String> qualities = {};
-    
+
     // 1. Stream Qualities — single-pass regex: captures data-url and label together.
     // Handles both attribute orderings: data-url before/after class.
     // 'selected'/'active' flag within same tag picks the default quality.
@@ -165,7 +167,7 @@ class WatchScraper {
     final title = _clean(titleMatch?.group(1) ?? titleMatch?.group(2) ?? '').trim();
     final playbackMatch = _playbackIdRegex.firstMatch(html);
     final playbackId = playbackMatch?.group(1) ?? playbackMatch?.group(2) ?? Uri.tryParse(absUrl)?.queryParameters['playback'];
-    
+
     final titlePageUrlMatch = _titlePageUrlRegex.firstMatch(html);
     final titlePageUrl = _normalize(titlePageUrlMatch?.group(1));
 

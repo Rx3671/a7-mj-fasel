@@ -4,6 +4,15 @@ import 'package:fasel_plus/services/hidden_webview/hidden_webview_navigation.dar
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('accepts only HTTP(S) document URLs', () {
+    expect(isHttpOrHttpsUri(Uri.parse('https://shooflive.watch/')), isTrue);
+    expect(
+      isHttpOrHttpsUri(Uri.parse('chrome-error://chromewebdata/')),
+      isFalse,
+    );
+    expect(isHttpOrHttpsUri(Uri.parse('about:blank')), isFalse);
+  });
+
   test('returns success value for completed navigation command', () async {
     final outcome = await runHiddenWebViewCommand<String>(
       command: () async => 'loaded',

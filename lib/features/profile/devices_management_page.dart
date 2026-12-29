@@ -1,5 +1,6 @@
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
+import 'package:fasel_plus/features/profile/widgets/settings_primitives.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
 import 'package:flutter/cupertino.dart';
@@ -45,11 +46,14 @@ class _DevicesManagementPageState extends State<DevicesManagementPage> {
     if (!mounted) return;
     setState(() => _busyDeviceId = null);
     if (!ok) {
-      _notify('تعذّر تغيير جهاز البث. أوقف البث الحالي ثم حاول مجددًا.', false);
+      _notify(
+        'ما قدرنا نغيّر جهاز البث. أوقف البث الحالي وجرّب مرة ثانية.',
+        false,
+      );
       return;
     }
     await _load();
-    if (mounted) _notify('تم تحديث جهاز البث المسموح به.', true);
+    if (mounted) _notify('تم تغيير الجهاز المسموح له بالبث.', true);
   }
 
   Future<void> _remove(SubscriptionDevice device) async {
@@ -58,7 +62,9 @@ class _DevicesManagementPageState extends State<DevicesManagementPage> {
       context: context,
       builder: (dialogContext) => CupertinoAlertDialog(
         title: const Text('إزالة الجهاز'),
-        content: Text('سيُزال «${device.name}» من الأجهزة المسجلة.'),
+        content: Text(
+          'متأكد إنك تبي تزيل «${device.name}» من الأجهزة المسجلة؟',
+        ),
         actions: [
           CupertinoDialogAction(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -78,7 +84,10 @@ class _DevicesManagementPageState extends State<DevicesManagementPage> {
     if (!mounted) return;
     setState(() => _busyDeviceId = null);
     if (!ok) {
-      _notify('تعذّرت إزالة الجهاز. قد يكون البث نشطًا عليه.', false);
+      _notify(
+        'ما قدرنا نزيل الجهاز. إذا كان البث شغال عليه، أوقفه وجرّب مرة ثانية.',
+        false,
+      );
       return;
     }
     await _load();
@@ -121,8 +130,13 @@ class _DevicesManagementPageState extends State<DevicesManagementPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const _DevicesIntro(),
-                  const SizedBox(height: 20),
+                  const SettingsPageIntro(
+                    title: 'أجهزتك',
+                    description:
+                        'تقدر تسجّل دخولك على 3 أجهزة، لكن البث يشتغل على جهاز واحد كل مرة.',
+                    icon: CupertinoIcons.device_phone_portrait,
+                    padding: EdgeInsets.only(bottom: 18),
+                  ),
                   if (_loading)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 34),
@@ -133,29 +147,13 @@ class _DevicesManagementPageState extends State<DevicesManagementPage> {
                   else if (_result!.devices.isEmpty)
                     const _EmptyDevices()
                   else ...[
-                    Row(
-                      children: [
-                        const Expanded(
-                          child: Text(
-                            'الأجهزة المسجلة',
-                            style: TextStyle(
-                              color: AppColors.textPrimary,
-                              fontFamily: 'ThmanyahSans',
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          '${_result!.devices.length} من 3',
-                          style: const TextStyle(
-                            color: AppColors.textSecondary,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ],
+                    SettingsSectionHeading(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      title: 'الأجهزة المسجلة',
+                      trailing: SettingsStatePill(
+                        label: '${_result!.devices.length} من 3',
+                      ),
                     ),
-                    const SizedBox(height: 12),
                     RadioGroup<String>(
                       groupValue: _result!.devices
                           .where((device) => device.isStreamingDevice)
@@ -188,41 +186,6 @@ class _DevicesManagementPageState extends State<DevicesManagementPage> {
           ),
         ],
       ),
-    ),
-  );
-}
-
-class _DevicesIntro extends StatelessWidget {
-  const _DevicesIntro();
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(18),
-    decoration: BoxDecoration(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(AppRadius.md),
-      border: Border.all(color: AppColors.border),
-    ),
-    child: const Row(
-      children: [
-        Icon(
-          CupertinoIcons.device_phone_portrait,
-          color: AppColors.primary,
-          size: 22,
-        ),
-        SizedBox(width: 12),
-        Expanded(
-          child: Text(
-            'يمكنك تسجيل الدخول على 3 أجهزة، ويُسمح لجهاز واحد فقط بتشغيل البث في الوقت نفسه.',
-            style: TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 13,
-              height: 1.45,
-              fontFamily: 'ThmanyahSans',
-            ),
-          ),
-        ),
-      ],
     ),
   );
 }
@@ -396,7 +359,7 @@ class _DeviceLoadFailure extends StatelessWidget {
         ),
         const SizedBox(height: 10),
         const Text(
-          'تعذّر تحميل الأجهزة المسجلة.',
+          'ما قدرنا نحمّل أجهزتك.',
           style: TextStyle(
             color: AppColors.textPrimary,
             fontFamily: 'ThmanyahSans',
@@ -404,14 +367,14 @@ class _DeviceLoadFailure extends StatelessWidget {
         ),
         const SizedBox(height: 4),
         const Text(
-          'تحقق من الاتصال ثم أعد المحاولة.',
+          'تأكد من اتصال الإنترنت وجرّب مرة ثانية.',
           style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
         ),
         const SizedBox(height: 12),
         OutlinedButton.icon(
           onPressed: onRetry,
           icon: const Icon(CupertinoIcons.refresh, size: 15),
-          label: const Text('إعادة المحاولة'),
+          label: const Text('حاول مرة ثانية'),
         ),
       ],
     ),
@@ -433,7 +396,7 @@ class _EmptyDevices extends StatelessWidget {
         ),
         SizedBox(height: 10),
         Text(
-          'لا توجد أجهزة مسجلة بعد.',
+          'ما فيه أجهزة مسجّلة بحسابك للحين.',
           style: TextStyle(
             color: AppColors.textSecondary,
             fontFamily: 'ThmanyahSans',

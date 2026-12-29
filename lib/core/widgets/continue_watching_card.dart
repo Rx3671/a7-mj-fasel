@@ -9,7 +9,7 @@ import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/shimmer_loader.dart';
 
 /// Landscape "Continue Watching" card — matches the design reference:
-/// - 16:9 thumbnail image with golden progress bar overlay
+/// - 16:9 thumbnail image with a neutral progress bar overlay
 /// - Title + episode sub-label below the image
 /// - Play icon alongside title
 class ContinueWatchingCard extends StatelessWidget {
@@ -111,6 +111,7 @@ class ContinueWatchingCard extends StatelessWidget {
             posterUrl: resume?.posterUrl ?? movie.imageUrl,
             season: season,
             episode: episode,
+            shoofliveService: service.shooflive,
           ),
         ),
       );
@@ -134,13 +135,11 @@ class ContinueWatchingCard extends StatelessWidget {
     } else {
       Navigator.push(
         context,
-        CupertinoPageRoute(
-          builder: (_) => ContentDetailsPage(
-            service: service,
-            movie: movie,
-            profile: profile,
-            enableAutoScroll: true,
-          ),
+        ContentDetailsPage.prefetchRoute(
+          service: service,
+          movie: movie,
+          profile: profile,
+          enableAutoScroll: true,
         ),
       );
     }
@@ -238,7 +237,7 @@ class ContinueWatchingCard extends StatelessWidget {
                           value: progress.clamp(0.0, 1.0),
                           backgroundColor: Colors.white24,
                           valueColor: const AlwaysStoppedAnimation<Color>(
-                            Color(0xFFFFC107), // gold
+                            Colors.white,
                           ),
                           minHeight: 3.5,
                         ),

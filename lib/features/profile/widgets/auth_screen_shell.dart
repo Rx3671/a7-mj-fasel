@@ -57,7 +57,7 @@ class AuthScreenShell extends StatelessWidget {
                 Positioned(
                   top: -150,
                   right: -100,
-                  child: _GlowOrb(color: Color(0x44FFC107), size: 360),
+                  child: _GlowOrb(color: Color(0x16FFFFFF), size: 360),
                 ),
                 Positioned(
                   bottom: -190,
@@ -304,7 +304,7 @@ class AuthPrimaryButton extends StatelessWidget {
               ? const LinearGradient(
                   begin: Alignment.centerLeft,
                   end: Alignment.centerRight,
-                  colors: [AppColors.primary, Color(0xFFD99B00)],
+                  colors: [AppColors.primary, AppColors.primaryMuted],
                 )
               : const LinearGradient(
                   colors: [AppColors.surfaceElevated, AppColors.border],
@@ -313,7 +313,7 @@ class AuthPrimaryButton extends StatelessWidget {
           boxShadow: enabled
               ? const [
                   BoxShadow(
-                    color: Color(0x333A1FB8),
+                    color: Color(0x22000000),
                     blurRadius: 14,
                     offset: Offset(0, 6),
                   ),
@@ -325,23 +325,23 @@ class AuthPrimaryButton extends StatelessWidget {
           style: ElevatedButton.styleFrom(
             backgroundColor: Colors.transparent,
             disabledBackgroundColor: Colors.transparent,
-            foregroundColor: Colors.white,
+            foregroundColor: enabled ? Colors.black : Colors.white70,
             disabledForegroundColor: Colors.white70,
             shadowColor: Colors.transparent,
             shape: const StadiumBorder(),
           ),
           child: busy
-              ? const SizedBox.square(
+              ? SizedBox.square(
                   dimension: 20,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: Colors.white,
+                    color: enabled ? Colors.black : Colors.white,
                   ),
                 )
               : Text(
                   label,
-                  style: const TextStyle(
-                    color: Colors.white,
+                  style: TextStyle(
+                    color: enabled ? Colors.black : Colors.white70,
                     fontFamily: 'ThmanyahSans',
                     fontSize: 16,
                     fontWeight: FontWeight.w700,

@@ -9,6 +9,7 @@ import 'package:fasel_plus/services/account_data_scope.dart';
 import 'package:fasel_plus/services/download_manager.dart';
 import 'package:fasel_plus/services/local_backup_service.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
+import 'package:fasel_plus/services/episode_reminder_service.dart';
 import 'package:fasel_plus/services/playback_sync_queue.dart';
 import 'package:fasel_plus/services/resume_store.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
@@ -614,6 +615,7 @@ class LocalAccountStore {
     await ResumeStore.flushPendingWrites();
     await WatchlistStore.flushPendingWrites();
     await PlaybackSyncQueue.instance.flush();
+    await EpisodeReminderService.instance.cancelCurrentScopeNotifications();
     await AccountDataScope.activate(null);
     DownloadManager.resumeCurrentAccount();
     PlaybackSyncQueue.resetForAccountChange();
@@ -634,6 +636,7 @@ class LocalAccountStore {
       await ResumeStore.flushPendingWrites();
       await WatchlistStore.flushPendingWrites();
       await PlaybackSyncQueue.instance.flush();
+      await EpisodeReminderService.instance.cancelCurrentScopeNotifications();
       await AccountDataScope.activate(normalized);
       DownloadManager.resumeCurrentAccount();
       PlaybackSyncQueue.resetForAccountChange();
@@ -693,6 +696,7 @@ class LocalAccountStore {
     await ResumeStore.clear();
     await ResumeStore.clearFinished();
     await WatchlistStore.clear();
+    await EpisodeReminderService.instance.clearCurrentScopeReminders();
     await AccountDataScope.activate(null);
     PlaybackSyncQueue.resetForAccountChange();
     if (account != null) await _dropPendingRegistration(account.email);

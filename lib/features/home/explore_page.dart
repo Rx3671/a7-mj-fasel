@@ -200,10 +200,12 @@ class _ExplorePageState extends State<ExplorePage> {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
         margin: const EdgeInsets.only(bottom: 4),
         decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFFFFC107) : Colors.transparent,
+          color: isSelected ? AppColors.surfaceElevated : Colors.transparent,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
-            color: isSelected ? const Color(0xFFFFC107) : Colors.white24,
+            color: isSelected
+                ? Colors.white.withValues(alpha: 0.55)
+                : AppColors.border,
           ),
         ),
         child: Row(
@@ -212,17 +214,14 @@ class _ExplorePageState extends State<ExplorePage> {
             Text(
               '$label: $displayValue',
               style: TextStyle(
-                color: isSelected ? Colors.black : Colors.white,
-                fontSize: 13, // Increased from 11
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                color: isSelected ? Colors.white : Colors.white70,
+                fontFamily: 'ThmanyahSans',
+                fontSize: 13,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
               ),
             ),
             const SizedBox(width: 4),
-            Icon(
-              CupertinoIcons.chevron_down,
-              size: 12,
-              color: isSelected ? Colors.black54 : Colors.white60,
-            ),
+            Icon(CupertinoIcons.chevron_down, size: 12, color: Colors.white60),
           ],
         ),
       ),
@@ -252,11 +251,9 @@ class _ExplorePageState extends State<ExplorePage> {
               filter: ImageFilter.blur(sigmaX: 16.0, sigmaY: 16.0),
               child: Container(
                 decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.6),
+                  color: AppColors.surface.withValues(alpha: 0.94),
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: Colors.white.withValues(alpha: 0.1),
-                  ),
+                  border: Border.all(color: AppColors.border),
                 ),
                 // The options are ListTiles, which paint their ink on the nearest
                 // Material ancestor. The coloured Container above sits between
@@ -289,14 +286,21 @@ class _ExplorePageState extends State<ExplorePage> {
                               title,
                               style: const TextStyle(
                                 color: Colors.white,
-                                fontSize: 18, // Increased from 16
+                                fontFamily: 'ThmanyahSans',
+                                fontSize: 18,
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
                             CupertinoButton(
                               padding: EdgeInsets.zero,
-                              child: const Text('إغلاق'),
                               onPressed: () => Navigator.pop(context),
+                              child: const Text(
+                                'إغلاق',
+                                style: TextStyle(
+                                  color: Colors.white70,
+                                  fontFamily: 'ThmanyahSans',
+                                ),
+                              ),
                             ),
                           ],
                         ),
@@ -310,12 +314,16 @@ class _ExplorePageState extends State<ExplorePage> {
                             final value = options[key]!;
                             final isSelected = key == selected;
                             return ListTile(
+                              selected: isSelected,
+                              selectedTileColor: AppColors.surfaceElevated
+                                  .withValues(alpha: 0.5),
                               title: Text(
                                 value,
                                 style: TextStyle(
                                   color: isSelected
                                       ? Colors.white
                                       : Colors.white70,
+                                  fontFamily: 'ThmanyahSans',
                                   fontWeight: isSelected
                                       ? FontWeight.bold
                                       : FontWeight.normal,
@@ -370,12 +378,10 @@ class _ExplorePageState extends State<ExplorePage> {
         } else {
           Navigator.push(
             context,
-            CupertinoPageRoute(
-              builder: (_) => ContentDetailsPage(
-                service: widget.service,
-                movie: movie,
-                profile: widget.profile ?? widget.service.currentProfile,
-              ),
+            ContentDetailsPage.prefetchRoute(
+              service: widget.service,
+              movie: movie,
+              profile: widget.profile ?? widget.service.currentProfile,
             ),
           );
         }
@@ -387,6 +393,10 @@ class _ExplorePageState extends State<ExplorePage> {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       width: double.infinity,
+      decoration: BoxDecoration(
+        color: AppColors.surface.withValues(alpha: 0.55),
+        border: const Border(bottom: BorderSide(color: AppColors.border)),
+      ),
       child: Directionality(
         textDirection: TextDirection.rtl,
         child: Wrap(
@@ -437,7 +447,23 @@ class _ExplorePageState extends State<ExplorePage> {
 
   Widget _buildContent() {
     if (_isLoading) {
-      return const Center(child: AppLoader());
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppLoader(),
+            SizedBox(height: 14),
+            Text(
+              'جارٍ تحميل المحتوى…',
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontFamily: 'ThmanyahSans',
+                fontSize: 13,
+              ),
+            ),
+          ],
+        ),
+      );
     }
 
     if (_results.isEmpty) {
@@ -453,7 +479,11 @@ class _ExplorePageState extends State<ExplorePage> {
             const SizedBox(height: 16),
             const Text(
               'لا توجد نتائج',
-              style: TextStyle(color: Colors.white60, fontSize: 16),
+              style: TextStyle(
+                color: AppColors.textSecondary,
+                fontFamily: 'ThmanyahSans',
+                fontSize: 16,
+              ),
             ),
           ],
         ),
@@ -523,14 +553,17 @@ class _ExplorePageState extends State<ExplorePage> {
   Widget build(BuildContext context) {
     // Embedded mode (inside HomePage)
     if (widget.embedded) {
-      return Directionality(
-        textDirection: TextDirection.rtl,
-        child: Column(
-          children: [
-            SizedBox(height: MediaQuery.of(context).padding.top + 56.0),
-            _buildFiltersRow(),
-            Expanded(child: _buildContent()),
-          ],
+      return ColoredBox(
+        color: AppColors.background,
+        child: Directionality(
+          textDirection: TextDirection.rtl,
+          child: Column(
+            children: [
+              SizedBox(height: MediaQuery.of(context).padding.top + 56.0),
+              _buildFiltersRow(),
+              Expanded(child: _buildContent()),
+            ],
+          ),
         ),
       );
     }
@@ -539,12 +572,17 @@ class _ExplorePageState extends State<ExplorePage> {
     return Directionality(
       textDirection: TextDirection.rtl,
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: AppColors.background,
         body: Column(
           children: [
             // Header
             Container(
-              color: Colors.black,
+              decoration: BoxDecoration(
+                color: AppColors.background.withValues(alpha: 0.96),
+                border: const Border(
+                  bottom: BorderSide(color: AppColors.border, width: 0.5),
+                ),
+              ),
               padding: EdgeInsets.fromLTRB(
                 16,
                 MediaQuery.of(context).padding.top + 12,
@@ -560,7 +598,8 @@ class _ExplorePageState extends State<ExplorePage> {
                         'تصفح',
                         style: TextStyle(
                           color: Colors.white,
-                          fontSize: 18, // Increased from 16
+                          fontFamily: 'ThmanyahSans',
+                          fontSize: 18,
                           fontWeight: FontWeight.bold,
                         ),
                       ),

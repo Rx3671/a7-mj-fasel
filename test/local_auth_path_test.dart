@@ -21,7 +21,6 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     AccountDataScope.resetForTest();
     PlaybackSyncQueue.resetForTest();
-    await LocalAccountStore.remove();
   });
   tearDown(() => CloudAccount.instance = realCloud);
 
@@ -315,9 +314,10 @@ class _FakeCloudAccount extends CloudAccount {
   }
 
   @override
-  Future<void> remove() async {
+  Future<bool> remove() async {
     _accounts.clear();
     _signedInEmail = null;
+    return true;
   }
 
   @override

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/core/models/watch_data.dart';
 import 'package:fasel_plus/core/utils/api_cache.dart';
+import 'package:fasel_plus/services/series_schedule_service.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -78,4 +79,112 @@ void main() {
       expect(cache.get<List<Movie>>(key), [movie]);
     },
   );
+
+  test(
+    'caches app-specific schedule entries and coalesces preload work',
+    () async {
+      const scheduleKey = 'test-schedule|weekly';
+      cache.invalidatePrefix('test-schedule|');
+      addTearDown(() => cache.invalidatePrefix('test-schedule|'));
+
+      final entry = SeriesScheduleEntry.create(
+        title: 'مسلسل تجريبي',
+        episode: 'الحلقة 8',
+        posterUrl: 'https://example.test/poster.jpg',
+        seriesUrl: 'https://example.test/series/demo',
+        weekday: DateTime.monday,
+      );
+      final response = Completer<List<SeriesScheduleEntry>>();
+      var calls = 0;
+      Future<List<SeriesScheduleEntry>> fetch() {
+        calls++;
+        return response.future;
+      }
+
+      bool canCache(List<SeriesScheduleEntry> entries) => entries.every(
+        (item) =>
+            ApiCache.isCatalogueUrl(item.seriesUrl) &&
+            ApiCache.isCatalogueUrl(item.posterUrl),
+      );
+
+      final first = cache.load<List<SeriesScheduleEntry>>(
+        scheduleKey,
+        ttl,
+        fetch,
+        cacheValidator: canCache,
+      );
+      final second = cache.load<List<SeriesScheduleEntry>>(
+        scheduleKey,
+        ttl,
+        fetch,
+        cacheValidator: canCache,
+      );
+      response.complete([entry]);
+
+      expect(await first, [entry]);
+      expect(await second, [entry]);
+      expect(
+        await cache.load<List<SeriesScheduleEntry>>(
+          scheduleKey,
+          ttl,
+          fetch,
+          cacheValidator: canCache,
+        ),
+        [entry],
+      );
+      expect(calls, 1);
+    },
+  );
+
+  test('schedule validator rejects media URLs and retries the fetch', () async {
+    const scheduleKey = 'test-schedule|invalid';
+    cache.invalidatePrefix('test-schedule|');
+    addTearDown(() => cache.invalidatePrefix('test-schedule|'));
+
+    final invalidEntry = SeriesScheduleEntry.create(
+      title: 'مسلسل تجريبي',
+      episode: 'الحلقة 8',
+      posterUrl: 'https://example.test/poster.jpg',
+      seriesUrl: 'https://example.test/video.m3u8',
+      weekday: DateTime.monday,
+    );
+    final validEntry = SeriesScheduleEntry.create(
+      title: 'مسلسل آخر',
+      episode: 'الحلقة 9',
+      posterUrl: 'https://example.test/poster-2.jpg',
+      seriesUrl: 'https://example.test/series/other',
+      weekday: DateTime.tuesday,
+    );
+    var calls = 0;
+    Future<List<SeriesScheduleEntry>> fetch() async {
+      calls++;
+      return calls == 1 ? [invalidEntry] : [validEntry];
+    }
+
+    bool canCache(List<SeriesScheduleEntry> entries) => entries.every(
+      (item) =>
+          ApiCache.isCatalogueUrl(item.seriesUrl) &&
+          ApiCache.isCatalogueUrl(item.posterUrl),
+    );
+
+    expect(
+      await cache.load<List<SeriesScheduleEntry>>(
+        scheduleKey,
+        ttl,
+        fetch,
+        cacheValidator: canCache,
+      ),
+      [invalidEntry],
+    );
+    expect(
+      await cache.load<List<SeriesScheduleEntry>>(
+        scheduleKey,
+        ttl,
+        fetch,
+        cacheValidator: canCache,
+      ),
+      [validEntry],
+    );
+    expect(calls, 2);
+  });
 }

@@ -1,6 +1,7 @@
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/features/profile/widgets/renew_subscription_sheet.dart';
+import 'package:fasel_plus/features/profile/widgets/settings_primitives.dart';
 import 'package:fasel_plus/features/profile/widgets/subscription_status_card.dart';
 import 'package:fasel_plus/services/subscription_access.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
@@ -45,7 +46,7 @@ class _SubscriptionManagementPageState
     final user = await _service.user();
     if (!mounted) return;
     if (user == null) {
-      _notify('سجّل الدخول أولًا لإدارة الاشتراك.', false);
+      _notify('سجّل الدخول عشان تدير اشتراكك.', false);
       return;
     }
     final renewed = await showRenewSubscriptionSheet(
@@ -54,7 +55,7 @@ class _SubscriptionManagementPageState
     );
     if (!mounted || renewed != true) return;
     await _load();
-    if (mounted) _notify('تم تجديد الاشتراك بنجاح.', true);
+    if (mounted) _notify('تم تجديد اشتراكك.', true);
   }
 
   void _notify(String message, bool success) {
@@ -94,8 +95,13 @@ class _SubscriptionManagementPageState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const _SubscriptionIntro(),
-                  const SizedBox(height: 22),
+                  const SettingsPageIntro(
+                    title: 'اشتراكك في فاصل+',
+                    description:
+                        'اعرف حالة اشتراكك وموعد انتهائه، وجدّده برمز إذا احتجت.',
+                    icon: CupertinoIcons.creditcard,
+                    padding: EdgeInsets.only(bottom: 18),
+                  ),
                   SubscriptionStatusCard(
                     snapshot: _snapshot,
                     loading: _loading,
@@ -108,7 +114,7 @@ class _SubscriptionManagementPageState
                       key: const ValueKey('subscription-retry'),
                       onPressed: _load,
                       icon: const Icon(CupertinoIcons.refresh, size: 16),
-                      label: const Text('إعادة تحميل حالة الاشتراك'),
+                      label: const Text('تحديث حالة الاشتراك'),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppColors.textPrimary,
                         side: const BorderSide(color: AppColors.border),
@@ -117,7 +123,7 @@ class _SubscriptionManagementPageState
                   ],
                   const SizedBox(height: 16),
                   const Text(
-                    'لا يتغير تاريخ الاشتراك الحالي عند إدخال رمز قبل انتهاء مدته.',
+                    'إذا أدخلت الرمز قبل انتهاء اشتراكك، بيبقى موعد الانتهاء مثل ما هو.',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: AppColors.textSecondary,
@@ -131,51 +137,6 @@ class _SubscriptionManagementPageState
           ),
         ],
       ),
-    ),
-  );
-}
-
-class _SubscriptionIntro extends StatelessWidget {
-  const _SubscriptionIntro();
-
-  @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.all(18),
-    decoration: BoxDecoration(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(AppRadius.md),
-      border: Border.all(color: AppColors.border),
-    ),
-    child: const Row(
-      children: [
-        Icon(CupertinoIcons.creditcard, color: AppColors.primary, size: 22),
-        SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'اشتراكك في فاصل+',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  fontFamily: 'ThmanyahSans',
-                ),
-              ),
-              SizedBox(height: 4),
-              Text(
-                'تابع الحالة وتاريخ الانتهاء أو أدخل رمز التجديد.',
-                style: TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 12,
-                  fontFamily: 'ThmanyahSans',
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
     ),
   );
 }

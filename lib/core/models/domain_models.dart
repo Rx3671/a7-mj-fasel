@@ -121,6 +121,8 @@ class Movie {
   final String? dataAction;
   final String? dataPlayback;
   final List<String> genres;
+  final String? sourceCategory;
+  final bool isUpcoming;
   final ContentSource source;
 
   Movie({
@@ -135,6 +137,8 @@ class Movie {
     this.dataAction,
     this.dataPlayback,
     this.genres = const [],
+    this.sourceCategory,
+    this.isUpcoming = false,
     this.source = ContentSource.faselPlus,
   });
 }
@@ -158,6 +162,9 @@ class ContentDetails {
   final List<String> languages;
   final List<CastMember> cast; // طاقم العمل
   final String? backdropUrl;
+  final String? status;
+  final String? seasonCount;
+  final String? episodeCount;
   final ContentSource source;
 
   ContentDetails({
@@ -179,6 +186,9 @@ class ContentDetails {
     this.languages = const [],
     this.cast = const [],
     this.backdropUrl,
+    this.status,
+    this.seasonCount,
+    this.episodeCount,
     this.source = ContentSource.faselPlus,
   });
 }
@@ -238,6 +248,7 @@ class FeaturedContent {
   final String? rating;
   final String? ageRating;
   final List<String> genres;
+  final List<String> countries;
   final String contentUrl;
   final String? watchUrl;
   final String? watchSubtext;
@@ -258,6 +269,7 @@ class FeaturedContent {
     this.rating,
     this.ageRating,
     this.genres = const [],
+    this.countries = const [],
     required this.contentUrl,
     this.watchUrl,
     this.watchSubtext,

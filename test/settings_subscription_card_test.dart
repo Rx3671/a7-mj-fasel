@@ -115,10 +115,7 @@ void main() {
       find.widgetWithText(FilledButton, 'تجديد الاشتراك'),
     );
     expect(button.onPressed, isNull);
-    expect(
-      find.text('التجديد يتاح عند انتهاء الاشتراك الحالي.'),
-      findsOneWidget,
-    );
+    expect(find.text('تقدر تجدّد اشتراكك بعد ما ينتهي.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -183,7 +180,7 @@ void main() {
     await tester.tap(find.widgetWithText(ElevatedButton, 'تجديد'));
     await tester.pump();
     expect(submitted, isEmpty);
-    expect(find.textContaining('صيغة الرمز غير صحيحة'), findsOneWidget);
+    expect(find.textContaining('الرمز غير صحيح'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'mj-abcde-23456');
     await tester.tap(find.widgetWithText(ElevatedButton, 'تجديد'));
@@ -217,7 +214,7 @@ void main() {
       await tester.pump();
 
       expect(
-        find.textContaining('تعذّر الاتصال بخدمة الاشتراك'),
+        find.textContaining('ما قدرنا نتصل بخدمة الاشتراك'),
         findsOneWidget,
       );
       expect(find.byType(TextField), findsOneWidget);

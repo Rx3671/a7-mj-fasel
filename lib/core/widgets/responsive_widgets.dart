@@ -12,6 +12,18 @@ final RegExp _latinSeasonSuffixRegex = RegExp(
   r'\s*[-–]\s*Season\s*\d+.*',
   caseSensitive: false,
 );
+final RegExp _seriesTypePrefixRegex = RegExp(
+  r'^\s*(?:مسلسل(?:ات)?|مسلسلة)'
+  r'(?:\s+(?:تركي|تركية|تركيه|عربي|عربية|عربيه|آسيوي|آسيوية|اسيوي|اسيوية|'
+  r'مدبلج|مدبلجة|مترجم|مترجمة|قصير|قصيرة)){0,2}\s*[:：-]?\s*',
+  caseSensitive: false,
+);
+final RegExp _seriesTypeSuffixRegex = RegExp(
+  r'[\s:：|•—–-]*(?:مسلسل(?:ات)?|مسلسلة)'
+  r'(?:\s+(?:تركي|تركية|تركيه|عربي|عربية|عربيه|آسيوي|آسيوية|اسيوي|اسيوية|'
+  r'مدبلج|مدبلجة|مترجم|مترجمة|قصير|قصيرة)){0,2}\s*$',
+  caseSensitive: false,
+);
 final RegExp _seasonNumberRegex = RegExp(
   r'(?:الموسم|Season)\s*(\d+)',
   caseSensitive: false,
@@ -40,6 +52,7 @@ class PosterCard extends StatelessWidget {
   final Widget? overlayButton;
   final VoidCallback? onTap;
   final bool showTitle;
+  final bool isUpcoming;
 
   /// Shooflive uses a real horizontal card rather than a portrait letterbox.
   final bool landscapeArtwork;
@@ -64,6 +77,7 @@ class PosterCard extends StatelessWidget {
     this.overlayButton,
     this.onTap,
     this.showTitle = false,
+    this.isUpcoming = false,
     this.landscapeArtwork = false,
     this.landscapeFit = BoxFit.fill,
     this.ratio = AppSizes.posterAspectRatio,
@@ -73,7 +87,16 @@ class PosterCard extends StatelessWidget {
     var cleaned = title.replaceAll(_seasonSuffixRegex, '');
     cleaned = cleaned.replaceAll(_episodeSuffixRegex, '');
     cleaned = cleaned.replaceAll(_latinSeasonSuffixRegex, '');
-    return cleaned.trim().isEmpty ? title : cleaned.trim();
+    for (var pass = 0; pass < 3; pass++) {
+      final withoutSourceLabels = cleaned
+          .replaceAll(_seriesTypePrefixRegex, '')
+          .replaceAll(_seriesTypeSuffixRegex, '')
+          .trim();
+      if (withoutSourceLabels == cleaned) break;
+      cleaned = withoutSourceLabels;
+    }
+    cleaned = cleaned.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return cleaned.isEmpty ? title : cleaned;
   }
 
   static String? parseSeason(String title) {
@@ -141,6 +164,63 @@ class PosterCard extends StatelessWidget {
                       ),
                     ),
 
+                  if (isUpcoming)
+                    Positioned(
+                      top: badgeTop,
+                      right: badgeSide,
+                      child: Semantics(
+                        label: 'قريبًا',
+                        child: Container(
+                          key: const ValueKey('poster-upcoming-badge'),
+                          constraints: const BoxConstraints(maxWidth: 58),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.78),
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(
+                              color: AppColors.primary.withValues(alpha: 0.38),
+                              width: 0.7,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.18),
+                                blurRadius: 4,
+                                offset: const Offset(0, 1),
+                              ),
+                            ],
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.access_time_rounded,
+                                size: 9,
+                                color: AppColors.primaryMuted,
+                              ),
+                              const SizedBox(width: 2),
+                              Flexible(
+                                child: Text(
+                                  'قريبًا',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: AppColors.primary,
+                                    fontSize: badgeFontSize
+                                        .clamp(9.0, 10.0)
+                                        .toDouble(),
+                                    fontWeight: FontWeight.w700,
+                                    fontFamily: 'ThmanyahSans',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                   // Top-Left Season Mark
                   if (seasonStr != null)
                     Positioned(

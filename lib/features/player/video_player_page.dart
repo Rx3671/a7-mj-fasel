@@ -2849,6 +2849,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage>
               season: nextSeason,
               episode: nextNumber,
               seasonEpisodes: widget.seasonEpisodes,
+              shoofliveService: widget.service.shooflive,
             );
           }
           return VideoPlayerPage(

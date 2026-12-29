@@ -43,6 +43,7 @@ class MirrorSearchPlanResult<T> {
 /// that term. Invalid markup is remembered while later query variants are tried.
 /// [hasMorePages] is supplied by the fetcher so malformed cards do not hide a
 /// real page 2 merely because fewer than [pageSize] cards parsed successfully.
+/// [maxPagesFetched] optionally caps the total requests across all query variants.
 Future<MirrorSearchPlanResult<T>> runMirrorSearchPlan<T>({
   required Iterable<({String term, String target})> attempts,
   required Future<MirrorSearchPage<T>> Function(String term, int page)
@@ -50,14 +51,17 @@ Future<MirrorSearchPlanResult<T>> runMirrorSearchPlan<T>({
   required T? Function(List<T> items, String target) selectMatch,
   int pageSize = 24,
   int maxPages = 2,
+  int? maxPagesFetched,
 }) async {
   var pagesFetched = 0;
   var attemptsTried = 0;
   var sawInvalidDom = false;
 
   for (final attempt in attempts) {
+    if (maxPagesFetched != null && pagesFetched >= maxPagesFetched) break;
     attemptsTried++;
     for (var page = 1; page <= maxPages; page++) {
+      if (maxPagesFetched != null && pagesFetched >= maxPagesFetched) break;
       final fetched = await fetchPage(attempt.term, page);
       pagesFetched++;
       switch (fetched.status) {

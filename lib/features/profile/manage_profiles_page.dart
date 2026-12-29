@@ -600,9 +600,9 @@ class _ManageProfilesPageState extends State<ManageProfilesPage> {
                 ),
                 CupertinoSwitch(
                   value: _autoplayEpisodes,
-                  activeTrackColor: const Color(0xFF34C759),
-                  inactiveTrackColor: const Color(0xFF2C2C2E),
-                  thumbColor: Colors.black,
+                  activeTrackColor: Colors.white70,
+                  inactiveTrackColor: const Color(0xFF3A3A3F),
+                  thumbColor: Colors.white,
                   onChanged: (value) =>
                       setState(() => _autoplayEpisodes = value),
                 ),

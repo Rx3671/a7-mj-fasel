@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
+import 'package:fasel_plus/features/profile/widgets/settings_primitives.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -55,13 +56,13 @@ class _AccountInformationPageState extends State<AccountInformationPage> {
       _oldPassword.clear();
       await _load();
     }
-    if (mounted) _notify(error ?? 'تم تغيير البريد الإلكتروني.', error == null);
+    if (mounted) _notify(error ?? 'تم تغيير بريدك الإلكتروني.', error == null);
   }
 
   Future<void> _changePassword() async {
     if (_busy) return;
     if (_newPassword.text.length < 8) {
-      _notify('كلمة المرور الجديدة يجب ألا تقل عن 8 أحرف.', false);
+      _notify('خلّ كلمة المرور الجديدة 8 أحرف أو أكثر.', false);
       return;
     }
     setState(() => _busy = true);
@@ -75,7 +76,7 @@ class _AccountInformationPageState extends State<AccountInformationPage> {
       _oldPassword.clear();
       _newPassword.clear();
     }
-    _notify(error ?? 'تم تغيير كلمة المرور.', error == null);
+    _notify(error ?? 'تم تغيير كلمة مرورك.', error == null);
   }
 
   Future<void> _deleteAccount() async {
@@ -85,7 +86,7 @@ class _AccountInformationPageState extends State<AccountInformationPage> {
       builder: (dialogContext) => CupertinoAlertDialog(
         title: const Text('حذف الحساب'),
         content: const Text(
-          'سيُحذف حساب Firebase واشتراك MJTV وأجهزتك وبيانات التطبيق نهائيًا. الأكواد المستهلكة تبقى مستهلكة، وملفات التنزيلات المُصدّرة تبقى.',
+          'بيحذف هذا الإجراء حساب Firebase واشتراك MJTV والأجهزة وبيانات التطبيق. الأكواد اللي استخدمتها ما تقدر تستخدمها مرة ثانية، وملفات التنزيل اللي صدّرتها بتبقى. ما تقدر تتراجع عن الحذف.',
         ),
         actions: [
           CupertinoDialogAction(
@@ -105,7 +106,7 @@ class _AccountInformationPageState extends State<AccountInformationPage> {
     if (!await _verify(_oldPassword.text)) {
       if (!mounted) return;
       setState(() => _busy = false);
-      _notify('أدخل كلمة المرور الحالية للتأكيد.', false);
+      _notify('أدخل كلمة مرورك الحالية عشان نكمل.', false);
       return;
     }
     final error = await LocalAccountStore.remove();
@@ -156,7 +157,7 @@ class _AccountInformationPageState extends State<AccountInformationPage> {
           : _account == null
           ? const Center(
               child: Text(
-                'لا يوجد حساب مسجّل الدخول.',
+                'سجّل الدخول أولًا عشان تعرض بيانات حسابك.',
                 style: TextStyle(color: AppColors.textSecondary),
               ),
             )
@@ -170,11 +171,17 @@ class _AccountInformationPageState extends State<AccountInformationPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _AccountInfoHeader(account: _account!),
-                        const SizedBox(height: 24),
+                        const SettingsSectionHeading(
+                          padding: EdgeInsetsDirectional.only(
+                            top: 22,
+                            bottom: 10,
+                          ),
+                          title: 'بيانات الدخول',
+                          description: 'تقدر تغيّر بريدك وكلمة مرورك من هنا.',
+                        ),
                         _section(
-                          title: 'تأكيد الهوية',
-                          description:
-                              'أدخل كلمة المرور الحالية قبل تغيير بيانات الدخول.',
+                          title: 'تأكيد الحساب',
+                          description: 'اكتب كلمة مرورك عشان نتحقق من حسابك.',
                           child: _field(
                             controller: _oldPassword,
                             label: 'كلمة المرور الحالية',
@@ -185,7 +192,7 @@ class _AccountInformationPageState extends State<AccountInformationPage> {
                         const SizedBox(height: 16),
                         _section(
                           title: 'البريد الإلكتروني',
-                          description: 'عنوان البريد المستخدم لتسجيل الدخول.',
+                          description: 'هذا البريد تستخدمه للدخول إلى حسابك.',
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -203,7 +210,7 @@ class _AccountInformationPageState extends State<AccountInformationPage> {
                         const SizedBox(height: 16),
                         _section(
                           title: 'كلمة المرور',
-                          description: 'استخدم كلمة مرور لا تقل عن 8 أحرف.',
+                          description: 'خلّ كلمة المرور 8 أحرف أو أكثر.',
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -232,7 +239,7 @@ class _AccountInformationPageState extends State<AccountInformationPage> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          'يتطلب الحذف تأكيد كلمة المرور الحالية، ولا يمكن التراجع عنه.',
+                          'قبل الحذف، بنطلب كلمة مرورك الحالية. وما تقدر تتراجع عن هالخطوة.',
                           style: TextStyle(
                             color: AppColors.textSecondary,
                             fontFamily: 'ThmanyahSans',

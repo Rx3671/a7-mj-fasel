@@ -414,11 +414,11 @@ class _AnimatedGradientBorderState extends State<AnimatedGradientBorder>
             gradient: LinearGradient(
               begin: alignment,
               end: oppositeAlignment,
-              colors: const [Color(0xFFFF4081), Color(0xFF00B0FF)],
+              colors: const [Color(0xFFF2F2F4), Color(0xFF747983)],
             ),
             boxShadow: [
               BoxShadow(
-                color: const Color(0xFFFF4081).withValues(alpha: 0.35),
+                color: const Color(0xFFBFC2C8).withValues(alpha: 0.16),
                 blurRadius: 12,
                 offset: const Offset(0, 6),
               ),

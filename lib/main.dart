@@ -17,16 +17,22 @@ import 'package:fasel_plus/core/platform/platform_init.dart'
 import 'package:fasel_plus/features/profile/splash_page.dart';
 import 'package:fasel_plus/core/utils/app_cache_manager.dart';
 import 'package:fasel_plus/core/utils/writable_preferences_store.dart';
+import 'package:fasel_plus/core/utils/writable_windows_path_provider.dart';
 import 'package:fasel_plus/core/utils/connectivity_wrapper.dart';
 import 'package:fasel_plus/services/hidden_webview/hidden_webview_bridge.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/services/account_data_scope.dart';
+import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/core/theme/design_system.dart';
 
 import 'package:fasel_plus/core/config/dev_flags.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // flutter_secure_storage normally writes beneath %APPDATA%. Redirect its
+  // support directory to a writable Windows fallback before any store is read.
+  WritableWindowsPathProvider.install();
+  CloudAccount.configureAuthThreadingWorkaround();
 
   // Preferences must go through a store that tolerates a non-writable
   // %APPDATA% folder (sandboxed tokens / locked profiles), before anything
@@ -234,6 +240,19 @@ class FaselplusApp extends StatelessWidget {
         colorScheme: const ColorScheme.dark(
           primary: AppColors.primary,
           surface: AppColors.surface,
+        ),
+        switchTheme: SwitchThemeData(
+          thumbColor: const WidgetStatePropertyAll<Color>(Colors.white),
+          trackColor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.selected)
+                ? const Color(0xFF71757E)
+                : const Color(0xFF34373E);
+          }),
+          trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+            return states.contains(WidgetState.selected)
+                ? Colors.white54
+                : Colors.white24;
+          }),
         ),
 
         // Disable Splash/Ripple but keep Focus for TV

@@ -243,7 +243,10 @@ void main() {
     await tester.ensureVisible(
       find.byKey(const ValueKey('last-successful-sync')),
     );
-    expect(find.text('لم تُسجّل مزامنة ناجحة لهذا الحساب بعد'), findsOneWidget);
+    expect(
+      find.text('ما تمت مزامنة بيانات هذا الحساب بنجاح للحين.'),
+      findsOneWidget,
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -279,7 +282,7 @@ void main() {
         expect(tester.takeException(), isNull);
         await expectLater(
           find.byType(AccountSettingsPage),
-          matchesGoldenFile('goldens/account_settings_${fixture.name}.png'),
+          matchesGoldenFile('goldens/settings_redesigned_${fixture.name}.png'),
         );
         await tester.pumpWidget(const SizedBox.shrink());
       },

@@ -47,7 +47,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('مسلسلات وأفلام تركية وعربية'));
+    await tester.tap(find.text('مسلسلات شوف لايف'));
     await tester.pump();
     await tester.enterText(find.byType(CupertinoTextField), 'البحر');
     await tester.tap(find.text('بحث'));

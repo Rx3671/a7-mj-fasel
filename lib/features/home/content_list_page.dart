@@ -210,12 +210,10 @@ class _ContentListPageState extends State<ContentListPage> {
               onTap: () {
                 Navigator.push(
                   context,
-                  CupertinoPageRoute(
-                    builder: (_) => ContentDetailsPage(
-                      service: widget.service,
-                      movie: movie,
-                      profile: widget.profile ?? widget.service.currentProfile,
-                    ),
+                  ContentDetailsPage.prefetchRoute(
+                    service: widget.service,
+                    movie: movie,
+                    profile: widget.profile ?? widget.service.currentProfile,
                   ),
                 );
               },

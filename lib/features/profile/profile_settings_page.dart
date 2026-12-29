@@ -7,6 +7,7 @@ import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
 import 'package:fasel_plus/core/widgets/tv_text_field.dart';
 import 'package:fasel_plus/features/profile/avatar_picker_sheet.dart';
+import 'package:fasel_plus/features/profile/widgets/settings_primitives.dart';
 import 'package:fasel_plus/services/services.dart';
 
 /// Local profile settings: avatar and profile name.
@@ -77,7 +78,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
     TopNotification.show(
       context,
       title: error == null ? 'تم' : 'تنبيه',
-      message: error ?? 'تم حفظ الملف الشخصي',
+      message: error ?? 'تم حفظ التغييرات.',
       type: error == null ? NotificationType.success : NotificationType.error,
     );
     if (error == null) await _load();
@@ -102,7 +103,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
         body: account == null
             ? const Center(
                 child: Text(
-                  'لا يوجد حساب',
+                  'ما لقينا حساب مسجّل.',
                   style: TextStyle(color: Colors.white54),
                 ),
               )
@@ -112,6 +113,13 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                   child: ListView(
                     padding: const EdgeInsets.all(24),
                     children: [
+                      const SettingsPageIntro(
+                        title: 'صورتك واسم البروفايل',
+                        description:
+                            'عدّل الاسم والصورة اللي تظهر لك داخل التطبيق.',
+                        icon: CupertinoIcons.person_crop_circle,
+                        padding: EdgeInsets.only(bottom: 16),
+                      ),
                       Center(
                         child: GestureDetector(
                           onTap: _pickAvatar,
@@ -139,7 +147,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                         child: TextButton(
                           onPressed: _pickAvatar,
                           child: const Text(
-                            'تغيير الصورة الشخصية',
+                            'غيّر صورتك الشخصية',
                             style: TextStyle(color: AppColors.primary),
                           ),
                         ),
@@ -148,7 +156,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                       const Padding(
                         padding: EdgeInsets.only(bottom: 8),
                         child: Text(
-                          'اسم الملف الشخصي',
+                          'اسم البروفايل',
                           style: TextStyle(
                             color: AppColors.textSecondary,
                             fontSize: 13,
@@ -157,7 +165,7 @@ class _ProfileSettingsPageState extends State<ProfileSettingsPage> {
                       ),
                       TVTextField(
                         controller: _name,
-                        placeholder: 'اسم الملف الشخصي',
+                        placeholder: 'اسم البروفايل',
                         icon: CupertinoIcons.person,
                       ),
                       const SizedBox(height: 20),

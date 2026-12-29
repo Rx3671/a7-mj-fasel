@@ -952,6 +952,16 @@ class MirrorStreamService {
     'التسعون': 90,
   };
 
+  /// Decodes a URL for label matching without letting malformed percent
+  /// escapes from provider pages break a widget build or playback route.
+  static String decodeUrlSafely(String value) {
+    try {
+      return Uri.decodeFull(value);
+    } catch (_) {
+      return value;
+    }
+  }
+
   /// Parses the season/episode numbers out of an Arabic watch-page title.
   ///
   /// Handles `الموسم الاول – الحلقة 3`, `الموسم 2 - الحلقة 12`, and bare
@@ -1615,6 +1625,10 @@ class MirrorStreamService {
   /// deeper would cost more hops than the disk index saves.
   static const int _maxSearchPages = 2;
 
+  /// Limit broad fallback variants in a single lookup while preserving both
+  /// pages of the more specific queries. Disk-index hits skip this plan.
+  static const int _maxSearchPagesTotal = 12;
+
   /// Search page URL for [page] (1-based). Page 2 uses `&paged=2`, which is the
   /// shape the mirror's own pagination links use.
   static String searchPageUrl(String searchUrl, int page) =>
@@ -1672,6 +1686,7 @@ class MirrorStreamService {
       fetchPage: fetchPage,
       pageSize: _searchPageSize,
       maxPages: _maxSearchPages,
+      maxPagesFetched: _maxSearchPagesTotal,
       selectMatch: (results, target) =>
           bestSearchMatch(results, target, isSeries: isSeries),
     );
@@ -1842,7 +1857,10 @@ class MirrorStreamService {
       }
 
       var result = parseSearchPage(html, Uri.parse('$_base/'));
-      if (result.status != MirrorSearchPageStatus.results && !_isCoolingDown) {
+      // An empty, valid search page means this term has no results. Retrying it
+      // doubles the common miss path; retry only malformed/transient markup.
+      if (result.status == MirrorSearchPageStatus.invalidDom &&
+          !_isCoolingDown) {
         final retry = await _fetchHtml(searchUrl, referer: '$_base/');
         if (retry != null) {
           result = parseSearchPage(retry, Uri.parse('$_base/'));
@@ -2511,7 +2529,7 @@ class MirrorStreamService {
 
     // Slugs separate words with `-`, so normalise them to spaces before the
     // Arabic markers can match (`…-الحلقة-3`).
-    final decoded = Uri.decodeFull(url).replaceAll(RegExp(r'[-–_]'), ' ');
+    final decoded = decodeUrlSafely(url).replaceAll(RegExp(r'[-–_]'), ' ');
     final markers = parseEpisodeMarkers(decoded);
     return (season: markers.season, episode: markers.episode);
   }

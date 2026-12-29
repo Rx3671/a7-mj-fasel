@@ -1478,7 +1478,9 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
           episode:
               MirrorStreamService.parseEpisodeMarkers(ep.title).episode ??
               MirrorStreamService.parseEpisodeMarkers(
-                Uri.decodeFull(ep.watchUrl).replaceAll(RegExp(r'[-–_]'), ' '),
+                MirrorStreamService.decodeUrlSafely(
+                  ep.watchUrl,
+                ).replaceAll(RegExp(r'[-–_]'), ' '),
               ).episode,
         ),
         transitionsBuilder: (context, anim, secondaryAnim, child) {
@@ -2681,7 +2683,7 @@ extension _VideoPlayerComponents on _VideoPlayerPageState {
                   child: FilledButton(
                     style: FilledButton.styleFrom(
                       backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
+                      foregroundColor: Colors.black,
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
                       ),
@@ -3515,8 +3517,8 @@ class LoadingAnimationBackgroundState extends State<LoadingAnimationBackground>
               begin: alignment,
               end: oppositeAlignment,
               colors: [
-                const Color(0xFFFF4081).withValues(alpha: 0.30),
-                const Color(0xFF00B0FF).withValues(alpha: 0.30),
+                const Color(0xFFE6E7EB).withValues(alpha: 0.12),
+                const Color(0xFF5D616A).withValues(alpha: 0.14),
               ],
               stops: const [0.0, 1.0],
             ),

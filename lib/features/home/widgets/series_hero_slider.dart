@@ -112,12 +112,10 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
       );
       Navigator.push(
         context,
-        CupertinoPageRoute(
-          builder: (_) => ContentDetailsPage(
-            service: widget.service,
-            movie: movie,
-            profile: widget.profile,
-          ),
+        ContentDetailsPage.prefetchRoute(
+          service: widget.service,
+          movie: movie,
+          profile: widget.profile,
         ),
       );
     }
@@ -232,12 +230,10 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
         );
         Navigator.push(
           context,
-          CupertinoPageRoute(
-            builder: (_) => ContentDetailsPage(
-              service: widget.service,
-              movie: movie,
-              profile: widget.profile,
-            ),
+          ContentDetailsPage.prefetchRoute(
+            service: widget.service,
+            movie: movie,
+            profile: widget.profile,
           ),
         );
       },
@@ -366,7 +362,7 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
                 ],
 
                 // Shooflive hides detailed metadata and synopsis on compact screens.
-                if (!isCompactShooflive) ...[
+                if (!isCompactShooflive || isShooflive) ...[
                   const SizedBox(height: 8),
                   _buildMetaRow(content),
                 ],
@@ -398,46 +394,60 @@ class _SeriesHeroSliderState extends State<SeriesHeroSlider> {
   }
 
   Widget _buildMetaRow(FeaturedContent content) {
+    final isShooflive = content.source == ContentSource.shooflive;
     final parts = <String>[];
     if (content.contentType != null && content.contentType!.isNotEmpty) {
-      parts.add(content.contentType == 'tv' ? 'TV Show' : 'Movie');
+      parts.add(
+        isShooflive
+            ? (content.contentType == 'tv' ? 'مسلسل' : 'فيلم')
+            : (content.contentType == 'tv' ? 'TV Show' : 'Movie'),
+      );
     }
-    if (content.ageRating != null) parts.add(content.ageRating!);
-    if (content.year != null) parts.add(content.year!);
-    if (content.source == ContentSource.shooflive) {
-      parts.addAll(content.genres);
+    if (content.ageRating?.isNotEmpty == true) parts.add(content.ageRating!);
+    if (content.year?.isNotEmpty == true) parts.add(content.year!);
+    if (isShooflive) {
+      parts
+        ..addAll(content.countries)
+        ..addAll(content.genres);
     }
 
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        if (content.rating != null) ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF5C518),
-              borderRadius: BorderRadius.circular(3),
-            ),
-            child: Text(
-              'IMDb ${content.rating}',
-              style: const TextStyle(
-                color: Colors.black,
-                fontWeight: FontWeight.bold,
-                fontSize: 9,
-              ),
+    final children = <Widget>[
+      if (content.rating?.isNotEmpty == true)
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF5C518),
+            borderRadius: BorderRadius.circular(3),
+          ),
+          child: Text(
+            'IMDb ${content.rating}',
+            style: const TextStyle(
+              color: Colors.black,
+              fontWeight: FontWeight.bold,
+              fontSize: 9,
             ),
           ),
-          const SizedBox(width: 8),
-        ],
+        ),
+      if (parts.isNotEmpty)
         Text(
           parts.join(' • '),
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             color: Colors.white60,
             fontSize: 11,
             fontWeight: FontWeight.w500,
           ),
         ),
-      ],
+    ];
+    if (children.isEmpty) return const SizedBox.shrink();
+    return Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 4,
+      children: children,
     );
   }
 

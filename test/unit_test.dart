@@ -44,6 +44,27 @@ void main() {
       );
     });
 
+    test('cleanSeriesTitle removes Arabic series labels around the title', () {
+      expect(
+        SharedMovieCard.cleanSeriesTitle('نصف الأم مسلسلات تركية'),
+        'نصف الأم',
+      );
+      expect(
+        SharedMovieCard.cleanSeriesTitle(
+          'محمد الفاتح سلطان الفتوحات مسلسل تركي',
+        ),
+        'محمد الفاتح سلطان الفتوحات',
+      );
+      expect(
+        SharedMovieCard.cleanSeriesTitle('مسلسلات تركية أشرف تيك'),
+        'أشرف تيك',
+      );
+      expect(
+        SharedMovieCard.cleanSeriesTitle('مسلسلات تركية مسلسل أشرف تيك'),
+        'أشرف تيك',
+      );
+    });
+
     test('cleanSeriesTitle should keep title if no suffix is found', () {
       expect(
         SharedMovieCard.cleanSeriesTitle('The Dark Knight'),

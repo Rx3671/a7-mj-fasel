@@ -19,6 +19,13 @@ class HiddenWebViewCommandResult<T> {
 /// Runs one native navigation command with a bound and a typed rejection rule.
 /// A never-completing platform call therefore cannot be mistaken for a rejected
 /// navigation or an empty page.
+/// Whether [uri] is a real web document URL rather than a browser-internal
+/// error URL such as `chrome-error://chromewebdata/`.
+bool isHttpOrHttpsUri(Uri? uri) =>
+    uri != null &&
+    uri.host.isNotEmpty &&
+    (uri.scheme.toLowerCase() == 'http' || uri.scheme.toLowerCase() == 'https');
+
 Future<HiddenWebViewCommandResult<T>> runHiddenWebViewCommand<T>({
   required Future<T> Function() command,
   required Duration timeout,

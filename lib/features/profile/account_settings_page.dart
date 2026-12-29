@@ -4,6 +4,7 @@ import 'package:fasel_plus/features/profile/account_information_page.dart';
 import 'package:fasel_plus/features/profile/devices_management_page.dart';
 import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/features/profile/subscription_management_page.dart';
+import 'package:fasel_plus/features/profile/widgets/settings_primitives.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
 import 'package:fasel_plus/services/subscription_status_service.dart';
@@ -32,8 +33,8 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
       builder: (dialogContext) => CupertinoAlertDialog(
         title: const Text('حذف الحساب نهائيًا؟'),
         content: const Text(
-          'سيُحذف حساب Firebase واشتراك MJTV والأجهزة وبيانات التطبيق. '
-          'الأكواد المستهلكة ستبقى مستهلكة، وملفات التنزيلات المُصدّرة تبقى. لا يمكن التراجع.',
+          'بيحذف هذا الإجراء حساب Firebase واشتراك MJTV والأجهزة وبيانات التطبيق. '
+          'الأكواد اللي استخدمتها ما تقدر تستخدمها مرة ثانية، وملفات التنزيل اللي صدّرتها بتبقى. ما تقدر تتراجع عن الحذف.',
         ),
         actions: [
           CupertinoDialogAction(
@@ -43,7 +44,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
           CupertinoDialogAction(
             isDestructiveAction: true,
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('متابعة الحذف'),
+            child: const Text('حذف الحساب'),
           ),
         ],
       ),
@@ -105,7 +106,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
     try {
       error = await LocalAccountStore.remove();
     } catch (_) {
-      error = 'تعذّر إكمال حذف الحساب. أعد المحاولة.';
+      error = 'ما قدرنا نحذف الحساب. جرّب مرة ثانية.';
     }
     if (!mounted) return;
     if (error != null) {
@@ -121,7 +122,7 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
 
   void _notifyDeletion(String message) => TopNotification.show(
     context,
-    title: 'تعذّر حذف الحساب',
+    title: 'ما قدرنا نحذف الحساب',
     message: message,
     type: NotificationType.error,
   );
@@ -161,68 +162,96 @@ class _AccountSettingsPageState extends State<AccountSettingsPage> {
           builder: (context, snapshot) {
             final account = snapshot.data;
             return ListView(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 40),
+              padding: const EdgeInsets.only(top: 4, bottom: 36),
               children: [
                 Center(
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 680),
+                    constraints: const BoxConstraints(maxWidth: 720),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _AccountIdentity(
-                          account: account,
-                          loading:
-                              snapshot.connectionState ==
-                              ConnectionState.waiting,
-                          failed: snapshot.hasError,
+                        const SettingsPageIntro(
+                          title: 'حسابك في فاصل+',
+                          description:
+                              'من هنا تقدر تدير اشتراكك وأجهزتك وتغيّر بيانات الدخول.',
+                          icon: CupertinoIcons.person_crop_circle,
                         ),
-                        const SizedBox(height: 20),
-                        Material(
-                          color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(AppRadius.md),
-                          clipBehavior: Clip.antiAlias,
-                          child: Column(
-                            children: [
-                              _SettingsRow(
-                                key: const ValueKey('settings-subscription'),
-                                icon: CupertinoIcons.creditcard,
-                                title: 'إدارة الاشتراك',
-                                subtitle: 'عرض حالة الاشتراك وتجديده',
-                                onTap: () => _open(
-                                  context,
-                                  SubscriptionManagementPage(
-                                    subscriptionService: widget.serviceFactory
-                                        ?.call(),
-                                  ),
+                        Padding(
+                          padding: const EdgeInsetsDirectional.fromSTEB(
+                            20,
+                            0,
+                            20,
+                            0,
+                          ),
+                          child: _AccountIdentity(
+                            account: account,
+                            loading:
+                                snapshot.connectionState ==
+                                ConnectionState.waiting,
+                            failed: snapshot.hasError,
+                          ),
+                        ),
+                        const SettingsSectionHeading(
+                          title: 'إدارة الحساب',
+                          description: 'حدّث البيانات اللي تحتاجها.',
+                        ),
+                        SettingsPanel(
+                          children: [
+                            SettingsNavigationRow(
+                              keyHint: 'settings-subscription',
+                              icon: CupertinoIcons.creditcard,
+                              title: 'إدارة الاشتراك',
+                              subtitle: 'تابع اشتراكك وجدّده إذا احتجت.',
+                              onTap: () => _open(
+                                context,
+                                SubscriptionManagementPage(
+                                  subscriptionService: widget.serviceFactory
+                                      ?.call(),
                                 ),
                               ),
-                              const _SettingsDivider(),
-                              _SettingsRow(
-                                key: const ValueKey('settings-devices'),
-                                icon: CupertinoIcons.device_phone_portrait,
-                                title: 'الأجهزة',
-                                subtitle: 'الأجهزة المسجلة في حسابك',
-                                onTap: () => _open(
-                                  context,
-                                  DevicesManagementPage(
-                                    subscriptionService: widget.serviceFactory
-                                        ?.call(),
-                                  ),
+                            ),
+                            SettingsNavigationRow(
+                              keyHint: 'settings-devices',
+                              icon: CupertinoIcons.device_phone_portrait,
+                              title: 'الأجهزة',
+                              subtitle:
+                                  'راجع أجهزتك وحدد الجهاز اللي تبي تشاهد عليه.',
+                              onTap: () => _open(
+                                context,
+                                DevicesManagementPage(
+                                  subscriptionService: widget.serviceFactory
+                                      ?.call(),
                                 ),
                               ),
-                              const _SettingsDivider(),
-                              _SettingsRow(
-                                key: const ValueKey('settings-account-info'),
-                                icon: CupertinoIcons.person_crop_circle,
-                                title: 'معلومات الحساب',
-                                subtitle:
-                                    'تغيير البريد الإلكتروني أو كلمة المرور',
-                                onTap: () => _open(
-                                  context,
-                                  const AccountInformationPage(),
-                                ),
+                            ),
+                            SettingsNavigationRow(
+                              keyHint: 'settings-account-info',
+                              icon: CupertinoIcons.person_crop_circle,
+                              title: 'معلومات الحساب',
+                              subtitle: 'غيّر بريدك الإلكتروني أو كلمة المرور.',
+                              showDivider: false,
+                              onTap: () => _open(
+                                context,
+                                const AccountInformationPage(),
                               ),
-                            ],
+                            ),
+                          ],
+                        ),
+                        const Padding(
+                          padding: EdgeInsetsDirectional.fromSTEB(
+                            20,
+                            17,
+                            20,
+                            0,
+                          ),
+                          child: Text(
+                            'قبل تغيير بيانات حسابك، نطلب كلمة المرور الحالية.',
+                            style: TextStyle(
+                              color: AppColors.textMuted,
+                              fontFamily: 'ThmanyahSans',
+                              fontSize: 11.5,
+                              height: 1.4,
+                            ),
                           ),
                         ),
                       ],
@@ -257,10 +286,10 @@ class _AccountIdentity extends StatelessWidget {
   Widget build(BuildContext context) {
     final avatar = account?.avatarUrl ?? '';
     return Container(
-      padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 16, 14),
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 14, 14, 14),
       decoration: BoxDecoration(
         color: AppColors.surface,
-        borderRadius: BorderRadius.circular(AppRadius.md),
+        borderRadius: BorderRadius.circular(AppRadius.lg),
         border: Border.all(color: AppColors.border),
       ),
       child: Row(
@@ -284,10 +313,10 @@ class _AccountIdentity extends StatelessWidget {
             child: account == null
                 ? Text(
                     loading
-                        ? 'جارٍ تحميل بيانات الحساب…'
+                        ? 'نحمّل بيانات الحساب…'
                         : failed
-                        ? 'تعذّر تحميل بيانات الحساب'
-                        : 'لا يوجد حساب مسجّل الدخول',
+                        ? 'ما قدرنا نحمّل بيانات الحساب'
+                        : 'سجّل الدخول عشان تعرض بيانات حسابك.',
                     style: const TextStyle(
                       color: AppColors.textSecondary,
                       fontFamily: 'ThmanyahSans',
@@ -322,73 +351,19 @@ class _AccountIdentity extends StatelessWidget {
                     ],
                   ),
           ),
-          const SizedBox(width: 12),
-          const Icon(CupertinoIcons.cloud, size: 18, color: AppColors.primary),
+          const SizedBox(width: 10),
+          SettingsStatePill(
+            label: failed
+                ? 'غير متاح'
+                : loading
+                ? 'نحمّل الحساب'
+                : account?.activated == true
+                ? 'مفعّل'
+                : 'غير مفعّل',
+            icon: CupertinoIcons.cloud,
+          ),
         ],
       ),
     );
   }
-}
-
-class _SettingsRow extends StatelessWidget {
-  const _SettingsRow({
-    super.key,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => ListTile(
-    minVerticalPadding: 14,
-    contentPadding: const EdgeInsetsDirectional.fromSTEB(18, 4, 18, 4),
-    leading: Container(
-      width: 42,
-      height: 42,
-      decoration: BoxDecoration(
-        color: AppColors.primary.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-      ),
-      child: Icon(icon, color: AppColors.primary, size: 20),
-    ),
-    title: Text(
-      title,
-      style: const TextStyle(
-        color: AppColors.textPrimary,
-        fontSize: 15,
-        fontWeight: FontWeight.w600,
-        fontFamily: 'ThmanyahSans',
-      ),
-    ),
-    subtitle: Text(
-      subtitle,
-      style: const TextStyle(
-        color: AppColors.textSecondary,
-        fontSize: 12,
-        fontFamily: 'ThmanyahSans',
-      ),
-    ),
-    trailing: const Icon(
-      CupertinoIcons.chevron_left,
-      color: AppColors.textMuted,
-      size: 17,
-    ),
-    onTap: onTap,
-  );
-}
-
-class _SettingsDivider extends StatelessWidget {
-  const _SettingsDivider();
-
-  @override
-  Widget build(BuildContext context) => const Padding(
-    padding: EdgeInsetsDirectional.only(start: 74),
-    child: Divider(height: 1, color: AppColors.border),
-  );
 }

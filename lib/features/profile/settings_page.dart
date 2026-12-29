@@ -11,8 +11,10 @@ import 'package:fasel_plus/features/profile/login_page.dart';
 import 'package:fasel_plus/features/home/home_page.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
 import 'package:fasel_plus/features/profile/profile_settings_page.dart';
+import 'package:fasel_plus/features/profile/home_customization_page.dart';
 import 'package:fasel_plus/services/services.dart';
 import 'package:fasel_plus/core/widgets/app_back_button.dart';
+import 'package:fasel_plus/features/profile/widgets/settings_primitives.dart';
 import 'package:fasel_plus/features/profile/local_list_page.dart';
 import 'package:fasel_plus/features/profile/local_backup_page.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -24,6 +26,7 @@ class SettingsPage extends StatefulWidget {
   final UserProfile? profile;
   final bool embedded;
   final ValueChanged<UserProfile>? onProfileChanged;
+  final List<SliderSection> homeSections;
 
   const SettingsPage({
     super.key,
@@ -31,6 +34,7 @@ class SettingsPage extends StatefulWidget {
     this.profile,
     this.embedded = false,
     this.onProfileChanged,
+    this.homeSections = const <SliderSection>[],
   });
 
   @override
@@ -41,6 +45,12 @@ class _SettingsPageState extends State<SettingsPage> {
   late UserProfile? _currentProfile;
   bool _isGuest = false;
   bool _accountReady = false;
+
+  String? get _accountRequiredHint => !_accountReady
+      ? 'نتأكد من حسابك…'
+      : _isGuest
+      ? 'سجّل الدخول عشان تفتح هالقائمة.'
+      : null;
 
   @override
   void initState() {
@@ -68,7 +78,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _isGuest = widget.profile?.uuid == 'guest' || account?.activated != true;
       _accountReady = true;
       _currentProfile = _isGuest
-          ? UserProfile(uuid: 'guest', name: 'زائر', avatarUrl: '')
+          ? UserProfile(uuid: 'guest', name: 'ضيف', avatarUrl: '')
           : localProfileOf(account!);
     });
   }
@@ -101,7 +111,7 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('تعذّر فتح تيليجرام على هذا الجهاز.')),
+      const SnackBar(content: Text('ما قدرنا نفتح تيليجرام على هذا الجهاز.')),
     );
   }
 
@@ -109,6 +119,18 @@ class _SettingsPageState extends State<SettingsPage> {
     Navigator.push(
       context,
       CupertinoPageRoute(builder: (_) => LocalListPage(mode: mode)),
+    );
+  }
+
+  void _openHomeCustomization() {
+    Navigator.push(
+      context,
+      CupertinoPageRoute(
+        builder: (_) => HomeCustomizationPage(
+          service: widget.service,
+          sections: widget.homeSections,
+        ),
+      ),
     );
   }
 
@@ -126,88 +148,65 @@ class _SettingsPageState extends State<SettingsPage> {
     widget.onProfileChanged?.call(profile);
   }
 
-  /// Groups tiles on one rounded surface.
-  ///
-  /// This is a `Material`, not a decorated `Container`: `ListTile` paints its
-  /// background and ink splash on the nearest Material ancestor, and a coloured
-  /// `DecoratedBox` in between hides them — Flutter asserts against exactly that.
-  Widget _buildSettingsGroup(List<Widget> children) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSizes.paddingMedium,
-        vertical: 6,
-      ),
-      child: Material(
-        color: const Color(0xFF1C1C1E),
-        borderRadius: BorderRadius.circular(14),
-        clipBehavior: Clip.antiAlias,
-        child: Column(children: children),
-      ),
-    );
-  }
+  /// Keeps related settings on one quiet surface while retaining ListTile ink.
+  Widget _buildSettingsGroup(List<Widget> children) =>
+      SettingsPanel(children: children);
 
-  /// Small quiet heading above a group, so the page reads as sections instead
-  /// of one long list.
-  Widget _sectionLabel(String text) => Padding(
-    padding: const EdgeInsetsDirectional.fromSTEB(
-      AppSizes.paddingMedium + 4,
-      14,
-      AppSizes.paddingMedium + 4,
-      2,
-    ),
-    child: Text(
-      text,
-      style: const TextStyle(
-        color: AppColors.textMuted,
-        fontSize: 11.5,
-        fontWeight: FontWeight.w600,
-        fontFamily: 'ThmanyahSans',
-      ),
-    ),
-  );
+  /// Gives each group a clear scan point without adding another enclosing card.
+  Widget _sectionLabel(String text) => SettingsSectionHeading(title: text);
 
   /// Switch for the local continue-watching feature. On by default.
   Widget _buildResumeSwitch() {
+    final enabled = _accountReady && !_isGuest;
     return Column(
       children: [
         ListTile(
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: AppSizes.paddingMedium,
-            vertical: 4,
-          ),
+          enabled: enabled,
+          minVerticalPadding: 7,
+          contentPadding: const EdgeInsetsDirectional.fromSTEB(14, 3, 14, 3),
           leading: Container(
-            padding: const EdgeInsets.all(6),
+            width: 38,
+            height: 38,
             decoration: BoxDecoration(
-              color: Colors.grey.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(8),
+              color: AppColors.surfaceElevated,
+              borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
             ),
-            child: const Icon(
+            alignment: Alignment.center,
+            child: Icon(
               CupertinoIcons.gobackward_15,
-              color: Colors.grey,
-              size: 20,
+              color: enabled ? AppColors.primaryMuted : AppColors.textSecondary,
+              size: 18,
             ),
           ),
-          title: const Text(
+          title: Text(
             'إكمال المشاهدة',
-            style: TextStyle(fontFamily: 'ThmanyahSans', fontSize: 16),
-          ),
-          subtitle: const Text(
-            'استئناف من آخر موضع عند إعادة فتح العنوان',
             style: TextStyle(
               fontFamily: 'ThmanyahSans',
-              fontSize: 12,
-              color: Colors.white54,
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: enabled ? AppColors.textPrimary : AppColors.textSecondary,
             ),
           ),
-          // Apple's own switch, not Material's: on iOS the platform look is the
-          // design, and Material's track/thumb proportions read as foreign.
+          subtitle: Text(
+            enabled
+                ? 'كمّل من آخر نقطة وقفت عندها لما ترجع.'
+                : 'سجّل الدخول عشان تتابع من آخر نقطة.',
+            style: const TextStyle(
+              fontFamily: 'ThmanyahSans',
+              fontSize: 11.5,
+              height: 1.35,
+              color: AppColors.textSecondary,
+            ),
+          ),
           trailing: CupertinoSwitch(
             value: _resumeEnabled,
             activeTrackColor: AppColors.primary,
-            onChanged: (v) async {
-              setState(() => _resumeEnabled = v);
-              await ResumeStore.setEnabled(v);
-            },
+            onChanged: enabled
+                ? (v) async {
+                    setState(() => _resumeEnabled = v);
+                    await ResumeStore.setEnabled(v);
+                  }
+                : null,
           ),
         ),
       ],
@@ -216,64 +215,23 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _buildSettingsTile({
     required IconData icon,
-    required Color iconColor, // Keep parameter for compatibility but override
+    required Color
+    iconColor, // Kept at call sites; the shared row owns icon tint.
     required String title,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
     String? subtitle,
     bool showDivider = true,
     Color? textColor,
-  }) {
-    return Column(
-      children: [
-        ListTile(
-          dense: true,
-          contentPadding: const EdgeInsets.symmetric(
-            horizontal: AppSizes.paddingMedium,
-            vertical: 2,
-          ),
-          leading: Container(
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              color: iconColor.withValues(alpha: 0.15),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(icon, color: iconColor, size: 19),
-          ),
-          title: Text(
-            title,
-            style: TextStyle(
-              color: textColor ?? AppColors.onSurface,
-              fontSize: 14.5,
-              fontFamily: 'ThmanyahSans',
-            ),
-          ),
-          subtitle: subtitle == null
-              ? null
-              : Text(
-                  subtitle,
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontSize: 12,
-                    fontFamily: 'ThmanyahSans',
-                  ),
-                ),
-          trailing: const Icon(
-            CupertinoIcons.chevron_forward,
-            color: Colors.white38,
-            size: 15,
-          ),
-          onTap: onTap,
-        ),
-        if (showDivider)
-          const Padding(
-            // Directional, so the inset always starts after the leading icon
-            // instead of always sitting on the physical right.
-            padding: EdgeInsetsDirectional.only(start: 56),
-            child: Divider(height: 1, color: Color(0x1FFFFFFF)),
-          ),
-      ],
-    );
-  }
+  }) => SettingsNavigationRow(
+    icon: icon,
+    title: title,
+    subtitle: subtitle,
+    onTap: onTap,
+    showDivider: showDivider,
+    destructive: textColor == Colors.red,
+    iconColor: onTap == null ? AppColors.textSecondary : iconColor,
+    textColor: textColor,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -290,89 +248,146 @@ class _SettingsPageState extends State<SettingsPage> {
         bottom: AppSizes.paddingXLarge + (widget.embedded ? 80.0 : 0.0),
       ),
       children: [
-        if (widget.embedded) ...[
-          const Padding(
-            padding: EdgeInsets.fromLTRB(
-              AppSizes.paddingMedium,
-              AppSizes.paddingSmall,
-              AppSizes.paddingMedium,
-              AppSizes.paddingMedium,
-            ),
-            child: Text(
-              'الإعدادات',
-              style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-                fontFamily: 'ThmanyahSans',
-              ),
-            ),
+        if (widget.embedded)
+          const SettingsPageIntro(
+            title: 'الإعدادات',
+            description: 'عدّل إعدادات المشاهدة والحساب من هنا.',
+            icon: CupertinoIcons.slider_horizontal_3,
           ),
-        ],
-        // Profile Header
-        if (_currentProfile != null) ...[
+        if (_currentProfile != null)
           Container(
-            margin: const EdgeInsets.all(AppSizes.paddingMedium),
-            padding: const EdgeInsets.all(AppSizes.paddingMedium),
+            margin: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 4),
+            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFF1C1C1E),
-              borderRadius: BorderRadius.circular(12),
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(AppSizes.radiusLarge),
+              border: Border.all(color: AppColors.border),
             ),
             child: Row(
               children: [
                 Container(
+                  padding: const EdgeInsets.all(2),
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    border: Border.all(color: AppColors.primary, width: 2),
+                    border: Border.all(
+                      color: AppColors.primaryMuted.withValues(alpha: 0.7),
+                      width: 1.5,
+                    ),
                   ),
                   child: CircleAvatar(
+                    backgroundColor: AppColors.surfaceElevated,
                     backgroundImage: _currentProfile!.avatarUrl.isEmpty
                         ? null
                         : CachedNetworkImageProvider(
                             _currentProfile!.avatarUrl,
                           ),
-                    radius: 35,
+                    radius: 27,
                     child: _currentProfile!.avatarUrl.isEmpty
                         ? const Icon(
-                            CupertinoIcons.person,
-                            color: Colors.white70,
+                            CupertinoIcons.person_fill,
+                            color: AppColors.primaryMuted,
+                            size: 22,
                           )
                         : null,
                   ),
                 ),
-                const SizedBox(width: AppSizes.paddingMedium),
+                const SizedBox(width: 13),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      const Text(
+                        'ملفك',
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontFamily: 'ThmanyahSans',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
                       Text(
                         _currentProfile!.name,
-                        style: TextStyle(
-                          fontSize: AppSizes.h3,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.onSurface,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 17,
+                          height: 1.25,
+                          fontWeight: FontWeight.w700,
+                          fontFamily: 'ThmanyahSans',
                         ),
+                      ),
+                      const SizedBox(height: 7),
+                      SettingsStatePill(
+                        label: !_accountReady
+                            ? 'نتأكد من حسابك'
+                            : _isGuest
+                            ? 'ضيف'
+                            : 'حساب فاصل+',
+                        icon: !_accountReady
+                            ? CupertinoIcons.clock
+                            : _isGuest
+                            ? CupertinoIcons.person
+                            : CupertinoIcons.checkmark_seal,
                       ),
                     ],
                   ),
                 ),
                 if (_accountReady && !_isGuest)
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(AppSizes.radiusSmall),
+                  IconButton(
+                    tooltip: 'تعديل الملف الشخصي',
+                    constraints: const BoxConstraints.tightFor(
+                      width: 44,
+                      height: 44,
                     ),
-                    child: IconButton(
-                      icon: const Icon(
-                        CupertinoIcons.pencil,
-                        color: Colors.white,
-                      ),
-                      onPressed: _openManageProfiles,
+                    style: IconButton.styleFrom(
+                      backgroundColor: AppColors.surfaceElevated,
+                      foregroundColor: AppColors.textPrimary,
                     ),
+                    icon: const Icon(CupertinoIcons.pencil, size: 17),
+                    onPressed: _openManageProfiles,
                   ),
               ],
             ),
           ),
+
+        if (_accountReady) ...[
+          _sectionLabel('الحساب'),
+          // Guests can sign in here; active accounts can edit their profile.
+          _buildSettingsGroup([
+            if (_isGuest)
+              _buildSettingsTile(
+                icon: CupertinoIcons.person_crop_circle_badge_plus,
+                iconColor: Colors.grey,
+                title: 'تسجيل الدخول',
+                subtitle: 'سجّل الدخول عشان تدير حسابك.',
+                onTap: _openLogin,
+                showDivider: false,
+              ),
+            if (!_isGuest) ...[
+              _buildSettingsTile(
+                icon: CupertinoIcons.person_crop_circle_badge_plus,
+                iconColor: Colors.grey,
+                title: 'الملف الشخصي',
+                onTap: _openManageProfiles,
+              ),
+              _buildSettingsTile(
+                icon: CupertinoIcons.gear,
+                iconColor: Colors.grey,
+                title: 'إعدادات الحساب',
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    CupertinoPageRoute(
+                      builder: (_) => const AccountSettingsPage(),
+                    ),
+                  );
+                },
+                showDivider: false,
+              ),
+            ],
+          ]),
         ],
 
         _sectionLabel('المشاهدة'),
@@ -382,97 +397,87 @@ class _SettingsPageState extends State<SettingsPage> {
             icon: CupertinoIcons.play_circle,
             iconColor: Colors.grey,
             title: 'متابعة المشاهدة',
-            onTap: () => _openLocalList(LocalListMode.continueWatching),
+            subtitle: _accountRequiredHint,
+            onTap: _accountReady && !_isGuest
+                ? () => _openLocalList(LocalListMode.continueWatching)
+                : null,
           ),
           _buildSettingsTile(
             icon: CupertinoIcons.checkmark_circle,
             iconColor: Colors.grey,
             title: 'تمت مشاهدتها',
-            onTap: () => _openLocalList(LocalListMode.finished),
+            subtitle: _accountRequiredHint,
+            onTap: _accountReady && !_isGuest
+                ? () => _openLocalList(LocalListMode.finished)
+                : null,
           ),
           _buildSettingsTile(
             icon: CupertinoIcons.clock,
             iconColor: Colors.grey,
             title: 'سجل المشاهدة',
+            subtitle: _accountRequiredHint,
             // Local history only: the server history belongs to the
             // transport account and must not be shown.
-            onTap: () => _openLocalList(LocalListMode.history),
+            onTap: _accountReady && !_isGuest
+                ? () => _openLocalList(LocalListMode.history)
+                : null,
           ),
           _buildSettingsTile(
             icon: CupertinoIcons.cloud_download,
             iconColor: Colors.grey,
             title: 'التنزيلات',
-            onTap: () {
-              Navigator.push(
-                context,
-                CupertinoPageRoute(builder: (_) => const DownloadsPage()),
-              );
-            },
+            subtitle: _accountRequiredHint,
+            onTap: _accountReady && !_isGuest
+                ? () {
+                    Navigator.push(
+                      context,
+                      CupertinoPageRoute(builder: (_) => const DownloadsPage()),
+                    );
+                  }
+                : null,
           ),
           _buildResumeSwitch(),
         ]),
 
-        _sectionLabel('الحساب'),
-        // A guest can still use local viewing settings; only account controls
-        // require an activated viewer identity.
+        _sectionLabel('الواجهة الرئيسية'),
         _buildSettingsGroup([
-          if (_accountReady && _isGuest)
-            _buildSettingsTile(
-              icon: CupertinoIcons.person_crop_circle_badge_plus,
-              iconColor: Colors.grey,
-              title: 'تسجيل الدخول',
-              subtitle: 'سجّل الدخول للوصول إلى إعدادات الحساب',
-              onTap: _openLogin,
-              showDivider: false,
-            ),
-          if (_accountReady && !_isGuest) ...[
-            _buildSettingsTile(
-              icon: CupertinoIcons.person_crop_circle_badge_plus,
-              iconColor: Colors.grey,
-              title: 'الملف الشخصي',
-              onTap: _openManageProfiles,
-            ),
-            _buildSettingsTile(
-              icon: CupertinoIcons.gear,
-              iconColor: Colors.grey,
-              title: 'إعدادات الحساب',
-              onTap: () {
-                Navigator.push(
-                  context,
-                  CupertinoPageRoute(
-                    builder: (_) => const AccountSettingsPage(),
-                  ),
-                );
-              },
-              showDivider: false,
-            ),
-          ],
+          _buildSettingsTile(
+            icon: CupertinoIcons.slider_horizontal_3,
+            iconColor: Colors.white70,
+            title: 'تخصيص الواجهة الرئيسية',
+            subtitle: 'اختر الأقسام اللي تبيها في الصفحة الرئيسية.',
+            showDivider: false,
+            onTap: _openHomeCustomization,
+          ),
         ]),
 
-        _sectionLabel('البيانات'),
-        // Backup Section
+        _sectionLabel('البيانات والدعم'),
         _buildSettingsGroup([
           _buildSettingsTile(
             icon: CupertinoIcons.archivebox,
             iconColor: Colors.grey,
             title: 'النسخة الاحتياطية',
-            onTap: () {
-              Navigator.push(
-                context,
-                CupertinoPageRoute(builder: (_) => const LocalBackupPage()),
-              );
-            },
-            showDivider: false,
+            subtitle: !_accountReady
+                ? _accountRequiredHint
+                : _isGuest
+                ? 'سجّل الدخول عشان تستخدم النسخة الاحتياطية.'
+                : null,
+            onTap: _accountReady && !_isGuest
+                ? () {
+                    Navigator.push(
+                      context,
+                      CupertinoPageRoute(
+                        builder: (_) => const LocalBackupPage(),
+                      ),
+                    );
+                  }
+                : null,
           ),
-        ]),
-
-        _sectionLabel('القناة'),
-        _buildSettingsGroup([
           _buildSettingsTile(
             icon: CupertinoIcons.paperplane_fill,
             iconColor: Colors.grey,
             title: 'قناة MJTV',
-            subtitle: 'انضم إلى القناة على تيليجرام',
+            subtitle: 'تابع قناة MJTV على تيليجرام.',
             showDivider: false,
             onTap: _openChannel,
           ),
@@ -483,7 +488,7 @@ class _SettingsPageState extends State<SettingsPage> {
           _buildSettingsGroup([
             _buildSettingsTile(
               icon: CupertinoIcons.square_arrow_right,
-              iconColor: Colors.grey,
+              iconColor: AppColors.accent,
               title: 'تسجيل الخروج',
               textColor: Colors.red,
               onTap: () async {
@@ -515,7 +520,7 @@ class _SettingsPageState extends State<SettingsPage> {
                               ),
                               const SizedBox(height: 16),
                               const Text(
-                                'هل ترغب في تسجيل الخروج من حسابك؟ ستبقى بياناتك المحفوظة على هذا الجهاز.',
+                                'تبي تسجّل خروجك؟ بياناتك بتبقى محفوظة على هذا الجهاز.',
                                 style: TextStyle(
                                   color: Colors.white70,
                                   fontSize: 15,
@@ -592,7 +597,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   navigator.pop(); // Close loading
                   final guest = UserProfile(
                     uuid: 'guest',
-                    name: 'زائر',
+                    name: 'ضيف',
                     avatarUrl: '',
                   );
                   widget.service.auth.setCurrentProfile(guest);
@@ -613,7 +618,7 @@ class _SettingsPageState extends State<SettingsPage> {
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: AppSizes.paddingMedium),
           child: Text(
-            'هذا التطبيق مستقل.',
+            'فاصل+ تطبيق مستقل عن موقع فاصل.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: AppColors.textSecondary,

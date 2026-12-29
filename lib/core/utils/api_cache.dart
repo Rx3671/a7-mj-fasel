@@ -25,8 +25,9 @@ class ApiCache {
   Future<T> load<T>(
     String key,
     Duration ttl,
-    Future<T> Function() fetch,
-  ) async {
+    Future<T> Function() fetch, {
+    bool Function(T value)? cacheValidator,
+  }) async {
     final cached = get<T>(key);
     if (cached != null) return cached;
     final pending = _pending[key];
@@ -36,15 +37,27 @@ class ApiCache {
     _pending[key] = operation;
     try {
       final value = await operation;
-      if (identical(_pending[key], operation)) put(key, value, ttl);
+      if (identical(_pending[key], operation)) {
+        final validator = cacheValidator == null
+            ? null
+            : (Object? candidate) =>
+                  candidate is T && cacheValidator(candidate);
+        put(key, value, ttl, cacheValidator: validator);
+      }
       return value;
     } finally {
       if (identical(_pending[key], operation)) _pending.remove(key);
     }
   }
 
-  void put(String key, Object? value, Duration ttl) {
-    if (!isCatalogueUrl(key) || !_cacheable(value) || ttl <= Duration.zero) {
+  void put(
+    String key,
+    Object? value,
+    Duration ttl, {
+    bool Function(Object? value)? cacheValidator,
+  }) {
+    final isCacheable = cacheValidator?.call(value) ?? _cacheable(value);
+    if (!isCatalogueUrl(key) || !isCacheable || ttl <= Duration.zero) {
       return;
     }
     _entries.remove(key);

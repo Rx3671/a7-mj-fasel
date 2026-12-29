@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:fasel_plus/core/models/domain_models.dart';
@@ -13,13 +14,14 @@ void main() {
 
   group('Shooflive catalogue transport', () {
     test('follows only verified canonical worker and loads legacy cards', () async {
+      SharedPreferences.setMockInitialValues({});
       final requested = <Uri>[];
       final dio = Dio();
       dio.interceptors.add(
         InterceptorsWrapper(
           onRequest: (request, handler) {
             requested.add(request.uri);
-            if (request.uri.host == 'shooflive.watch') {
+            if (request.uri.host == 'shooflive.vip') {
               handler.resolve(
                 Response<String>(
                   requestOptions: request,
@@ -56,11 +58,217 @@ void main() {
       );
       expect(details?.title, 'مسلسل مترجم');
       expect(requested.map((uri) => uri.host), [
-        'shooflive.watch', // Startup destination check.
-        'd2.shooflive.cfd',
-        'd2.shooflive.cfd', // Catalogue and legacy-card requests reuse it.
+        'shooflive.vip', // Current redirect center.
+        'd2.shooflive.cfd', // Verified worker probe.
+        'd2.shooflive.cfd', // Catalogue request.
+        'd2.shooflive.cfd', // Legacy-card request reuses the worker.
       ]);
     });
+
+    test(
+      'keeps the verified worker origin when the canonical redirect drops the archive path',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final requested = <Uri>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              requested.add(request.uri);
+              if (request.uri.host == 'shooflive.vip' &&
+                  request.uri.path == '/turkish-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 302,
+                    headers: Headers.fromMap({
+                      'location': ['https://ds1.shooflive.cfd/'],
+                    }),
+                  ),
+                );
+                return;
+              }
+              if (request.uri.host == 'ds1.shooflive.cfd' &&
+                  request.uri.path == '/turkish-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data: '<title>ShoofLive</title>',
+                  ),
+                );
+                return;
+              }
+              if (request.uri.host == 'ds1.shooflive.cfd' &&
+                  request.uri.path == '/arabic-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data:
+                        '<article class="sl-sc"><a '
+                        'href="/series/arabic-worker/" '
+                        'title="مسلسل من العامل"><img '
+                        'src="/uploads/worker.webp"></a></article>',
+                  ),
+                );
+                return;
+              }
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.unknown,
+                ),
+              );
+            },
+          ),
+        );
+
+        final cards = await ShoofliveService(
+          dio: dio,
+        ).fetchSeriesCategory(ShoofliveSeriesCategory.arabic);
+
+        expect(requested, [
+          Uri.parse('https://shooflive.vip/turkish-series/'),
+          Uri.parse('https://ds1.shooflive.cfd/turkish-series/'),
+          Uri.parse('https://ds1.shooflive.cfd/arabic-series/'),
+        ]);
+        expect(
+          cards.single.contentUrl,
+          'https://ds1.shooflive.cfd/series/arabic-worker/',
+        );
+      },
+    );
+
+    test(
+      'follows the current ShoofLive VIP alias to the verified worker',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final requested = <Uri>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              requested.add(request.uri);
+              final host = request.uri.host;
+              final path = request.uri.path;
+              Response<String> response(
+                int status, {
+                String? location,
+                String? body,
+              }) => Response<String>(
+                requestOptions: request,
+                statusCode: status,
+                headers: location == null
+                    ? Headers()
+                    : Headers.fromMap({
+                        'location': [location],
+                      }),
+                data: body,
+              );
+
+              if (host == 'shooflive.vip' && path == '/turkish-series/') {
+                handler.resolve(
+                  response(
+                    302,
+                    location: 'https://ds1.shooflive.cfd//turkish-series/',
+                  ),
+                );
+                return;
+              }
+              if (host == 'ds1.shooflive.cfd' && path == '/turkish-series/') {
+                handler.resolve(
+                  response(200, body: '<title>ShoofLive</title>'),
+                );
+                return;
+              }
+              if (host == 'ds1.shooflive.cfd' && path == '/arabic-series/') {
+                handler.resolve(
+                  response(
+                    200,
+                    body:
+                        '<article class="sl-sc"><a '
+                        'href="/series/arabic-worker/" '
+                        'title="مسلسل من العامل"><img '
+                        'src="/uploads/worker.webp"></a></article>',
+                  ),
+                );
+                return;
+              }
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.unknown,
+                ),
+              );
+            },
+          ),
+        );
+
+        final cards = await ShoofliveService(
+          dio: dio,
+        ).fetchSeriesCategory(ShoofliveSeriesCategory.arabic);
+
+        expect(requested, [
+          Uri.parse('https://shooflive.vip/turkish-series/'),
+          Uri.parse('https://ds1.shooflive.cfd/turkish-series/'),
+          Uri.parse('https://ds1.shooflive.cfd/arabic-series/'),
+        ]);
+        expect(
+          cards.single.contentUrl,
+          'https://ds1.shooflive.cfd/series/arabic-worker/',
+        );
+      },
+    );
+
+    test(
+      'unclassified details do not assume the Turkish-only episode filter',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final detailTimeouts = <Duration?>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              if (request.uri.path.startsWith('/series/')) {
+                detailTimeouts.add(request.receiveTimeout);
+              }
+              final body = request.uri.path == '/turkish-series/'
+                  ? '<html><head><title>ShoofLive</title></head></html>'
+                  : '''
+                    <main><h1>مسلسل عربي عام</h1>
+                      <article><a href="/episode/arabic-1/" title="الحلقة 1">
+                        الحلقة 1
+                      </a></article>
+                    </main>
+                  ''';
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: 200,
+                  data: body,
+                ),
+              );
+            },
+          ),
+        );
+        final service = ShoofliveService(dio: dio);
+        const detailsUrl = 'https://shooflive.vip/series/unclassified/';
+
+        final unclassified = await service.fetchSeriesDetails(detailsUrl);
+        final turkish = await service.fetchSeriesDetails(
+          detailsUrl,
+          sourceCategory: ShoofliveSeriesCategory.turkish.slug,
+        );
+
+        expect(unclassified?.episodes, hasLength(1));
+        expect(turkish?.episodes, isEmpty);
+        expect(detailTimeouts, [
+          const Duration(seconds: 20),
+          const Duration(seconds: 20),
+        ]);
+      },
+    );
 
     test('follows the reported iPhone m4 Shooflive redirect', () async {
       final requested = <Uri>[];
@@ -69,7 +277,7 @@ void main() {
         InterceptorsWrapper(
           onRequest: (request, handler) {
             requested.add(request.uri);
-            if (request.uri.host == 'shooflive.watch') {
+            if (request.uri.host == 'shooflive.vip') {
               handler.resolve(
                 Response<String>(
                   requestOptions: request,
@@ -99,8 +307,9 @@ void main() {
       final cards = await ShoofliveService(dio: dio).fetchTurkishSeries();
 
       expect(requested.map((uri) => uri.host), [
-        'shooflive.watch',
-        'm4.shooflive.buzz',
+        'shooflive.vip', // Origin verification.
+        'm4.shooflive.buzz', // Verified worker verification page.
+        'm4.shooflive.buzz', // Category content uses the verified origin.
       ]);
       expect(
         cards.single.contentUrl,
@@ -118,7 +327,7 @@ void main() {
           InterceptorsWrapper(
             onRequest: (request, handler) {
               requested.add(request.uri);
-              if (request.uri.host == 'shooflive.watch') {
+              if (request.uri.host == 'shooflive.vip') {
                 handler.resolve(
                   Response<String>(
                     requestOptions: request,
@@ -158,10 +367,14 @@ void main() {
         final cards = await ShoofliveService(dio: dio).fetchTurkishSeries();
 
         expect(requested.map((uri) => uri.host), [
-          'shooflive.watch',
+          'shooflive.vip',
           'p1.shooflive.cfd',
           'p1.shooflive.cfd',
         ]);
+        expect(
+          requested.map((uri) => uri.path),
+          everyElement('/turkish-series/'),
+        );
         expect(
           cards.single.contentUrl,
           'https://p1.shooflive.cfd/series/active/',
@@ -170,56 +383,420 @@ void main() {
     );
 
     test(
-      'follows arbitrary HTTPS redirects without globally trusting the host',
+      'normalizes the VIP double-slash redirect before loading Arabic cards',
       () async {
-        final requestedHosts = <String>[];
+        SharedPreferences.setMockInitialValues({});
+        final requestedPaths = <String>[];
+        final requestedUris = <Uri>[];
+        var arabicArchiveRequests = 0;
         final dio = Dio();
         dio.interceptors.add(
           InterceptorsWrapper(
             onRequest: (request, handler) {
-              requestedHosts.add(request.uri.host);
-              if (request.uri.host == 'shooflive.watch') {
+              final path = request.uri.path;
+              requestedPaths.add(path);
+              requestedUris.add(request.uri);
+              if (path == '/turkish-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data: '<title>ShoofLive</title>',
+                  ),
+                );
+                return;
+              }
+              if (path == '/arabic-series/') {
+                arabicArchiveRequests++;
+                if (arabicArchiveRequests == 1) {
+                  handler.resolve(
+                    Response<String>(
+                      requestOptions: request,
+                      statusCode: 302,
+                      headers: Headers.fromMap({
+                        'location': [
+                          'https://ds1.shooflive.cfd//arabic-series/?worker=1&token=a%2Bb',
+                        ],
+                      }),
+                    ),
+                  );
+                } else {
+                  handler.resolve(
+                    Response<String>(
+                      requestOptions: request,
+                      statusCode: 200,
+                      data:
+                          '<article class="sl-sc"><a '
+                          'href="/series/arabic-example/" '
+                          'title="مسلسل عربي"><img '
+                          'src="/uploads/thumb.webp"></a></article>',
+                    ),
+                  );
+                }
+                return;
+              }
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.unknown,
+                ),
+              );
+            },
+          ),
+        );
+
+        final cards = await ShoofliveService(
+          dio: dio,
+        ).fetchSeriesCategory(ShoofliveSeriesCategory.arabic);
+
+        expect(requestedPaths, [
+          '/turkish-series/',
+          '/arabic-series/',
+          '/arabic-series/',
+        ]);
+        expect(
+          requestedUris.last.toString(),
+          'https://ds1.shooflive.cfd/arabic-series/?worker=1&token=a%2Bb',
+        );
+        expect(cards.single.title, 'مسلسل عربي');
+        expect(
+          cards.single.imageUrl,
+          'https://ds1.shooflive.cfd/uploads/thumb.webp',
+        );
+      },
+    );
+
+    test(
+      'does not treat a genuine redirect to worker home as an archive',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final requested = <Uri>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              requested.add(request.uri);
+              final host = request.uri.host;
+              final path = request.uri.path;
+              if (host == 'shooflive.vip' && path == '/turkish-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data: '<title>ShoofLive</title>',
+                  ),
+                );
+              } else if (host == 'shooflive.vip' && path == '/arabic-series/') {
                 handler.resolve(
                   Response<String>(
                     requestOptions: request,
                     statusCode: 302,
                     headers: Headers.fromMap({
-                      'location': [
-                        'https://redirected.example/turkish-series/',
-                      ],
+                      'location': ['https://ds1.shooflive.cfd/'],
                     }),
                   ),
                 );
-              } else {
+              } else if (host == 'ds1.shooflive.cfd' && path == '/') {
                 handler.resolve(
                   Response<String>(
                     requestOptions: request,
                     statusCode: 200,
                     data:
-                        '<article class="postEp"><a href="/series/active/" '
-                        'title="مسلسل مترجم"><img src="/poster.webp"></a></article>',
+                        '<article class="sl-sc"><a href="/series/home/" '
+                        'title="بطاقة من الرئيسية">بطاقة</a></article>',
+                  ),
+                );
+              } else {
+                handler.reject(
+                  DioException(
+                    requestOptions: request,
+                    type: DioExceptionType.unknown,
                   ),
                 );
               }
             },
           ),
         );
-
-        final cards = await ShoofliveService(dio: dio).fetchTurkishSeries();
-
-        expect(requestedHosts, ['shooflive.watch', 'redirected.example']);
-        expect(
-          cards.single.contentUrl,
-          'https://shooflive.watch/series/active/',
+        final service = ShoofliveService(dio: dio);
+        await expectLater(
+          service.fetchSeriesCategory(ShoofliveSeriesCategory.arabic),
+          throwsStateError,
         );
-        expect(
-          ShoofliveService.isShoofliveUrl(
-            Uri.parse('https://redirected.example/episode/example/'),
+        expect(requested.map((uri) => uri.path), [
+          '/turkish-series/',
+          '/arabic-series/',
+          '/',
+        ]);
+        expect(service.baseUrl, ShoofliveService.canonicalBaseUrl);
+      },
+    );
+
+    test(
+      'catalogue pages stay on HTTP after a worker connection failure',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final requested = <Uri>[];
+        final browserRequested = <Uri>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              requested.add(request.uri);
+              final host = request.uri.host;
+              final path = request.uri.path;
+              if (host == 'shooflive.vip' && path == '/turkish-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data: '<title>ShoofLive</title>',
+                  ),
+                );
+              } else if (host == 'shooflive.vip' && path == '/arabic-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 302,
+                    headers: Headers.fromMap({
+                      'location': ['https://ds1.shooflive.cfd//arabic-series/'],
+                    }),
+                  ),
+                );
+              } else {
+                handler.reject(
+                  DioException(
+                    requestOptions: request,
+                    type: DioExceptionType.connectionError,
+                  ),
+                );
+              }
+            },
           ),
-          isFalse,
+        );
+        final service = ShoofliveService(
+          dio: dio,
+          browserLoader: (uri) async {
+            browserRequested.add(uri);
+            return (
+              body:
+                  '<article class="sl-sc"><a href="/series/from-browser/" '
+                  'title="مسلسل عربي"><img src="/poster.webp"></a></article>',
+              uri: uri,
+            );
+          },
+        );
+        await expectLater(
+          service.fetchSeriesCategory(ShoofliveSeriesCategory.arabic),
+          throwsA(isA<DioException>()),
+        );
+        expect(requested.any((uri) => uri.path.startsWith('//')), isFalse);
+        expect(browserRequested, isEmpty);
+      },
+    );
+
+    test('does not fetch arbitrary hosts from a catalogue redirect', () async {
+      SharedPreferences.setMockInitialValues({});
+      final requested = <Uri>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            requested.add(request.uri);
+            if (request.uri.path == '/turkish-series/') {
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: 200,
+                  data: '<title>ShoofLive</title>',
+                ),
+              );
+            } else {
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: 302,
+                  headers: Headers.fromMap({
+                    'location': [
+                      'https://shooflive.vip.evil.test//arabic-series/',
+                    ],
+                  }),
+                ),
+              );
+            }
+          },
+        ),
+      );
+      await expectLater(
+        ShoofliveService(
+          dio: dio,
+        ).fetchSeriesCategory(ShoofliveSeriesCategory.arabic),
+        throwsStateError,
+      );
+      expect(requested.map((uri) => uri.host), [
+        'shooflive.vip',
+        'shooflive.vip',
+      ]);
+    });
+
+    test(
+      'reports an absent category document as failure, not empty list',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) => handler.resolve(
+              Response<String>(
+                requestOptions: request,
+                statusCode: 200,
+                data: request.uri.path == '/turkish-series/'
+                    ? '<title>Catalog</title>'
+                    : '',
+              ),
+            ),
+          ),
+        );
+
+        await expectLater(
+          ShoofliveService(dio: dio).fetchTurkishSeries(),
+          throwsStateError,
         );
       },
     );
+
+    test(
+      'reports unrecognized category markup instead of empty success',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) => handler.resolve(
+              Response<String>(
+                requestOptions: request,
+                statusCode: 200,
+                data: request.uri.path == '/turkish-series/'
+                    ? '<html><head><title>ShoofLive</title></head></html>'
+                    : '<html><main><h1>مسلسلات عربية</h1>'
+                          '<div class="unexpected-layout">No archive cards</div>'
+                          '</main></html>',
+              ),
+            ),
+          ),
+        );
+
+        await expectLater(
+          ShoofliveService(
+            dio: dio,
+          ).fetchSeriesCategory(ShoofliveSeriesCategory.arabic),
+          throwsStateError,
+        );
+      },
+    );
+
+    test('accepts an explicit empty archive state', () async {
+      SharedPreferences.setMockInitialValues({});
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) => handler.resolve(
+            Response<String>(
+              requestOptions: request,
+              statusCode: 200,
+              data: request.uri.path == '/turkish-series/'
+                  ? '<html><head><title>ShoofLive</title></head></html>'
+                  : '<main><h1>مسلسلات عربية</h1>'
+                        '<div class="no-results">لا توجد مسلسلات</div></main>',
+            ),
+          ),
+        ),
+      );
+
+      expect(
+        await ShoofliveService(
+          dio: dio,
+        ).fetchSeriesCategory(ShoofliveSeriesCategory.arabic),
+        isEmpty,
+      );
+    });
+
+    test(
+      'reports unrecognized homepage markup instead of an empty hero',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) => handler.resolve(
+              Response<String>(
+                requestOptions: request,
+                statusCode: 200,
+                data:
+                    '<html><body><main>Changed homepage layout</main></body></html>',
+              ),
+            ),
+          ),
+        );
+
+        await expectLater(
+          ShoofliveService(dio: dio).fetchHomeFeaturedContent(),
+          throwsStateError,
+        );
+      },
+    );
+
+    test(
+      'reports a challenge page as a failure, not an empty category',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) => handler.resolve(
+              Response<String>(
+                requestOptions: request,
+                statusCode: 200,
+                data:
+                    '<html><head><title>Just a moment...</title></head>'
+                    '<body>Checking your browser</body></html>',
+              ),
+            ),
+          ),
+        );
+
+        await expectLater(
+          ShoofliveService(dio: dio).fetchTurkishSeries(),
+          throwsStateError,
+        );
+      },
+    );
+
+    test('rejects a public HTTPS redirect outside ShoofLive hosts', () async {
+      final requestedHosts = <String>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            requestedHosts.add(request.uri.host);
+            handler.resolve(
+              Response<String>(
+                requestOptions: request,
+                statusCode: 302,
+                headers: Headers.fromMap({
+                  'location': ['https://redirected.example/turkish-series/'],
+                }),
+              ),
+            );
+          },
+        ),
+      );
+
+      await expectLater(
+        ShoofliveService(dio: dio).fetchTurkishSeries(),
+        throwsStateError,
+      );
+      expect(requestedHosts, ['shooflive.vip', 'shooflive.vip']);
+    });
 
     test('rejects insecure redirect destinations', () async {
       final dio = Dio();
@@ -243,12 +820,25 @@ void main() {
     });
 
     test(
-      'falls back to browser HTML only on a native connection failure',
+      'catalogue and detail transport failures never invoke WebView',
       () async {
+        SharedPreferences.setMockInitialValues({});
         final dio = Dio();
+        var originProbePending = true;
         dio.interceptors.add(
           InterceptorsWrapper(
             onRequest: (request, handler) {
+              if (request.uri.path == '/turkish-series/' && originProbePending) {
+                originProbePending = false;
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data: '<title>ShoofLive</title>',
+                  ),
+                );
+                return;
+              }
               handler.reject(
                 DioException(
                   requestOptions: request,
@@ -258,48 +848,157 @@ void main() {
             },
           ),
         );
-        final seen = <Uri>[];
+        var browserCalls = 0;
         final service = ShoofliveService(
           dio: dio,
-          browserLoader: (uri) async {
-            seen.add(uri);
-            final landed = uri.path == '/turkish-series/'
-                ? Uri.parse('https://m4.shooflive.buzz/turkish-series/')
-                : uri;
-            if (uri.path == '/turkish-series/') {
-              return (
-                body:
-                    '<article class="postEp"><a href="/series/active/" '
-                    'title="مسلسل أشرف تيك"><img src="/poster.webp"></a></article>',
-                uri: landed,
-              );
-            }
+          browserLoader: (_) async {
+            browserCalls++;
             return (
-              body:
-                  '<main><div class="info"><h1>مسلسل أشرف تيك</h1>'
-                  '<div class="story">قصة مترجمة</div></div>'
-                  '<a href="/episode/one/" title="الحلقة 1 مترجمة">'
-                  'الحلقة 1 مترجمة</a></main>',
-              uri: landed,
+              body: '<main><h1>browser result</h1></main>',
+              uri: Uri.parse('https://ds1.shooflive.cfd/series/active/'),
             );
           },
         );
-        final cards = await service.fetchTurkishSeries();
-        expect(cards, hasLength(1));
-        final details = await service.fetchSeriesDetails(
-          cards.single.contentUrl,
+        await expectLater(
+          service.fetchTurkishSeries(),
+          throwsA(isA<DioException>()),
         );
-        expect(details?.episodes, hasLength(1));
-        expect(seen.map((uri) => uri.path), [
-          '/turkish-series/',
-          '/series/active/',
-        ]);
+        await expectLater(
+          service.fetchSeriesDetails('https://shooflive.vip/series/active/'),
+          throwsA(isA<DioException>()),
+        );
+        expect(browserCalls, 0);
       },
     );
 
     test(
-      'resolves relative links from the browser final redirect URL',
+      'does not open WebView for failed ShoofLive archive requests',
       () async {
+        SharedPreferences.setMockInitialValues({});
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              if (request.uri.path == '/turkish-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data: '<title>ShoofLive</title>',
+                  ),
+                );
+                return;
+              }
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.connectionError,
+                ),
+              );
+            },
+          ),
+        );
+        var browserCalls = 0;
+        final service = ShoofliveService(
+          dio: dio,
+          browserLoader: (_) async {
+            browserCalls++;
+            return (
+              body:
+                  '<article class="sl-sc"><a '
+                  'href="/series/home-card/" '
+                  'title="بطاقة من الصفحة الرئيسية"><img '
+                  'src="/uploads/home.webp"></a></article>',
+              uri: Uri.parse('https://ds1.shooflive.cfd/'),
+            );
+          },
+        );
+
+        await expectLater(
+          service.fetchSeriesCategory(ShoofliveSeriesCategory.arabic),
+          throwsA(isA<DioException>()),
+        );
+        await expectLater(
+          service.fetchSeriesCategory(ShoofliveSeriesCategory.asian),
+          throwsA(isA<DioException>()),
+        );
+        expect(browserCalls, 0);
+        expect(service.baseUrl, ShoofliveService.canonicalBaseUrl);
+        final prefs = await SharedPreferences.getInstance();
+        expect(
+          prefs.getString('shooflive_resolved_origin'),
+          ShoofliveService.canonicalBaseUrl,
+        );
+      },
+    );
+
+    test('does not use rendered browser HTML for series details', () async {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) => handler.reject(
+            DioException(
+              requestOptions: request,
+              type: DioExceptionType.connectionError,
+            ),
+          ),
+        ),
+      );
+      var browserCalls = 0;
+      final service = ShoofliveService(
+        dio: dio,
+        browserLoader: (_) async {
+          browserCalls++;
+          return (
+            body: '<main><h1>مسلسل مترجم</h1></main>',
+            uri: Uri.parse('https://m4.shooflive.buzz/series/final/'),
+          );
+        },
+      );
+
+      await expectLater(
+        service.fetchSeriesDetails('https://d2.shooflive.cfd/series/original/'),
+        throwsA(isA<DioException>()),
+      );
+      expect(browserCalls, 0);
+    });
+
+    test('does not open WebView for any catalogue host', () async {
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) => handler.reject(
+            DioException(
+              requestOptions: request,
+              type: DioExceptionType.connectionError,
+            ),
+          ),
+        ),
+      );
+      var browserCalls = 0;
+      final service = ShoofliveService(
+        dio: dio,
+        browserLoader: (_) async {
+          browserCalls++;
+          return (
+            body:
+                '<article class="postEp"><a href="/series/fake/">Fake</a></article>',
+            uri: Uri.parse('https://redirected.example/turkish-series/'),
+          );
+        },
+      );
+
+      await expectLater(
+        service.fetchTurkishSeries(),
+        throwsA(isA<DioException>()),
+      );
+      expect(browserCalls, 0);
+    });
+
+    test(
+      'does not load a browser error page for a failed HTTP request',
+      () async {
+        SharedPreferences.setMockInitialValues({});
         final dio = Dio();
         dio.interceptors.add(
           InterceptorsWrapper(
@@ -311,26 +1010,195 @@ void main() {
             ),
           ),
         );
-        final finalUrl = Uri.parse('https://m4.shooflive.buzz/series/final/');
+        var browserFallbackCalls = 0;
         final service = ShoofliveService(
           dio: dio,
-          browserLoader: (_) async => (
-            body:
-                '<main><div class="info"><h1>مسلسل مترجم</h1></div>'
-                '<a href="episode/ep-1/" title="الحلقة 1 مترجمة">'
-                'الحلقة 1 مترجمة</a></main>',
-            uri: finalUrl,
+          browserLoader: (_) async {
+            browserFallbackCalls++;
+            return (
+              body: '<article><a href="/series/fake/">Fake</a></article>',
+              uri: Uri.parse('chrome-error://chromewebdata/'),
+            );
+          },
+        );
+
+        await expectLater(
+          service.fetchTurkishSeries(),
+          throwsA(isA<DioException>()),
+        );
+        expect(browserFallbackCalls, 0);
+        await expectLater(
+          service.fetchTurkishSeries(),
+          throwsA(isA<DioException>()),
+        );
+        expect(browserFallbackCalls, 0);
+      },
+    );
+
+    test(
+      'concurrent ShoofLive HTTP failures do not invoke a browser',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) => handler.reject(
+              DioException(
+                requestOptions: request,
+                type: DioExceptionType.connectionError,
+              ),
+            ),
+          ),
+        );
+        var browserFallbackCalls = 0;
+        final service = ShoofliveService(
+          dio: dio,
+          browserLoader: (_) async {
+            browserFallbackCalls++;
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+            return null;
+          },
+        );
+
+        Future<bool> requestFailed(String path) async {
+          try {
+            await service.fetchPublicHtmlPath(path);
+            return false;
+          } on DioException {
+            return true;
+          }
+        }
+
+        expect(
+          await Future.wait([
+            requestFailed('/category-one/'),
+            requestFailed('/category-two/'),
+          ]),
+          [true, true],
+        );
+        expect(browserFallbackCalls, 0);
+      },
+    );
+
+    test(
+      'logs the native failure type without leaking exception details',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              if (request.uri.path == '/turkish-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data: '<title>ShoofLive</title>',
+                  ),
+                );
+                return;
+              }
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.unknown,
+                  error: StateError('secret?token=signed-value'),
+                ),
+              );
+            },
+          ),
+        );
+        var browserCalls = 0;
+        final service = ShoofliveService(
+          dio: dio,
+          browserLoader: (requested) async {
+            browserCalls++;
+            return (body: '<main>Browser document</main>', uri: requested);
+          },
+        );
+        final logs = <String>[];
+        final previousDebugPrint = debugPrint;
+        debugPrint = (message, {wrapWidth}) => logs.add(message ?? '');
+        try {
+          await expectLater(
+            service.fetchPublicHtmlPath('/probe/'),
+            throwsA(isA<DioException>()),
+          );
+        } finally {
+          debugPrint = previousDebugPrint;
+        }
+        expect(logs.any((line) => line.contains('cause=StateError')), isTrue);
+        expect(logs.join(' '), isNot(contains('signed-value')));
+        expect(browserCalls, 0);
+      },
+    );
+
+    test(
+      'retries a stale worker path once through the canonical origin',
+      () async {
+        SharedPreferences.setMockInitialValues({
+          'shooflive_resolved_origin': 'https://d2.shooflive.cfd',
+        });
+        final requested = <Uri>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              requested.add(request.uri);
+              if (request.uri.host == 'shooflive.vip' &&
+                  request.uri.path == '/turkish-series/') {
+                handler.reject(
+                  DioException(
+                    requestOptions: request,
+                    type: DioExceptionType.connectionError,
+                  ),
+                );
+                return;
+              }
+              if (request.uri.host == 'd2.shooflive.cfd') {
+                handler.reject(
+                  DioException(
+                    requestOptions: request,
+                    type: DioExceptionType.connectionError,
+                  ),
+                );
+                return;
+              }
+              if (request.uri.host == 'shooflive.vip') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 302,
+                    headers: Headers.fromMap({
+                      'location': ['https://m4.shooflive.buzz/probe/'],
+                    }),
+                  ),
+                );
+                return;
+              }
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: 200,
+                  data: '<main>Fresh worker content</main>',
+                ),
+              );
+            },
           ),
         );
 
-        final details = await service.fetchSeriesDetails(
-          'https://d2.shooflive.cfd/series/original/',
-        );
+        final service = ShoofliveService(dio: dio);
+        final page = await service.fetchPublicHtmlPath('/probe/');
 
-        expect(
-          details?.episodes.single.watchUrl,
-          'https://m4.shooflive.buzz/series/final/episode/ep-1/servers/',
-        );
+        expect(page?.body, '<main>Fresh worker content</main>');
+        expect(page?.uri.host, 'm4.shooflive.buzz');
+        expect(requested.map((uri) => '${uri.host}${uri.path}'), [
+          'shooflive.vip/turkish-series/',
+          'd2.shooflive.cfd/probe/',
+          'shooflive.vip/probe/',
+          'm4.shooflive.buzz/probe/',
+        ]);
+        expect(service.baseUrl, 'https://m4.shooflive.buzz');
       },
     );
 
@@ -356,7 +1224,7 @@ void main() {
           usedBrowser = true;
           return (
             body: '<html></html>',
-            uri: Uri.parse('https://shooflive.watch/turkish-series/'),
+            uri: Uri.parse('https://shooflive.vip/turkish-series/'),
           );
         },
       );
@@ -379,7 +1247,7 @@ void main() {
           InterceptorsWrapper(
             onRequest: (request, handler) {
               requestedHosts.add(request.uri.host);
-              if (request.uri.host == 'shooflive.watch') {
+              if (request.uri.host == 'shooflive.vip') {
                 handler.resolve(
                   Response<String>(
                     requestOptions: request,
@@ -410,7 +1278,7 @@ void main() {
 
         expect(service.baseUrl, 'https://m4.shooflive.buzz');
         expect(requestedHosts, [
-          'shooflive.watch',
+          'shooflive.vip',
           'm4.shooflive.buzz',
           'm4.shooflive.buzz',
         ]);
@@ -432,8 +1300,8 @@ void main() {
               handler.resolve(
                 Response<String>(
                   requestOptions: request,
-                  statusCode: request.uri.host == 'shooflive.watch' ? 302 : 200,
-                  headers: request.uri.host == 'shooflive.watch'
+                  statusCode: request.uri.host == 'shooflive.vip' ? 302 : 200,
+                  headers: request.uri.host == 'shooflive.vip'
                       ? Headers.fromMap({
                           'location': [
                             'https://d2.shooflive.cfd/turkish-series/',
@@ -453,6 +1321,71 @@ void main() {
         expect(service.baseUrl, 'https://d2.shooflive.cfd');
         final prefs = await SharedPreferences.getInstance();
         expect(prefs.getString('shooflive_resolved_origin'), service.baseUrl);
+      },
+    );
+
+    test(
+      'rejects an unreachable worker without poisoning the saved origin',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final nativeRequests = <Uri>[];
+        final browserRequests = <Uri>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              nativeRequests.add(request.uri);
+              if (request.uri.host == 'shooflive.vip') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 302,
+                    headers: Headers.fromMap({
+                      'location': ['//ds2.shooflive.cfd/${request.uri.path}'],
+                    }),
+                  ),
+                );
+                return;
+              }
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.unknown,
+                  error: const _HandshakeFailure(),
+                ),
+              );
+            },
+          ),
+        );
+        final service = ShoofliveService(
+          dio: dio,
+          browserLoader: (uri) async {
+            browserRequests.add(uri);
+            final body = uri.path == '/turkish-series/'
+                ? '<title>ShoofLive</title>'
+                : '<article class="sl-sc"><a '
+                      'href="/series/browser-worker/" '
+                      'title="مسلسل عربي"><img '
+                      'src="/uploads/browser-worker.webp"></a></article>';
+            return (body: body, uri: uri);
+          },
+        );
+
+        await expectLater(
+          service.fetchSeriesCategory(ShoofliveSeriesCategory.arabic),
+          throwsA(isA<DioException>()),
+        );
+
+        expect(nativeRequests, [
+          Uri.parse('https://shooflive.vip/turkish-series/'),
+          Uri.parse('https://ds2.shooflive.cfd/turkish-series/'),
+          Uri.parse('https://shooflive.vip/arabic-series/'),
+          Uri.parse('https://ds2.shooflive.cfd/arabic-series/'),
+        ]);
+        expect(browserRequests, isEmpty);
+        expect(service.baseUrl, ShoofliveService.canonicalBaseUrl);
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString('shooflive_resolved_origin'), isNull);
       },
     );
   });
@@ -539,6 +1472,30 @@ void main() {
         );
       },
     );
+
+    test('parses current ds1 search cards', () {
+      final results = ShoofliveService.parseSearchPage('''
+        <main>
+          <article class="sl-sc">
+            <a href="/series/current-search-result/">
+              <img data-src="/images/search-result.webp">
+              <span class="sl-tx">نتيجة البحث الحالية</span>
+            </a>
+          </article>
+        </main>
+        ''', pageUri: Uri.parse('https://ds1.shooflive.cfd/?s=اشرف'));
+
+      expect(results, hasLength(1));
+      expect(results.single.title, 'نتيجة البحث الحالية');
+      expect(
+        results.single.contentUrl,
+        'https://ds1.shooflive.cfd/series/current-search-result/',
+      );
+      expect(
+        results.single.imageUrl,
+        'https://ds1.shooflive.cfd/images/search-result.webp',
+      );
+    });
 
     test(
       'requests the encoded public search parameter and does not invent pages',
@@ -635,6 +1592,26 @@ void main() {
       );
     });
 
+    test('scrapes the upcoming marker from a ShoofLive category card', () {
+      final movies = ShoofliveService.parseSeriesCategoryPage(
+        '''
+        <main>
+          <article class="sl-sc">
+            <a href="/series/coming-soon/" title="مسلسل قادم">
+              <span class="sl-cv"><em class="sl-bd">قريبًا</em></span>
+              <img src="/posters/coming-soon.webp">
+            </a>
+          </article>
+        </main>
+        ''',
+        pageUri: Uri.parse('$base/turkish-series/'),
+        category: ShoofliveSeriesCategory.turkish,
+      );
+
+      expect(movies, hasLength(1));
+      expect(movies.single.isUpcoming, isTrue);
+    });
+
     test('parses current short-series card markup and lazy posters', () {
       final movies = ShoofliveService.parseSeriesCategoryPage(
         '''
@@ -716,25 +1693,155 @@ void main() {
       expect(arabicSeries, isEmpty);
     });
 
+    test('parses the live ds1 ShoofLive archive card structure', () {
+      final pageUri = Uri.parse('https://ds1.shooflive.cfd/turkish-series/');
+      final movies = ShoofliveService.parseSeriesCategoryPage(
+        '''
+        <main><div class="sl-sg">
+          <article class="sl-sc">
+            <a href="/series/live-dom-card/">
+              <span class="sl-cv"></span>
+              <img data-src="/images/live-dom-poster.webp">
+              <span class="sl-tx">مسلسل تجريبي مترجم</span>
+            </a>
+          </article>
+          <article class="sl-card-v3">
+            <a href="/series/future-wrapper/">
+              <img src="/images/future-wrapper.webp">
+              <span>بطاقة بغلاف جديد</span>
+            </a>
+          </article>
+        </div></main>
+        ''',
+        pageUri: pageUri,
+        category: ShoofliveSeriesCategory.turkish,
+      );
+
+      expect(movies, hasLength(2));
+      expect(movies.first.title, 'مسلسل تجريبي مترجم');
+      expect(
+        movies.first.contentUrl,
+        '${pageUri.origin}/series/live-dom-card/',
+      );
+      expect(
+        movies.first.imageUrl,
+        '${pageUri.origin}/images/live-dom-poster.webp',
+      );
+      expect(movies.first.sourceCategory, 'turkish-series');
+      expect(
+        movies.last.contentUrl,
+        '${pageUri.origin}/series/future-wrapper/',
+      );
+      expect(
+        movies.last.imageUrl,
+        '${pageUri.origin}/images/future-wrapper.webp',
+      );
+    });
+
+    test('uses lazy responsive artwork instead of the placeholder source', () {
+      final pageUri = Uri.parse('https://ds1.shooflive.cfd/turkish-series/');
+      final movies = ShoofliveService.parseSeriesCategoryPage(
+        '''
+        <article class="sl-sc">
+          <a href="/series/responsive/" title="مسلسل صورة متجاوبة">
+            <picture>
+              <source media="(min-width: 768px)"
+                data-srcset="/images/poster-small.webp 480w, /images/poster-large.webp 960w">
+              <img src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" alt="">
+            </picture>
+          </a>
+        </article>
+        <article class="sl-sc">
+          <a href="/series/background/" title="مسلسل خلفية">
+            <div class="poster" style="background-image:url('/images/background.webp')"></div>
+          </a>
+        </article>
+        ''',
+        pageUri: pageUri,
+        category: ShoofliveSeriesCategory.turkish,
+      );
+
+      expect(movies, hasLength(2));
+      expect(
+        movies.first.imageUrl,
+        'https://ds1.shooflive.cfd/images/poster-large.webp',
+      );
+      expect(
+        movies.last.imageUrl,
+        'https://ds1.shooflive.cfd/images/background.webp',
+      );
+    });
+
+    test('drops unsafe artwork URLs from catalogue cards', () {
+      final pageUri = Uri.parse('https://ds1.shooflive.cfd/arabic-series/');
+      const html = '''
+        <article class="sl-sc">
+          <a href="/series/safe-series/" title="مسلسل آمن">
+            <img data-src="http://127.0.0.1/private.webp">
+          </a>
+        </article>
+      ''';
+
+      final items = ShoofliveService.parseSeriesCategoryPage(
+        html,
+        pageUri: pageUri,
+        category: ShoofliveSeriesCategory.arabic,
+      );
+
+      expect(items, hasLength(1));
+      expect(items.single.imageUrl, isEmpty);
+    });
+
+    test('parses current short-series cards with movie permalinks', () {
+      final pageUri = Uri.parse('https://ds1.shooflive.cfd/short-series/');
+      const html = '''
+        <article class="hc">
+          <a href="/movies/short-series-example/">
+            <img data-src="/images/short-series-example.webp">
+            <span>عمل قصير</span>
+          </a>
+        </article>
+      ''';
+
+      final shortSeries = ShoofliveService.parseSeriesCategoryPage(
+        html,
+        pageUri: pageUri,
+        category: ShoofliveSeriesCategory.short,
+      );
+      final arabicSeries = ShoofliveService.parseSeriesCategoryPage(
+        html,
+        pageUri: pageUri,
+        category: ShoofliveSeriesCategory.arabic,
+      );
+
+      expect(shortSeries, hasLength(1));
+      expect(
+        shortSeries.single.contentUrl,
+        '${pageUri.origin}/movies/short-series-example/',
+      );
+      expect(shortSeries.single.sourceCategory, 'short-series');
+      expect(arabicSeries, isEmpty);
+    });
+
     test(
       'selects the immediate Shooflive episode even when rows are newest-first',
       () {
         final episodes = [
           Episode(
             title: 'الحلقة 3 مترجمة',
-            watchUrl: 'https://shooflive.watch/episode/sea-ep-3/servers/',
+            watchUrl: 'https://shooflive.vip/episode/sea-ep-3/servers/',
             source: ContentSource.shooflive,
           ),
           Episode(
             title: 'الحلقة 2 مترجمة',
-            watchUrl: 'https://shooflive.watch/episode/sea-ep-2/servers/',
+            watchUrl: 'https://shooflive.vip/episode/sea-ep-2/servers/',
             source: ContentSource.shooflive,
           ),
         ];
 
         expect(
           ShoofliveService.nextEpisodeAfter(episodes, 1)?.watchUrl,
-          'https://shooflive.watch/episode/sea-ep-2/servers/',
+          'https://shooflive.vip/episode/sea-ep-2/servers/',
         );
         expect(
           ShoofliveService.nextEpisodeAfter(episodes, 3),
@@ -753,6 +1860,12 @@ void main() {
               <div class="poster"><img data-src="/posters/sea.webp"></div>
             </a>
           </article>
+          <article class="postEp">
+            <a href="/series/coming-soon/" title="مسلسل قادم">
+              <em class="sl-bd">قريبًا</em>
+              <img src="/posters/coming-soon.webp">
+            </a>
+          </article>
           <section class="slv2-grid">
             <a class="slv2-card" href="/series/sea-dub/">
               <img src="/posters/dub.webp">
@@ -765,11 +1878,77 @@ void main() {
         </main>
         ''', pageUri: Uri.parse('$base/turkish-series/'));
 
-      expect(movies, hasLength(1));
-      expect(movies.single.source, ContentSource.shooflive);
-      expect(movies.single.title, 'مسلسل هذا البحر سوف يفيض');
-      expect(movies.single.contentUrl, '$base/series/sea/');
-      expect(movies.single.imageUrl, '$base/posters/sea.webp');
+      expect(movies, hasLength(2));
+      expect(movies.first.source, ContentSource.shooflive);
+      expect(movies.first.title, 'مسلسل هذا البحر سوف يفيض');
+      expect(movies.first.isUpcoming, isFalse);
+      expect(movies.first.contentUrl, '$base/series/sea/');
+      expect(movies.first.imageUrl, '$base/posters/sea.webp');
+      expect(movies.last.title, 'مسلسل قادم');
+      expect(movies.last.isUpcoming, isTrue);
+    });
+
+    test('recognizes upcoming status on series details', () {
+      final details = ShoofliveService.parseSeriesDetails('''
+        <main>
+          <div class="info"><h1>مسلسل قادم</h1></div>
+          <em class="sl-bd">قريبًا</em>
+        </main>
+        ''', pageUri: Uri.parse('$base/series/coming-soon/'));
+
+      expect(details, isNotNull);
+      expect(details!.status, 'قريبًا');
+      expect(details.episodes, isEmpty);
+    });
+
+    test('parses ShoofLive cast cards for the details tab', () {
+      final details = ShoofliveService.parseSeriesDetails('''
+        <main>
+          <div class="info"><h1>مسلسل أشرف تيك</h1></div>
+          <div class="sv-cr" id="sv-cr">
+            <a href="https://ds1.shooflive.cfd/actor/cagatay-ulusoy/"
+               title="تشاغاتاي أولوسوي">
+              <span class="sv-cw">
+                <span class="sv-cf"><span class="sv-ci">
+                  <img src="https://ds1.shooflive.cfd/uploads/actors/tmdb-p1252061.webp"
+                       alt="تشاغاتاي أولوسوي">
+                </span></span>
+                <span class="sv-cm" aria-hidden="true">
+                  <span class="sv-ci">
+                    <img src="https://ds1.shooflive.cfd/uploads/actors/tmdb-p1252061.webp"
+                         alt="">
+                  </span>
+                </span>
+              </span>
+              <b>تشاغاتاي أولوسوي</b><small>أشرف تيك</small>
+            </a>
+            <a href="https://ds1.shooflive.cfd/actor/aybuke-pusat/"
+               title="أيبوكه بوسات">
+              <span class="sv-cw"><span class="sv-ci">
+                <img src="https://ds1.shooflive.cfd/uploads/actors/tmdb-p1983031.webp"
+                     alt="أيبوكه بوسات">
+              </span></span>
+              <b>أيبوكه بوسات</b><small>ديرين</small>
+            </a>
+          </div>
+        </main>
+        ''', pageUri: Uri.parse('https://ds1.shooflive.cfd/series/esref-tek/'));
+
+      expect(details, isNotNull);
+      expect(details!.cast, hasLength(2));
+      expect(details.cast.first.realName, 'تشاغاتاي أولوسوي');
+      expect(details.cast.first.characterName, 'أشرف تيك');
+      expect(
+        details.cast.first.imageUrl,
+        'https://ds1.shooflive.cfd/uploads/actors/tmdb-p1252061.webp',
+      );
+      expect(details.cast.first.profileUrl, isNull);
+      expect(details.cast.last.realName, 'أيبوكه بوسات');
+      expect(details.cast.last.characterName, 'ديرين');
+      expect(
+        details.cast.last.imageUrl,
+        'https://ds1.shooflive.cfd/uploads/actors/tmdb-p1983031.webp',
+      );
     });
 
     test('parses translated episodes only and builds server page URLs', () {
@@ -808,6 +1987,51 @@ void main() {
       expect(details.episodes.first.episodeNumber, 43);
       expect(details.episodes.first.imageUrl, '$base/posters/43.webp');
       expect(details.episodes.last.watchUrl, '$base/episode/sea-42/servers/');
+    });
+
+    test('reads translated status from the current encoded episode URL', () {
+      final details = ShoofliveService.parseSeriesDetails('''
+        <main>
+          <h1>مسلسل أشرف تيك</h1>
+          <meta property="og:image" content="/images/series.webp">
+          <ul class="sv-fx">
+            <li title="سنة الإصدار"><bdi>2026</bdi></li>
+            <li title="البلد"><bdi>تركي</bdi></li>
+            <li title="الحالة"><bdi>مستمر</bdi></li>
+            <li title="المواسم"><bdi>موسم واحد</bdi></li>
+            <li title="الحلقات"><bdi>5 حلقات</bdi></li>
+            <li title="اللغة"><bdi>مترجم</bdi></li>
+          </ul>
+          <div class="kz-st sv-st kz-open" id="kz-story">
+            <p>قصة أشرف تيك من القالب الحالي.</p>
+          </div>
+          <article class="hc">
+            <a title="شاهد الحلقة 2"
+              href="/episode/esref-2-%D9%85%D8%AA%D8%B1%D8%AC%D9%85%D8%A9/">
+              شاهد الحلقة 2
+            </a>
+          </article>
+          <article class="hc">
+            <a title="شاهد الحلقة 1"
+              href="/episode/esref-1-%D9%85%D8%AF%D8%A8%D9%84%D8%AC%D8%A9/">
+              شاهد الحلقة 1
+            </a>
+          </article>
+        </main>
+        ''', pageUri: Uri.parse('https://ds1.shooflive.cfd/series/esref-tek/'));
+
+      expect(details, isNotNull);
+      expect(details!.imageUrl, 'https://ds1.shooflive.cfd/images/series.webp');
+      expect(details.description, 'قصة أشرف تيك من القالب الحالي.');
+      expect(details.year, '2026');
+      expect(details.countries, ['تركي']);
+      expect(details.status, 'مستمر');
+      expect(details.seasonCount, 'موسم واحد');
+      expect(details.episodeCount, '5 حلقات');
+      expect(details.languages, ['مترجم']);
+      expect(details.episodes, hasLength(1));
+      expect(details.episodes.single.title, 'الحلقة 2 مترجمة');
+      expect(details.episodes.single.episodeNumber, 2);
     });
 
     test('non-Turkish categories retain local and dubbed episode labels', () {
@@ -901,6 +2125,365 @@ void main() {
       expect(ShoofliveService.seasonNumberFrom('S01E01'), 1);
     });
 
+    test(
+      'reports an empty player page separately from provider failure',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final paths = <String>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              paths.add(options.uri.path);
+              handler.resolve(
+                Response<String>(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: options.uri.path == '/turkish-series/'
+                      ? '<html><head><title>ShoofLive</title></head></html>'
+                      : '<main><div class="changed-player-layout">No player iframe</div></main>',
+                ),
+              );
+            },
+          ),
+        );
+
+        final result = await ShoofliveService(dio: dio).resolvePlaybackServers(
+          'https://shooflive.vip/episode/layout-change/servers/',
+        );
+
+        expect(result.status, ShooflivePlaybackStatus.noPublishedPlayers);
+        expect(result.servers, isEmpty);
+        expect(paths, [
+          '/turkish-series/', // Public-origin check.
+          '/episode/layout-change/',
+          '/episode/layout-change/servers/',
+        ]);
+      },
+    );
+
+    test(
+      'playback episode documents remain HTTP-only after transport failure',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        var browserFallbackCalls = 0;
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              if (options.uri.path == '/turkish-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: '<html><head><title>ShoofLive</title></head></html>',
+                  ),
+                );
+                return;
+              }
+              handler.reject(
+                DioException(
+                  requestOptions: options,
+                  type: DioExceptionType.connectionError,
+                ),
+              );
+            },
+          ),
+        );
+
+        final result =
+            await ShoofliveService(
+              dio: dio,
+              browserLoader: (uri) async {
+                browserFallbackCalls++;
+                return (
+                  body:
+                      '<iframe src="https://video.example/movie.mp4"></iframe>',
+                  uri: uri,
+                );
+              },
+            ).resolvePlaybackServers(
+              'https://shooflive.vip/episode/network-error/servers/',
+            );
+
+        expect(result.status, ShooflivePlaybackStatus.sourceUnavailable);
+        expect(result.servers, isEmpty);
+        expect(browserFallbackCalls, 0);
+      },
+    );
+
+    test(
+      'playback does not use browser documents for the episode route',
+      () async {
+        for (final landing in [
+          'https://ds1.shooflive.cfd/',
+          'https://ds1.shooflive.cfd/episode/another/',
+          'https://advertiser.example/episode/test/',
+        ]) {
+          SharedPreferences.setMockInitialValues({});
+          var browserCalls = 0;
+          final dio = Dio();
+          dio.interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (request, handler) {
+                if (request.uri.path == '/turkish-series/') {
+                  handler.resolve(
+                    Response<String>(
+                      requestOptions: request,
+                      statusCode: 200,
+                      data: '<title>ShoofLive</title>',
+                    ),
+                  );
+                  return;
+                }
+                handler.reject(
+                  DioException(
+                    requestOptions: request,
+                    type: DioExceptionType.unknown,
+                    error: StateError('native transport closed'),
+                  ),
+                );
+              },
+            ),
+          );
+          final result = await ShoofliveService(
+            dio: dio,
+            browserLoader: (_) async {
+              browserCalls++;
+              return (
+                body: '<iframe src="https://video.example/movie.mp4"></iframe>',
+                uri: Uri.parse(landing),
+              );
+            },
+          ).resolvePlaybackServers('https://shooflive.vip/episode/test/servers/');
+          expect(result.status, ShooflivePlaybackStatus.sourceUnavailable);
+          expect(result.servers, isEmpty);
+          expect(browserCalls, 0);
+        }
+      },
+    );
+
+    test(
+      'browser is not used before an HTTP episode page discovers a player',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (request, handler) {
+              if (request.uri.path == '/turkish-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: request,
+                    statusCode: 200,
+                    data: '<title>ShoofLive</title>',
+                  ),
+                );
+                return;
+              }
+              handler.reject(
+                DioException(
+                  requestOptions: request,
+                  type: DioExceptionType.connectionError,
+                ),
+              );
+            },
+          ),
+        );
+        var browserCalls = 0;
+        final result = await ShoofliveService(
+          dio: dio,
+          browserLoader: (requested) async {
+            browserCalls++;
+            return (
+              body: '<iframe src="https://player.example/watch"></iframe>',
+              uri: requested,
+            );
+          },
+        ).resolvePlaybackServers('https://shooflive.vip/episode/test/servers/');
+        expect(result.status, ShooflivePlaybackStatus.sourceUnavailable);
+        expect(browserCalls, 0);
+      },
+    );
+
+    test(
+      'uses WebView only after HTTP reaches a public player server',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        final requested = <Uri>[];
+        final browserRequests = <Uri>[];
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              requested.add(options.uri);
+              if (options.uri.path == '/turkish-series/') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: '<title>ShoofLive</title>',
+                  ),
+                );
+                return;
+              }
+              if (options.uri.host == 'shooflive.vip' &&
+                  options.uri.path.startsWith('/episode/')) {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data:
+                        '<div class="getEmbed"><iframe '
+                        'src="https://player.example/watch"></iframe></div>',
+                  ),
+                );
+                return;
+              }
+              if (options.uri.host == 'player.example') {
+                handler.reject(
+                  DioException(
+                    requestOptions: options,
+                    type: DioExceptionType.connectionError,
+                  ),
+                );
+                return;
+              }
+              if (options.uri.host == 'cdn.example') {
+                handler.resolve(
+                  Response<String>(
+                    requestOptions: options,
+                    statusCode: 200,
+                    data: '#EXTM3U\\n',
+                  ),
+                );
+                return;
+              }
+              handler.reject(
+                DioException(
+                  requestOptions: options,
+                  type: DioExceptionType.connectionError,
+                ),
+              );
+            },
+          ),
+        );
+        final result =
+            await ShoofliveService(
+              dio: dio,
+              browserLoader: (uri) async {
+                browserRequests.add(uri);
+                return (
+                  body:
+                      '<script>file: "https://cdn.example/master.m3u8", '
+                      'label: "720p";</script>',
+                  uri: uri,
+                );
+              },
+            ).resolvePlaybackServers(
+              'https://shooflive.vip/episode/webview-player/servers/',
+            );
+
+        expect(result.status, ShooflivePlaybackStatus.ready);
+        expect(result.servers.single.url, 'https://cdn.example/master.m3u8');
+        expect(browserRequests, [Uri.parse('https://player.example/watch')]);
+        expect(requested.where((uri) => uri.host == 'player.example'), [
+          Uri.parse('https://player.example/watch'),
+        ]);
+      },
+    );
+
+    test(
+      'returns sourceRejected for verification pages without browser retry',
+      () async {
+        SharedPreferences.setMockInitialValues({});
+        var browserFallbackCalls = 0;
+        final dio = Dio();
+        dio.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) => handler.resolve(
+              Response<String>(
+                requestOptions: options,
+                statusCode: 200,
+                data: options.uri.path == '/turkish-series/'
+                    ? '<html><head><title>ShoofLive</title></head></html>'
+                    : '<html><title>Just a moment</title></html>',
+              ),
+            ),
+          ),
+        );
+
+        final result =
+            await ShoofliveService(
+              dio: dio,
+              browserLoader: (uri) async {
+                browserFallbackCalls++;
+                return (body: '<main>not used</main>', uri: uri);
+              },
+            ).resolvePlaybackServers(
+              'https://shooflive.vip/episode/challenge/servers/',
+            );
+
+        expect(result.status, ShooflivePlaybackStatus.sourceRejected);
+        expect(result.servers, isEmpty);
+        expect(browserFallbackCalls, 0);
+      },
+    );
+
+    test(
+      'maps HTTP 401/403 Dio failures to rejected source without browser fallback',
+      () async {
+        for (final statusCode in [401, 403]) {
+          SharedPreferences.setMockInitialValues({});
+          var browserFallbackCalls = 0;
+          final dio = Dio();
+          dio.interceptors.add(
+            InterceptorsWrapper(
+              onRequest: (options, handler) {
+                if (options.uri.path == '/turkish-series/') {
+                  handler.resolve(
+                    Response<String>(
+                      requestOptions: options,
+                      statusCode: 200,
+                      data:
+                          '<html><head><title>ShoofLive</title></head></html>',
+                    ),
+                  );
+                  return;
+                }
+                final response = Response<String>(
+                  requestOptions: options,
+                  statusCode: statusCode,
+                  data: '<html><head><title>ShoofLive</title></head></html>',
+                );
+                handler.reject(
+                  DioException(requestOptions: options, response: response),
+                );
+              },
+            ),
+          );
+
+          final result =
+              await ShoofliveService(
+                dio: dio,
+                browserLoader: (uri) async {
+                  browserFallbackCalls++;
+                  return (body: '<main>not used</main>', uri: uri);
+                },
+              ).resolvePlaybackServers(
+                'https://shooflive.vip/episode/forbidden/servers/',
+              );
+
+          expect(
+            result.status,
+            ShooflivePlaybackStatus.sourceRejected,
+            reason: 'HTTP $statusCode is a rejected playback response',
+          );
+          expect(browserFallbackCalls, 0);
+        }
+      },
+    );
+
     test('resolves the supported provider to its direct signed stream', () async {
       final requested = <Uri>[];
       final dio = Dio();
@@ -919,7 +2502,7 @@ void main() {
                       })
                     : null,
                 data: switch (host) {
-                  'shooflive.watch' =>
+                  'shooflive.vip' =>
                     '<div class="getEmbed"><div class="watch">'
                         '<iframe src="https://shooof.online/play/esref-s01e01"></iframe>'
                         '</div></div>',
@@ -939,13 +2522,15 @@ void main() {
         ),
       );
 
-      final streams = await ShoofliveService(
+      final resolution = await ShoofliveService(
         dio: dio,
-      ).fetchPlaybackServers('https://shooflive.watch/episode/test-1/servers/');
+      ).resolvePlaybackServers('https://shooflive.vip/episode/test-1/servers/');
+      final streams = resolution.servers;
 
+      expect(resolution.status, ShooflivePlaybackStatus.ready);
       expect(requested.map((uri) => uri.host), [
-        'shooflive.watch', // Startup destination check.
-        'shooflive.watch', // Episode-page fetch.
+        'shooflive.vip', // Startup destination check.
+        'shooflive.vip', // Episode-page fetch.
         'shooof.online',
         'cdnplus.org',
         'cdnplus.buzz',
@@ -966,6 +2551,52 @@ void main() {
       });
     });
 
+    test('does not follow an HLS manifest redirect', () async {
+      final requestedHosts = <String>[];
+      final dio = Dio();
+      dio.interceptors.add(
+        InterceptorsWrapper(
+          onRequest: (request, handler) {
+            requestedHosts.add(request.uri.host);
+            if (request.uri.host == 'shooflive.vip') {
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: 200,
+                  data: request.uri.path == '/turkish-series/'
+                      ? '<html><head><title>ShoofLive</title></head></html>'
+                      : '<iframe src="https://media.example/master.m3u8"></iframe>',
+                ),
+              );
+            } else {
+              handler.resolve(
+                Response<String>(
+                  requestOptions: request,
+                  statusCode: 302,
+                  headers: Headers.fromMap({
+                    'location': ['https://redirected.example/master.m3u8'],
+                  }),
+                ),
+              );
+            }
+          },
+        ),
+      );
+
+      final servers = await ShoofliveService(
+        dio: dio,
+      ).fetchPlaybackServers('https://shooflive.vip/episode/sample/servers/');
+
+      expect(servers, hasLength(1));
+      expect(servers.single.url, 'https://media.example/master.m3u8');
+      expect(servers.single.qualities, isEmpty);
+      expect(requestedHosts, [
+        'shooflive.vip',
+        'shooflive.vip',
+        'media.example',
+      ]);
+    });
+
     test('resolves providers concurrently without downloading segments', () async {
       final blocked = Completer<void>();
       final secondArrived = Completer<void>();
@@ -981,7 +2612,7 @@ void main() {
             if (options.uri.host == 'slow.example') await blocked.future;
             if (options.uri.host == 'fast.example') secondArrived.complete();
             final body = switch (options.uri.host) {
-              'shooflive.watch' =>
+              'shooflive.vip' =>
                 '<iframe src="https://shooof.online/play/episode"></iframe>',
               'shooof.online' =>
                 '<script id="sp-data" type="application/json">'
@@ -1002,7 +2633,7 @@ void main() {
         ),
       );
       final resolution = ShoofliveService(dio: dio).fetchPlaybackServers(
-        'https://shooflive.watch/episode/test/servers/',
+        'https://shooflive.vip/episode/test/servers/',
         onProgress: (servers) {
           snapshots.add(servers);
           if (!firstPlayable.isCompleted) firstPlayable.complete(servers);
@@ -1042,7 +2673,7 @@ void main() {
           onRequest: (options, handler) {
             requestedHosts.add(options.uri.host);
             final body = switch (options.uri.host) {
-              'shooflive.watch' =>
+              'shooflive.vip' =>
                 '<iframe src="https://provider.example/embed"></iframe>',
               'provider.example' =>
                 '''
@@ -1064,7 +2695,7 @@ void main() {
       );
       final servers = await ShoofliveService(
         dio: dio,
-      ).fetchPlaybackServers('https://shooflive.watch/episode/demo/servers/');
+      ).fetchPlaybackServers('https://shooflive.vip/episode/demo/servers/');
       expect(servers, hasLength(1));
       expect(
         servers.single.url,
@@ -1074,8 +2705,8 @@ void main() {
         '720p': 'https://media.example/720p.m3u8?sig=sample',
       });
       expect(requestedHosts, [
-        'shooflive.watch', // Startup destination check.
-        'shooflive.watch', // Episode-page fetch.
+        'shooflive.vip', // Startup destination check.
+        'shooflive.vip', // Episode-page fetch.
         'provider.example',
         'media.example',
       ]);
@@ -1100,7 +2731,7 @@ https://localhost/240.m3u8
       final servers = ShoofliveService.parseProviderServers('''
 <script id="sp-data" type="application/json">{"servers":[
 {"name":"إعلان Sponsored","src":"https://ads.example/embed"},
-{"name":"MP4","src":"https://provider.example/mp4"}
+{"name":"MP4","type":"iframe","src":"https://provider.example/mp4","url":"https://shooof.online/play/demo"}
 ]}</script>
 ''', pageUri: Uri.parse('https://shooof.online/play/demo'));
       expect(servers.map((server) => server.name), ['MP4']);
@@ -1134,15 +2765,22 @@ file: "http://unsafe.example/video.m3u8", label: "Auto",
     test('extracts only direct HTTPS media and preserves signed query', () {
       final streams = ShoofliveService.parseDirectStreams('''
         player.src = "https://cdn.example/video/master.m3u8?token=a%2Fb&expires=44";
+        player.src = "https://cdn.example/hls2/05/00009/id_,l,n,h,x,.urlset/master.m3u8?sig=sample";
         file: "http://unsafe.example/video.mp4?token=bad";
         file: "/video/relative.mp4?sig=valid";
       ''', pageUri: Uri.parse('https://cdnplus.org/embed.html?x=1'));
 
-      expect(streams, hasLength(2));
+      expect(streams, hasLength(3));
       expect(
         streams.map((stream) => stream.url),
         contains(
           'https://cdn.example/video/master.m3u8?token=a%2Fb&expires=44',
+        ),
+      );
+      expect(
+        streams.map((stream) => stream.url),
+        contains(
+          'https://cdn.example/hls2/05/00009/id_,l,n,h,x,.urlset/master.m3u8?sig=sample',
         ),
       );
       expect(
@@ -1156,7 +2794,7 @@ file: "http://unsafe.example/video.m3u8", label: "Auto",
     });
 
     test(
-      'keeps explicit episode announcements but excludes generic trailers',
+      'keeps upcoming series and explicit announcements, excludes generic trailers',
       () {
         final catalogue = ShoofliveService.parseTurkishSeriesPage('''
         <article class="postEp"><a href="/series/active/" title="مسلسل أشرف تيك">
@@ -1167,11 +2805,9 @@ file: "http://unsafe.example/video.m3u8", label: "Auto",
           قريباً مسلسل إيجدرهان
         </a></article>
       ''', pageUri: Uri.parse('$base/turkish-series/'));
-        expect(catalogue, hasLength(1));
-        expect(
-          catalogue.single.imageUrl,
-          '$base/wp-content/uploads/cover.webp',
-        );
+        expect(catalogue, hasLength(2));
+        expect(catalogue.first.imageUrl, '$base/wp-content/uploads/cover.webp');
+        expect(catalogue.last.isUpcoming, isTrue);
 
         final details = ShoofliveService.parseSeriesDetails('''
         <main><div class="info"><h1>مسلسل أشرف تيك</h1>
@@ -1202,6 +2838,18 @@ file: "http://unsafe.example/video.m3u8", label: "Auto",
     );
 
     test('rejects non-Shooflive URL hosts and non-HTTPS URLs', () {
+      expect(
+        ShoofliveService.isShoofliveUrl(
+          Uri.parse('https://shooflive.vip/series/x'),
+        ),
+        isTrue,
+      );
+      expect(
+        ShoofliveService.isShoofliveUrl(
+          Uri.parse('https://shooflive.watch/series/x'),
+        ),
+        isTrue,
+      );
       expect(
         ShoofliveService.isShoofliveUrl(
           Uri.parse('https://example.com/series/x'),
@@ -1367,4 +3015,8 @@ file: "http://unsafe.example/video.m3u8", label: "Auto",
       );
     });
   });
+}
+
+final class _HandshakeFailure implements Exception {
+  const _HandshakeFailure();
 }

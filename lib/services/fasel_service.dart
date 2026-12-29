@@ -216,10 +216,21 @@ class FaselService extends BaseService {
   Future<List<Movie>> fetchTurkishSeries({int page = 1}) =>
       shooflive.fetchTurkishSeries(page: page);
 
-  Future<ContentDetails?> fetchDetails(String url) {
+  Future<List<Movie>> fetchSeriesCategory(
+    ShoofliveSeriesCategory category, {
+    int page = 1,
+  }) => shooflive.fetchSeriesCategory(category, page: page);
+
+  void invalidateSeriesCategoryCache({ShoofliveSeriesCategory? category}) =>
+      shooflive.invalidateSeriesCategoryCache(category: category);
+
+  Future<ContentDetails?> fetchDetails(String url, {String? sourceCategory}) {
     final uri = Uri.tryParse(url);
     if (uri != null && ShoofliveService.isShoofliveUrl(uri)) {
-      return shooflive.fetchSeriesDetails(uri.toString());
+      return shooflive.fetchSeriesDetails(
+        uri.toString(),
+        sourceCategory: sourceCategory,
+      );
     }
     return content.fetchDetails(url);
   }

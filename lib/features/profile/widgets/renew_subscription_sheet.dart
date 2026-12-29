@@ -8,8 +8,8 @@ import 'package:fasel_plus/services/subscription_status_service.dart';
 /// Opens the code entry as a bottom sheet, not an alert dialog.
 ///
 /// A centred alert on a dark player read as a foreign popup (grey Material box
-/// over the video). The sheet matches the rest of the app: dark surface, gold
-/// action, drag handle, and it rises with the keyboard.
+/// over the video). The sheet matches the rest of the app: dark surface,
+/// neutral white action, drag handle, and it rises with the keyboard.
 Future<bool?> showRenewSubscriptionSheet(
   BuildContext context, {
   required Future<SubscriptionSnapshot> Function(String code) onSubmit,
@@ -72,14 +72,12 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
     if (_checking) return;
     final next = _nextAttemptAt;
     if (next != null && DateTime.now().isBefore(next)) {
-      setState(() => _error = 'انتظر لحظات قبل إعادة المحاولة.');
+      setState(() => _error = 'انتظر ثانيتين قبل المحاولة مرة ثانية.');
       return;
     }
     final code = _controller.text.trim().toUpperCase();
     if (!SubscriptionAccess.validCodeFormat(code)) {
-      setState(
-        () => _error = 'صيغة الرمز غير صحيحة. تحقّق من إدخاله وحاول مجددًا.',
-      );
+      setState(() => _error = 'الرمز غير صحيح. راجع كتابته وجرّب مرة ثانية.');
       return;
     }
     setState(() {
@@ -97,10 +95,10 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
       setState(() {
         _checking = false;
         _error = switch (snapshot.status) {
-          SubscriptionStatus.invalidCode => 'الرمز غير صالح أو سبق استخدامه.',
-          SubscriptionStatus.otherDevice => 'الحساب مفعّل على جهاز آخر.',
-          SubscriptionStatus.required => 'لم يُعثر على اشتراك لهذا الحساب.',
-          _ => 'تعذّر التحقق من الرمز. تحقّق من الاتصال وحاول مجددًا.',
+          SubscriptionStatus.invalidCode => 'الرمز غير صالح أو استُخدم من قبل.',
+          SubscriptionStatus.otherDevice => 'الحساب مفعّل على جهاز ثاني.',
+          SubscriptionStatus.required => 'ما لقينا اشتراكًا لهذا الحساب.',
+          _ => 'ما قدرنا نتحقق من الرمز. تأكد من اتصالك وجرّب مرة ثانية.',
         };
       });
     } catch (_) {
@@ -108,7 +106,8 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
       _nextAttemptAt = DateTime.now().add(_retryDelay);
       setState(() {
         _checking = false;
-        _error = 'تعذّر الاتصال بخدمة الاشتراك. تحقّق من اتصالك وحاول مجددًا.';
+        _error =
+            'ما قدرنا نتصل بخدمة الاشتراك. تأكد من اتصالك وجرّب مرة ثانية.';
       });
     }
   }
@@ -181,7 +180,7 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                   ),
                   const SizedBox(height: 2),
                   const Text(
-                    'أدخل رمز الاشتراك لمواصلة المشاهدة.',
+                    'أدخل رمز اشتراكك عشان تواصل المشاهدة.',
                     style: TextStyle(
                       color: AppColors.textSecondary,
                       fontSize: 12.5,
@@ -208,7 +207,7 @@ class _RenewSubscriptionSheetState extends State<RenewSubscriptionSheet> {
                       fontFamily: 'ThmanyahSans',
                     ),
                     decoration: InputDecoration(
-                      hintText: 'أدخل رمز الاشتراك',
+                      hintText: 'أدخل رمز اشتراكك',
                       hintStyle: const TextStyle(
                         color: AppColors.textMuted,
                         letterSpacing: 0,

@@ -194,14 +194,12 @@ class HiddenWebViewBridge {
       );
     }
     final uri = Uri.tryParse(url);
-    if (uri == null ||
-        !uri.hasScheme ||
-        uri.host.isEmpty ||
-        !(uri.isScheme('http') || uri.isScheme('https'))) {
+    if (!isHttpOrHttpsUri(uri)) {
       return const HiddenWebViewDocumentResult(
         status: HiddenWebViewFetchStatus.invalidUrl,
       );
     }
+    final requestedUri = uri!;
 
     final budget = _clampTimeout(timeout);
     try {
@@ -218,7 +216,8 @@ class HiddenWebViewBridge {
           url,
           referer: referer,
           deadline: deadline,
-          requireContentHost: requireContentHost || isFaselGateway(uri.host),
+          requireContentHost:
+              requireContentHost || isFaselGateway(requestedUri.host),
         );
         if (navigation.status != _PageNavigationStatus.ready) {
           return HiddenWebViewDocumentResult(
@@ -255,6 +254,7 @@ class HiddenWebViewBridge {
           final agent = _stringValue(decoded['userAgent']).trim();
           if (outerHtml.isNotEmpty &&
               finalUrl != null &&
+              isHttpOrHttpsUri(finalUrl) &&
               mirrorChallengePage(200, outerHtml)) {
             return const HiddenWebViewDocumentResult(
               status: HiddenWebViewFetchStatus.challenge,
@@ -262,6 +262,7 @@ class HiddenWebViewBridge {
           }
           if (outerHtml.isNotEmpty &&
               finalUrl != null &&
+              isHttpOrHttpsUri(finalUrl) &&
               (!requireContentHost ||
                   mirrorContentDocumentReady(finalUrl, outerHtml))) {
             final cookie = includeCookies
@@ -660,10 +661,7 @@ class HiddenWebViewBridge {
     bool requireContentHost = false,
   }) async {
     final uri = Uri.tryParse(url);
-    if (uri == null ||
-        !uri.hasScheme ||
-        uri.host.isEmpty ||
-        !(uri.isScheme('http') || uri.isScheme('https'))) {
+    if (!isHttpOrHttpsUri(uri)) {
       AppLogger.warning(
         _logTag,
         'Rejected URL (absolute http/https only): "$url".',
@@ -720,10 +718,25 @@ class HiddenWebViewBridge {
           }
         }
         if (navigated && !probe.isChallenge) {
+          final landed = Uri.tryParse(probe.url);
+          // WebView2 can report a completed, ready document after a network
+          // failure, but location is then chrome-error://chromewebdata/. Do
+          // not classify that internal page as a successfully settled source.
+          if (landed != null &&
+              landed.scheme.toLowerCase() != 'about' &&
+              !isHttpOrHttpsUri(landed)) {
+            AppLogger.warning(
+              _logTag,
+              'Navigation ended on a browser-internal page '
+              '(scheme=${landed.scheme}); rejecting it.',
+            );
+            return const _PageNavigationResult(
+              status: _PageNavigationStatus.navigationFailed,
+            );
+          }
           // A gateway document is not the library even when it finished
           // loading: its navigation is what redirected, and its own buttons do
           // not fetch cards. Keep polling until the final host answers.
-          final landed = Uri.tryParse(probe.url);
           final onContentHost =
               !requireContentHost ||
               (landed != null &&
@@ -1033,9 +1046,9 @@ class HiddenWebViewBridge {
   }
 
   void _rememberSettled(String url) {
-    final host = Uri.tryParse(url)?.host ?? '';
-    if (host.isNotEmpty) {
-      _settledHosts.add(host);
+    final uri = Uri.tryParse(url);
+    if (isHttpOrHttpsUri(uri)) {
+      _settledHosts.add(uri!.host);
     }
   }
 

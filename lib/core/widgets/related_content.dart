@@ -41,12 +41,11 @@ class RelatedGrid extends StatelessWidget {
             onTap: () {
               Navigator.push(
                 context,
-                MaterialPageRoute(
-                  builder: (context) => ContentDetailsPage(
-                    service: service,
-                    movie: movie,
-                    profile: profile,
-                  ),
+                ContentDetailsPage.prefetchRoute(
+                  service: service,
+                  movie: movie,
+                  profile: profile,
+                  useMaterialTransition: true,
                 ),
               );
             },

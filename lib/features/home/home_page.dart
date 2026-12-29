@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:ui';
 import 'package:crypto/crypto.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:fasel_plus/core/utils/scroll_state.dart';
 import 'package:fasel_plus/core/widgets/app_cached_image.dart';
@@ -27,6 +29,8 @@ import 'package:fasel_plus/features/home/series_page.dart';
 import 'package:fasel_plus/features/home/turkish_series_page.dart';
 import 'package:fasel_plus/features/home/anime_page.dart';
 import 'package:fasel_plus/features/home/shows_page.dart';
+import 'package:fasel_plus/features/home/series_schedule_page.dart';
+import 'package:fasel_plus/services/series_schedule_service.dart';
 import 'package:fasel_plus/features/home/widgets/series_hero_slider.dart';
 import 'package:fasel_plus/core/widgets/shared_movie_card.dart';
 import 'package:fasel_plus/features/profile/watchlist_page.dart';
@@ -99,7 +103,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         if (!mounted) return;
         final guestProfile = UserProfile(
           uuid: 'guest',
-          name: 'زائر',
+          name: 'ضيف',
           avatarUrl: '',
         );
         widget.service.auth.setCurrentProfile(null);
@@ -207,6 +211,11 @@ class _HomeContentState extends State<_HomeContent>
   String? _homeError;
   List<SliderSection> _homeSections = [];
   final Map<String, List<Movie>> _homeSectionMovies = {};
+  final Queue<({SliderSection section, int loadId})> _homeSectionQueue =
+      Queue();
+  final Set<String> _scheduledHomeSections = {};
+  int _activeHomeSectionLoads = 0;
+  static const int _maxHomeSectionLoads = 2;
   List<FeaturedContent> _featuredContent = [];
   final HomeSectionPreferences _homeSectionPreferences =
       HomeSectionPreferences.instance;
@@ -215,6 +224,11 @@ class _HomeContentState extends State<_HomeContent>
   final Set<ShoofliveSeriesCategory> _loadedSeriesCategories = {};
   final Set<ShoofliveSeriesCategory> _loadingSeriesCategories = {};
   final Set<ShoofliveSeriesCategory> _failedSeriesCategories = {};
+  final Queue<({ShoofliveSeriesCategory category, int loadId})>
+  _seriesCategoryQueue = Queue();
+  final Set<ShoofliveSeriesCategory> _queuedSeriesCategories = {};
+  static const int _maxSeriesCategoryLoads = 2;
+  int _activeSeriesCategoryLoads = 0;
   int _homeLoadId = 0;
   StreamSubscription<void>? _resumeSubscription;
 
@@ -447,6 +461,32 @@ class _HomeContentState extends State<_HomeContent>
             },
           ),
           _MoreMenuItem(
+            icon: CupertinoIcons.calendar,
+            label: 'مواعيد الحلقات',
+            onTap: () {
+              _closeMoreMenu();
+              final scheduleService = SeriesScheduleService(
+                shoofliveService: widget.service.shooflive,
+              );
+              final prefetchedEntries = scheduleService
+                  .prefetchWeeklySchedule();
+              unawaited(
+                prefetchedEntries.then<void>((_) {}, onError: (Object _) {}),
+              );
+              Navigator.push(
+                context,
+                CupertinoPageRoute(
+                  builder: (_) => SeriesSchedulePage(
+                    service: widget.service,
+                    profile: _currentProfile,
+                    scheduleService: scheduleService,
+                    prefetchedEntries: prefetchedEntries,
+                  ),
+                ),
+              );
+            },
+          ),
+          _MoreMenuItem(
             icon: CupertinoIcons.tv,
             label: 'مسلسلات تركية مترجمة',
             onTap: () {
@@ -509,6 +549,13 @@ class _HomeContentState extends State<_HomeContent>
     _loadedSeriesCategories.clear();
     _loadingSeriesCategories.clear();
     _failedSeriesCategories.clear();
+    _seriesCategoryQueue.clear();
+    _queuedSeriesCategories.clear();
+    _activeSeriesCategoryLoads = 0;
+    _homeSectionQueue.clear();
+    _scheduledHomeSections.clear();
+    _activeHomeSectionLoads = 0;
+    _homeSectionMovies.clear();
     await Future.wait([_loadFeaturedContent(id), _loadHomeData(id)]);
   }
 
@@ -517,9 +564,44 @@ class _HomeContentState extends State<_HomeContent>
     final loadId = _homeLoadId;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && loadId == _homeLoadId) {
-        _loadSeriesCategory(category, loadId);
+        _enqueueSeriesCategoryLoad(category, loadId);
       }
     });
+  }
+
+  void _enqueueSeriesCategoryLoad(
+    ShoofliveSeriesCategory category,
+    int loadId,
+  ) {
+    if (!mounted ||
+        loadId != _homeLoadId ||
+        _loadingSeriesCategories.contains(category) ||
+        !_queuedSeriesCategories.add(category)) {
+      return;
+    }
+    _seriesCategoryQueue.add((category: category, loadId: loadId));
+    _drainSeriesCategoryQueue();
+  }
+
+  void _drainSeriesCategoryQueue() {
+    while (mounted &&
+        _activeSeriesCategoryLoads < _maxSeriesCategoryLoads &&
+        _seriesCategoryQueue.isNotEmpty) {
+      final next = _seriesCategoryQueue.removeFirst();
+      _queuedSeriesCategories.remove(next.category);
+      if (next.loadId != _homeLoadId ||
+          _loadingSeriesCategories.contains(next.category)) {
+        continue;
+      }
+      _activeSeriesCategoryLoads++;
+      unawaited(
+        _loadSeriesCategory(next.category, next.loadId).whenComplete(() {
+          if (!mounted || next.loadId != _homeLoadId) return;
+          _activeSeriesCategoryLoads--;
+          _drainSeriesCategoryQueue();
+        }),
+      );
+    }
   }
 
   Future<void> _loadSeriesCategory(
@@ -539,8 +621,14 @@ class _HomeContentState extends State<_HomeContent>
     var failed = false;
     try {
       series = await widget.service.fetchSeriesCategory(category);
-    } catch (_) {
+    } catch (error) {
       failed = true;
+      if (kDebugMode) {
+        debugPrint(
+          '[ShoofLive] Category ${category.slug} load failed: '
+          '${error.runtimeType}',
+        );
+      }
     }
     if (!mounted || loadId != _homeLoadId) return;
     setState(() {
@@ -559,18 +647,30 @@ class _HomeContentState extends State<_HomeContent>
     final shoofliveFuture = widget.service
         .fetchShoofliveHomeFeaturedContent()
         .catchError((Object _) => <FeaturedContent>[]);
+
+    // Publish Shooflive as soon as its own request completes instead of making
+    // it wait for the unrelated home catalogue request.
+    unawaited(_prependShoofliveFeaturedContent(loadId, shoofliveFuture));
+
     try {
       final featured = await widget.service.fetchHomeFeaturedContent();
       if (mounted && loadId == _homeLoadId) {
         setState(() {
-          _featuredContent = featured.take(3).toList();
+          // Keep every Shooflive slide if its request won the race, then append
+          // every distinct item from the regular home source.
+          final shoofliveItems = _featuredContent
+              .where((item) => item.source == ContentSource.shooflive)
+              .toList(growable: false);
+          final seenUrls = shoofliveItems
+              .map((item) => item.contentUrl)
+              .toSet();
+          _featuredContent = [
+            ...shoofliveItems,
+            ...featured.where((item) => seenUrls.add(item.contentUrl)),
+          ];
         });
       }
     } catch (_) {}
-
-    // Keep the existing hero responsive even if Shooflive's separate origin is
-    // slow; prepend all its published slides when that scrape completes.
-    unawaited(_prependShoofliveFeaturedContent(loadId, shoofliveFuture));
   }
 
   Future<void> _prependShoofliveFeaturedContent(
@@ -612,10 +712,9 @@ class _HomeContentState extends State<_HomeContent>
           _isHomeLoading = false;
         });
       }
-      // Fetch every section up front with bounded concurrency, then publish the
-      // whole set in one update. Sections used to fill in one by one, so half the
-      // page was content and the other half skeletons.
-      await _prefetchSections(sections, loadId);
+      // Prime just the first visible rows. Other sections start when the
+      // scrolling list actually builds them, avoiding a burst of /api/more.
+      _primeSections(sections, loadId);
     } catch (e) {
       if (mounted && loadId == _homeLoadId) {
         setState(() {
@@ -626,36 +725,66 @@ class _HomeContentState extends State<_HomeContent>
     }
   }
 
-  /// Loads every section's rows concurrently (max 4 at a time) and publishes
-  /// them together, so the page never mixes finished rows with skeletons.
-  Future<void> _prefetchSections(
-    List<SliderSection> sections,
-    int loadId,
-  ) async {
-    const maxConcurrency = 4;
-    final fetched = <String, List<Movie>>{};
-    for (var i = 0; i < sections.length; i += maxConcurrency) {
-      if (!mounted || loadId != _homeLoadId) return;
-      final chunk = sections.skip(i).take(maxConcurrency);
-      final results = await Future.wait(
-        chunk.map((section) async {
-          if (section.initialMovies.isNotEmpty) {
-            return MapEntry(section.requestKey, section.initialMovies);
-          }
-          try {
-            final movies = await widget.service.fetchSectionContent(
-              section.requestKey,
-            );
-            return MapEntry(section.requestKey, movies);
-          } catch (_) {
-            return MapEntry(section.requestKey, <Movie>[]);
-          }
-        }),
+  /// Load the first visible rows promptly; the remaining sections are loaded
+  /// when ListView builds them rather than all at once during startup.
+  void _primeSections(List<SliderSection> sections, int loadId) {
+    if (!mounted || loadId != _homeLoadId) return;
+    final ready = <String, List<Movie>>{
+      for (final section in sections)
+        if (section.initialMovies.isNotEmpty)
+          section.requestKey: section.initialMovies,
+    };
+    if (ready.isNotEmpty) {
+      setState(() => _homeSectionMovies.addAll(ready));
+    }
+    final visible = sections.where((section) {
+      if (_isContinueWatching(section)) return true;
+      return !_homeSectionPreferences.isHidden(
+        HomeSectionPreferences.sliderSectionId(
+          title: section.title,
+          requestKey: section.requestKey,
+        ),
       );
-      fetched.addEntries(results);
+    });
+    for (final section
+        in visible.where((s) => s.initialMovies.isEmpty).take(2)) {
+      _enqueueHomeSection(section, loadId);
+    }
+  }
+
+  void _enqueueHomeSection(SliderSection section, int loadId) {
+    if (!mounted ||
+        loadId != _homeLoadId ||
+        _homeSectionMovies.containsKey(section.requestKey) ||
+        !_scheduledHomeSections.add(section.requestKey)) {
+      return;
+    }
+    _homeSectionQueue.add((section: section, loadId: loadId));
+    _drainHomeSections();
+  }
+
+  void _drainHomeSections() {
+    while (mounted &&
+        _activeHomeSectionLoads < _maxHomeSectionLoads &&
+        _homeSectionQueue.isNotEmpty) {
+      final next = _homeSectionQueue.removeFirst();
+      if (next.loadId != _homeLoadId) continue;
+      _activeHomeSectionLoads++;
+      unawaited(_fetchHomeSection(next.section, next.loadId));
+    }
+  }
+
+  Future<void> _fetchHomeSection(SliderSection section, int loadId) async {
+    List<Movie> movies;
+    try {
+      movies = await widget.service.fetchSectionContent(section.requestKey);
+    } catch (_) {
+      movies = <Movie>[];
     }
     if (!mounted || loadId != _homeLoadId) return;
-    setState(() => _homeSectionMovies.addAll(fetched));
+    setState(() => _homeSectionMovies[section.requestKey] = movies);
+    _activeHomeSectionLoads--;
+    _drainHomeSections();
   }
 
   void _onTabSelected(int index) {
@@ -678,6 +807,7 @@ class _HomeContentState extends State<_HomeContent>
   Widget _buildSection(SliderSection section) {
     final isContinueWatching = _isContinueWatching(section);
     final movies = _homeSectionMovies[section.requestKey];
+    if (movies == null) _enqueueHomeSection(section, _homeLoadId);
     // Continue watching is not just a server list: local resume records are
     // merged into it. Hiding it whenever the *server* row was empty removed the
     // whole section even though this device had positions to offer.
@@ -861,7 +991,7 @@ class _HomeContentState extends State<_HomeContent>
                   if (failed)
                     TextButton.icon(
                       onPressed: () =>
-                          _loadSeriesCategory(category, _homeLoadId),
+                          _enqueueSeriesCategoryLoad(category, _homeLoadId),
                       icon: const Icon(CupertinoIcons.refresh, size: 14),
                       label: const Text('إعادة المحاولة'),
                       style: TextButton.styleFrom(

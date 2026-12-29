@@ -58,6 +58,7 @@ void main() {
                 contentUrl: 'https://d7.shooflive.cfd/series/arabic/',
                 source: ContentSource.shooflive,
                 sourceCategory: category.slug,
+                isUpcoming: true,
               ),
             ]
           : const <Movie>[];
@@ -76,6 +77,12 @@ void main() {
 
     expect(find.text('مسلسلات عربية'), findsOneWidget);
     expect(find.text('لا توجد مسلسلات عربية للعرض حاليًا.'), findsNothing);
+    expect(find.text('قريبًا'), findsOneWidget);
+    final badgeRect = tester.getRect(
+      find.byKey(const ValueKey('poster-upcoming-badge')),
+    );
+    expect(badgeRect.width, lessThan(60));
+    expect(badgeRect.height, lessThan(22));
     final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
     final appBar = tester.widget<AppBar>(find.byType(AppBar));
     expect(scaffold.extendBodyBehindAppBar, isFalse);

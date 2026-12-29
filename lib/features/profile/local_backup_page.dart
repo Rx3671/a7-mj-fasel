@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:fasel_plus/core/theme/design_system.dart';
 import 'package:fasel_plus/core/utils/top_notification.dart';
+import 'package:fasel_plus/features/profile/widgets/settings_primitives.dart';
 import 'package:fasel_plus/services/admin_sync_mode.dart';
 import 'package:fasel_plus/services/cloud_account.dart';
 import 'package:fasel_plus/services/local_account_store.dart';
@@ -124,8 +125,8 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     if (!_syncCurrentlyAllowed) {
       _notify(
         AdminSyncMode.instance.enabled.value
-            ? 'المزامنة موقوفة: التطبيق في وضع الحفظ المحلي'
-            : 'المزامنة موقوفة من لوحة المطور',
+            ? 'المزامنة متوقفة لأن التطبيق يعمل بوضع الحفظ المحلي.'
+            : 'المزامنة متوقفة من لوحة المطور.',
         NotificationType.warning,
       );
       return;
@@ -135,7 +136,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     if (!await CloudAccount.instance.hasUnsyncedLocalChanges()) {
       if (!mounted) return;
       setState(() => _hasChanges = false);
-      _notify('لا توجد بيانات جديدة للمزامنة', NotificationType.success);
+      _notify('ما عندك تغييرات جديدة للمزامنة.', NotificationType.success);
       return;
     }
     setState(() => _busy = true);
@@ -149,13 +150,16 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
       setState(() => _hasChanges = pending);
       _notify(
         pending
-            ? 'لم تكتمل المزامنة بعد، وستُعاد المحاولة تلقائيًا'
-            : 'تمت مزامنة أحدث البيانات مع حسابك',
+            ? 'ما اكتملت المزامنة. بنحاول مرة ثانية تلقائيًا.'
+            : 'تمت مزامنة تغييراتك مع حسابك.',
         pending ? NotificationType.warning : NotificationType.success,
       );
     } catch (_) {
       if (!mounted) return;
-      _notify('تعذّرت المزامنة، حاول لاحقًا', NotificationType.error);
+      _notify(
+        'ما قدرنا نزامن بياناتك. جرّب مرة ثانية لاحقًا.',
+        NotificationType.error,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -168,7 +172,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
       final result = await task();
       if (!mounted) return;
       if (result == null || result == false) {
-        _notify('تعذّر إكمال العملية، حاول مرة أخرى', NotificationType.error);
+        _notify('ما تمت العملية. جرّب مرة ثانية.', NotificationType.error);
         return;
       }
       _notify(success, NotificationType.success);
@@ -204,8 +208,8 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     if (!mounted) return;
     _notify(
       restored
-          ? 'تمت استعادة البيانات من الملف'
-          : 'الملف غير صالح أو يخص حسابًا آخر',
+          ? 'تمت استعادة بياناتك من الملف.'
+          : 'الملف غير صالح أو ما يخص هذا الحساب.',
       restored ? NotificationType.success : NotificationType.error,
     );
   }
@@ -217,7 +221,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
           textDirection: TextDirection.rtl,
           child: AlertDialog(
             title: const Text('مسح السجلات'),
-            content: const Text('اختر السجلات التي تريد مسحها.'),
+            content: const Text('اختر السجلات اللي تبي تمسحها.'),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(dialogContext),
@@ -238,7 +242,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
               FilledButton(
                 onPressed: () =>
                     Navigator.pop(dialogContext, _PlaybackClearKind.both),
-                child: const Text('كلاهما'),
+                child: const Text('السجلان معًا'),
               ),
             ],
           ),
@@ -255,11 +259,11 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
       builder: (dialogContext) => Directionality(
         textDirection: TextDirection.rtl,
         child: AlertDialog(
-          title: const Text('مكان المسح'),
+          title: const Text('مكان الحذف'),
           content: Text(
             cloudAvailable
-                ? 'هل تريد مسح السجلات من الجهاز أم من السحابة؟'
-                : 'خدمة السحابة غير مفعّلة؛ يمكن المسح من الجهاز فقط.',
+                ? 'تحذف السجلات من الجهاز ولا من السحابة؟'
+                : 'خدمة السحابة غير مفعّلة. تقدر تحذف السجلات من الجهاز فقط.',
           ),
           actions: [
             TextButton(
@@ -269,7 +273,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
             TextButton(
               onPressed: () =>
                   Navigator.pop(dialogContext, _PlaybackClearLocation.local),
-              child: const Text('محليًا'),
+              child: const Text('من الجهاز'),
             ),
             if (cloudAvailable)
               FilledButton(
@@ -284,7 +288,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
   }
 
   Future<void> _clearPlaybackRecords() async {
-    if (_busy) return;
+    if (_busy || !_accountAvailable) return;
     final kind = await _pickClearKind();
     if (!mounted || kind == null) return;
     final location = await _pickClearLocation();
@@ -309,16 +313,16 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
       if (!mounted) return;
       _notify(
         location == _PlaybackClearLocation.cloud
-            ? 'تم مسح السجلات من السحابة'
-            : 'تم مسح السجلات من الجهاز',
+            ? 'انحذفت السجلات من السحابة.'
+            : 'انحذفت السجلات من الجهاز.',
         NotificationType.success,
       );
     } catch (error) {
       if (!mounted) return;
       _notify(
         location == _PlaybackClearLocation.cloud
-            ? 'تعذّر مسح السجلات من السحابة'
-            : 'تعذّر مسح السجلات من الجهاز',
+            ? 'ما قدرنا نحذف السجلات من السحابة.'
+            : 'ما قدرنا نحذف السجلات من الجهاز.',
         NotificationType.error,
       );
     } finally {
@@ -344,38 +348,18 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(AppRadius.lg),
-                border: Border.all(color: AppColors.border),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(
-                    CupertinoIcons.archivebox,
-                    color: AppColors.primary,
-                    size: 22,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'تُحفظ نسخة احتياطية على جهازك تلقائيًا، ويمكنك إنشاء '
-                      'ملف ومشاركته للاحتفاظ به أو استعادته لاحقًا.',
-                      style: TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 12.5,
-                        height: 1.55,
-                        fontFamily: 'ThmanyahSans',
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            SettingsPageIntro(
+              title: 'نسختك الاحتياطية',
+              description: _accountAvailable
+                  ? 'احفظ نسخة مشفّرة واستعدها على الجهاز نفسه. وتقدر تزامن بيانات حسابك إذا كانت الخدمة متاحة.'
+                  : 'سجّل الدخول عشان تستخدم النسخة الاحتياطية.',
+              icon: CupertinoIcons.archivebox,
+              padding: const EdgeInsets.only(bottom: 16),
             ),
-            const SizedBox(height: 18),
+            const SettingsSectionHeading(
+              padding: EdgeInsets.only(bottom: 10),
+              title: 'إدارة النسخ والبيانات',
+            ),
             if (_busy)
               const Padding(
                 padding: EdgeInsets.only(bottom: 12),
@@ -384,43 +368,51 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
             _actionTile(
               icon: CupertinoIcons.archivebox,
               title: 'إنشاء نسخة احتياطية',
-              subtitle:
-                  'أنشئ ملفًا وشاركه عبر تطبيقات الملفات أو التطبيقات الأخرى',
-              onTap: _busy
+              subtitle: _accountAvailable
+                  ? 'صدّر ملفًا مشفّرًا وشاركه أو احتفظ به لاستعادته على هذا الجهاز.'
+                  : 'سجّل الدخول عشان تستخدم النسخة الاحتياطية',
+              onTap: (_busy || !_accountAvailable)
                   ? null
-                  : () => _run(_exportAndShare, 'تم إنشاء الملف'),
+                  : () => _run(
+                      _exportAndShare,
+                      'تم تجهيز ملف النسخة الاحتياطية.',
+                    ),
             ),
             _actionTile(
               icon: CupertinoIcons.folder,
               title: 'استعادة من ملف',
-              subtitle: 'اختر ملف MJTV ثم استعد بياناتك منه',
-              onTap: _busy ? null : _pickAndRestore,
+              subtitle: _accountAvailable
+                  ? 'اختر ملف النسخة الاحتياطية لاستعادة بياناتك.'
+                  : 'سجّل الدخول عشان تستخدم النسخة الاحتياطية',
+              onTap: (_busy || !_accountAvailable) ? null : _pickAndRestore,
             ),
             _actionTile(
               icon: CupertinoIcons.trash,
               title: 'مسح السجلات',
-              subtitle: 'اختر سجل المشاهدة أو متابعة المشاهدة ومكان المسح',
-              onTap: _busy ? null : _clearPlaybackRecords,
+              subtitle: 'حدّد السجلات اللي تبي تمسحها، ثم اختر مكانها.',
+              onTap: (_busy || !_accountAvailable)
+                  ? null
+                  : _clearPlaybackRecords,
             ),
             if (_accountAvailable) ...[
               _actionTile(
                 icon: CupertinoIcons.cloud,
                 title: _checkingServer
-                    ? 'جارٍ التحقق من خدمة الحساب…'
-                    : 'مزامنة مع الحساب',
+                    ? 'نتأكد من اتصال الخدمة…'
+                    : 'مزامنة بياناتك',
                 subtitle: _checkingServer
-                    ? 'جارٍ التحقق من خدمة الحساب…'
+                    ? 'نتأكد من اتصال الخدمة…'
                     : !_serverUp
-                    ? 'غير متاح الآن — خدمة الحساب لا تستجيب'
+                    ? 'ما قدرنا نوصل لخدمة الحساب الآن.'
                     : !_syncAllowed
                     ? (AdminSyncMode.instance.enabled.value
-                          ? 'موقوفة: التطبيق في وضع الحفظ المحلي'
-                          : 'موقوفة من لوحة المطور')
+                          ? 'المزامنة متوقفة لأن التطبيق على وضع الحفظ المحلي.'
+                          : 'المزامنة متوقفة من لوحة المطور.')
                     : _checkingChanges
-                    ? 'جارٍ التحقق من التغييرات…'
+                    ? 'نتأكد من التغييرات…'
                     : !_hasChanges
-                    ? 'لا توجد بيانات جديدة للمزامنة'
-                    : 'يرفع الأحدث ويحافظ على أحدث نسخة في كل مكان',
+                    ? 'ما عندك تغييرات جديدة للمزامنة.'
+                    : 'يرسل التغييرات الجديدة ويحافظ على أحدث نسخة من بياناتك.',
                 onTap:
                     (_busy ||
                         !_serverUp ||
@@ -444,7 +436,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     final time = _lastSuccessfulSync?.toLocal();
     String two(int value) => value.toString().padLeft(2, '0');
     final label = time == null
-        ? 'لم تُسجّل مزامنة ناجحة لهذا الحساب بعد'
+        ? 'ما تمت مزامنة بيانات هذا الحساب بنجاح للحين.'
         : '${time.year}/${two(time.month)}/${two(time.day)} '
               '${two(time.hour)}:${two(time.minute)}';
     return Column(
@@ -471,6 +463,7 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
     required String subtitle,
     required VoidCallback? onTap,
   }) {
+    final enabled = onTap != null;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -480,11 +473,15 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
       ),
       child: ListTile(
         onTap: onTap,
-        leading: Icon(icon, color: AppColors.primary, size: 22),
+        leading: Icon(
+          icon,
+          color: enabled ? AppColors.primary : AppColors.textMuted,
+          size: 22,
+        ),
         title: Text(
           title,
-          style: const TextStyle(
-            color: AppColors.textPrimary,
+          style: TextStyle(
+            color: enabled ? AppColors.textPrimary : AppColors.textMuted,
             fontSize: 14,
             fontWeight: FontWeight.w600,
             fontFamily: 'ThmanyahSans',
@@ -493,7 +490,9 @@ class _LocalBackupPageState extends State<LocalBackupPage> {
         subtitle: Text(
           subtitle,
           style: TextStyle(
-            color: AppColors.textMuted,
+            color: enabled
+                ? AppColors.textMuted
+                : AppColors.textMuted.withValues(alpha: 0.55),
             fontSize: 11.5,
             fontFamily: 'ThmanyahSans',
           ),

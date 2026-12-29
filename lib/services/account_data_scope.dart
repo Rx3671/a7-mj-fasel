@@ -26,6 +26,7 @@ class AccountDataScope {
     'fasel_watch_progress_v1',
     'cloud_last_successful_sync_v1',
     'fasel_downloads_v1',
+    'episode_reminders_v1',
   ];
 
   static String? _owner;

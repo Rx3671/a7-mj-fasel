@@ -21,10 +21,12 @@ void main() {
 
   Future<void> select(String email) async {
     await AccountDataScope.activate(email);
-    await (await SharedPreferences.getInstance()).setString(
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
       'local_account',
       jsonEncode({'email': email, 'name': 'Viewer'}),
     );
+    await prefs.setBool('local_account_signed_in', true);
     PlaybackSyncQueue.resetForAccountChange();
   }
 
@@ -32,6 +34,21 @@ void main() {
     'url': '/$name',
     'title': name,
     'at': DateTime.now().toUtc().toIso8601String(),
+  });
+
+  test('guest sessions do not write automatic backups', () async {
+    SharedPreferences.setMockInitialValues({
+      'local_account': jsonEncode({
+        'email': 'old@example.com',
+        'name': 'Viewer',
+        'activated': true,
+      }),
+      'local_account_signed_in': false,
+    });
+
+    await LocalBackupService.instance.backupNow();
+
+    expect(await const FlutterSecureStorage().readAll(), isEmpty);
   });
 
   test(

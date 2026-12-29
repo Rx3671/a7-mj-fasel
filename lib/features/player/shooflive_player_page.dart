@@ -144,17 +144,17 @@ class _ShooflivePlayerPageState extends State<ShooflivePlayerPage> {
     }
 
     try {
-      final streams = await _resolver.fetchPlaybackServers(
+      final resolution = await _resolver.resolvePlaybackServers(
         watchUrl,
         onProgress: accept,
       );
       if (!current()) return;
-      if (streams.isNotEmpty) {
-        accept(streams);
+      if (resolution.isReady) {
+        accept(resolution.servers);
       } else if (!_busy) {
         setState(() {
           _loading = false;
-          _error = 'تعذر العثور على رابط بث مباشر لهذه الحلقة.';
+          _error = _resolutionError(resolution.status);
         });
       }
     } catch (_) {
@@ -166,6 +166,19 @@ class _ShooflivePlayerPageState extends State<ShooflivePlayerPage> {
       }
     }
   }
+
+  String _resolutionError(ShooflivePlaybackStatus status) => switch (status) {
+    ShooflivePlaybackStatus.invalidEpisodeUrl => 'رابط الحلقة غير صالح.',
+    ShooflivePlaybackStatus.sourceUnavailable =>
+      'تعذّر تحميل صفحة الحلقة أو الخوادم. تحقق من الاتصال ثم أعد المحاولة.',
+    ShooflivePlaybackStatus.sourceRejected =>
+      'استجابة المصدر محمية أو أعادت تحويلاً غير مسموح؛ لن نحاول تجاوز ذلك.',
+    ShooflivePlaybackStatus.noPublishedPlayers =>
+      'لم تُعلن الصفحة أي خوادم قابلة للاستخدام؛ قد تكون بنيتها تغيّرت.',
+    ShooflivePlaybackStatus.providersUnavailable =>
+      'لم يتوفر خادم قابل للتشغيل لهذه الحلقة.',
+    ShooflivePlaybackStatus.ready => 'جارٍ تجهيز المشغّل.',
+  };
 
   Future<void> _openNativePlayer(ShoofliveServer stream) async {
     if (_busy || !mounted) return;

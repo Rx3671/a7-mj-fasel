@@ -7,9 +7,16 @@ import 'package:crypto/crypto.dart' as sha;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth_platform_interface/firebase_auth_platform_interface.dart'
+    show FirebaseAuthPlatform;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/foundation.dart'
-    show debugPrint, defaultTargetPlatform, visibleForTesting;
+    show
+        debugPrint,
+        defaultTargetPlatform,
+        kIsWeb,
+        TargetPlatform,
+        visibleForTesting;
 
 import 'package:fasel_plus/firebase_options.dart';
 import 'package:fasel_plus/services/account_data_scope.dart';
@@ -28,9 +35,12 @@ import 'package:fasel_plus/services/subscription_access.dart';
 /// one read / one write — the cheapest shape on the free tier, and the least
 /// likely to be rate-limited.
 ///
-/// Every operation is guarded: on Windows (desktop preview), or when Firebase is
-/// unreachable or misconfigured, the service stays `disabled` and the app keeps
-/// working locally.
+/// Every operation is guarded: when Firebase is unreachable or misconfigured,
+/// the service stays `disabled` and the app keeps working locally. On Windows,
+/// Firebase Auth's native event channels are disabled as a temporary workaround
+/// for an upstream thread-affinity bug; imperative Auth calls remain enabled.
+/// Consequently, authStateChanges(), idTokenChanges(), and userChanges() do not
+/// emit updates on Windows.
 ///
 /// Firebase Auth manages the cloud credential. Profile/data documents never
 /// contain a password or password hash.
@@ -129,15 +139,50 @@ class CloudAccount {
   /// True once Firebase initialised successfully on this platform.
   bool get enabled => _enabled;
 
-  /// Initialises Firebase. Safe to call repeatedly; false when the platform
-  /// cannot run Firebase (Windows desktop preview).
+  /// True when an operator has explicitly paused all cloud writes.
+  bool get localMode => _localMode;
+
+  /// Initialises Firebase. Safe to call repeatedly; false when Firebase is
+  /// unavailable or misconfigured.
   Future<bool> init() => _initialization ??= _initialize();
+
+  /// Keep Windows Firestore's native index backfiller off disk. Other platforms
+  /// retain their existing offline persistence and cloud sync behavior.
+  @visibleForTesting
+  static Settings? firestoreSettingsForPlatform({
+    bool? isWeb,
+    TargetPlatform? platform,
+  }) =>
+      !(isWeb ?? kIsWeb) &&
+          (platform ?? defaultTargetPlatform) == TargetPlatform.windows
+      ? const Settings(persistenceEnabled: false)
+      : null;
+
+  /// Configures the Windows Auth-event workaround before Auth is first used.
+  static void configureAuthThreadingWorkaround({
+    bool? isWeb,
+    TargetPlatform? platform,
+  }) {
+    FirebaseAuthPlatform.disableAuthEventChannelsOnWindows =
+        !(isWeb ?? kIsWeb) &&
+        (platform ?? defaultTargetPlatform) == TargetPlatform.windows;
+  }
 
   Future<bool> _initialize() async {
     try {
+      // Firebase Auth 5.7.0 may send native EventChannel callbacks from a
+      // Windows Firebase worker thread. Ensure the workaround is active before
+      // any Auth delegate is created; imperative Auth APIs remain available.
+      configureAuthThreadingWorkaround();
       await Firebase.initializeApp(
         options: DefaultFirebaseOptions.currentPlatform,
       );
+      final firestoreSettings = firestoreSettingsForPlatform();
+      if (firestoreSettings != null) {
+        // Set before the first collection/read so the native client never
+        // starts with disk-backed index backfill on Windows.
+        FirebaseFirestore.instance.settings = firestoreSettings;
+      }
       _enabled = true;
       debugPrint('[Cloud] Firebase ready');
     } catch (e) {
@@ -223,7 +268,12 @@ class CloudAccount {
           password: password,
         )).user;
       } on FirebaseAuthException catch (e) {
-        debugPrint('[Cloud] sign-in failed (${e.code})');
+        // Keep the native SDK's explanation: `unknown-error` is too broad to
+        // diagnose Windows configuration/network failures by code alone.
+        debugPrint(
+          '[Cloud] sign-in failed (${e.code}): '
+          '${e.message ?? 'no message from Firebase'}',
+        );
         return false;
       } catch (e) {
         debugPrint('[Cloud] sign-in failed: $e');

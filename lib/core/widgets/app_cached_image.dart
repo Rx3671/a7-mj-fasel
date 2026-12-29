@@ -60,25 +60,38 @@ class AppCachedImage extends StatelessWidget {
       return local;
     }
 
-    Widget image = CachedNetworkImage(
-      imageUrl: imageUrl,
-      fit: fit,
-      alignment: alignment,
-      width: width,
-      height: height,
-      // Decode at display resolution (2x for screens) instead of full poster
-      // size — big win on grid scrolling in decoded-image memory.
-      // `width` may legitimately be `double.infinity` (backdrop fills), which
-      // must not be rounded.
-      memCacheWidth: (width != null && width!.isFinite && width! > 0)
-          ? (width! * 2).round()
-          : null,
-      useOldImageOnUrlChange: useOldImageOnUrlChange,
-      errorListener: (dynamic exception) {
-        // Suppress console spam for socket errors/CDN blocks
+    Widget image = LayoutBuilder(
+      builder: (context, constraints) {
+        // Grid posters usually have no explicit width. Decode using their
+        // actual bounded layout width at the device's pixel density, rounding
+        // up so high-DPI screens never have to upscale a 2x bitmap.
+        final boundedWidth = constraints.maxWidth;
+        final displayWidth = boundedWidth.isFinite && boundedWidth > 0
+            ? (width != null && width!.isFinite && width! > 0
+                  ? (width! < boundedWidth ? width! : boundedWidth)
+                  : boundedWidth)
+            : width;
+        final pixels =
+            displayWidth != null && displayWidth.isFinite && displayWidth > 0
+            ? (displayWidth * MediaQuery.devicePixelRatioOf(context)).ceil()
+            : null;
+        return CachedNetworkImage(
+          imageUrl: imageUrl,
+          httpHeaders: _shoofliveImageHeaders(imageUrl),
+          fit: fit,
+          alignment: alignment,
+          width: width,
+          height: height,
+          memCacheWidth: pixels,
+          useOldImageOnUrlChange: useOldImageOnUrlChange,
+          errorListener: (dynamic exception) {
+            // Suppress console spam for socket errors/CDN blocks
+          },
+          placeholder: (context, url) => placeholder ?? _buildPlaceholder(),
+          errorWidget: (context, url, error) =>
+              errorWidget ?? _buildErrorWidget(),
+        );
       },
-      placeholder: (context, url) => placeholder ?? _buildPlaceholder(),
-      errorWidget: (context, url, error) => errorWidget ?? _buildErrorWidget(),
     );
 
     if (borderRadius != null) {
@@ -107,4 +120,21 @@ class AppCachedImage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// ShoofLive artwork may be hotlink-protected; send a same-origin referrer
+/// without changing requests for other catalogue image providers.
+Map<String, String>? _shoofliveImageHeaders(String imageUrl) {
+  final uri = Uri.tryParse(imageUrl);
+  if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
+  final host = uri.host.toLowerCase();
+  final isShoofliveHost =
+      host == 'shooflive.vip' ||
+      host == 'shooflive.watch' ||
+      host == 's1.shooflive.cyou' ||
+      host.endsWith('.shooflive.cfd') ||
+      host.endsWith('.shooflive.buzz') ||
+      host.endsWith('.shooflive.cyou');
+  if (!isShoofliveHost) return null;
+  return {'Referer': '${uri.origin}/'};
 }
