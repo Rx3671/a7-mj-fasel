@@ -157,7 +157,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// Switch for the local continue-watching feature. On by default.
   Widget _buildResumeSwitch() {
-    final enabled = _accountReady && !_isGuest;
+    final enabled = _accountReady;
     return Column(
       children: [
         ListTile(
@@ -190,7 +190,7 @@ class _SettingsPageState extends State<SettingsPage> {
           subtitle: Text(
             enabled
                 ? 'كمّل من آخر نقطة وقفت عندها لما ترجع.'
-                : 'سجّل الدخول عشان تتابع من آخر نقطة.',
+                : 'نتأكد من حسابك…',
             style: const TextStyle(
               fontFamily: 'ThmanyahSans',
               fontSize: 11.5,
@@ -397,8 +397,8 @@ class _SettingsPageState extends State<SettingsPage> {
             icon: CupertinoIcons.play_circle,
             iconColor: Colors.grey,
             title: 'متابعة المشاهدة',
-            subtitle: _accountRequiredHint,
-            onTap: _accountReady && !_isGuest
+            subtitle: _accountReady ? null : 'نتأكد من حسابك…',
+            onTap: _accountReady
                 ? () => _openLocalList(LocalListMode.continueWatching)
                 : null,
           ),
@@ -406,8 +406,8 @@ class _SettingsPageState extends State<SettingsPage> {
             icon: CupertinoIcons.checkmark_circle,
             iconColor: Colors.grey,
             title: 'تمت مشاهدتها',
-            subtitle: _accountRequiredHint,
-            onTap: _accountReady && !_isGuest
+            subtitle: _accountReady ? null : 'نتأكد من حسابك…',
+            onTap: _accountReady
                 ? () => _openLocalList(LocalListMode.finished)
                 : null,
           ),
@@ -415,10 +415,10 @@ class _SettingsPageState extends State<SettingsPage> {
             icon: CupertinoIcons.clock,
             iconColor: Colors.grey,
             title: 'سجل المشاهدة',
-            subtitle: _accountRequiredHint,
+            subtitle: _accountReady ? null : 'نتأكد من حسابك…',
             // Local history only: the server history belongs to the
             // transport account and must not be shown.
-            onTap: _accountReady && !_isGuest
+            onTap: _accountReady
                 ? () => _openLocalList(LocalListMode.history)
                 : null,
           ),
@@ -426,8 +426,8 @@ class _SettingsPageState extends State<SettingsPage> {
             icon: CupertinoIcons.cloud_download,
             iconColor: Colors.grey,
             title: 'التنزيلات',
-            subtitle: _accountRequiredHint,
-            onTap: _accountReady && !_isGuest
+            subtitle: _accountReady ? null : 'نتأكد من حسابك…',
+            onTap: _accountReady
                 ? () {
                     Navigator.push(
                       context,
@@ -618,7 +618,7 @@ class _SettingsPageState extends State<SettingsPage> {
         const Padding(
           padding: EdgeInsets.symmetric(horizontal: AppSizes.paddingMedium),
           child: Text(
-            'فاصل+ تطبيق مستقل عن موقع فاصل.',
+            'مصدر المحتوى من فاصل',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: AppColors.textSecondary,
